@@ -82,7 +82,7 @@ final class CreditBarStore {
             if let primary = totalsByCurrency.first {
                 return BalanceFormatter.format(primary.total, currency: primary.currency, compact: true)
             }
-            return accounts.isEmpty ? "CreditBar" : "—"
+            return ""
         case .pinnedAccount:
             if let pinned = sortedAccounts.first(where: { $0.isPinnedToMenuBar && $0.isEnabled }),
                let snap = snapshots[pinned.id] {
@@ -91,7 +91,7 @@ final class CreditBarStore {
             if let primary = totalsByCurrency.first {
                 return BalanceFormatter.format(primary.total, currency: primary.currency, compact: true)
             }
-            return "—"
+            return ""
         case .lowestBalance:
             let lowest = accounts
                 .filter(\.isEnabled)
@@ -101,7 +101,7 @@ final class CreditBarStore {
             if let lowest {
                 return BalanceFormatter.format(lowest.remaining, currency: lowest.currency, compact: true)
             }
-            return "—"
+            return ""
         }
     }
 

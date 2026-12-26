@@ -159,7 +159,7 @@ public struct AppPreferences: Codable, Hashable, Sendable {
 
     public init(
         refreshIntervalMinutes: Int = 15,
-        menuBarDisplayMode: MenuBarDisplayMode = .totalUSD,
+        menuBarDisplayMode: MenuBarDisplayMode = .iconOnly,
         notifyOnLowBalance: Bool = true
     ) {
         self.refreshIntervalMinutes = refreshIntervalMinutes

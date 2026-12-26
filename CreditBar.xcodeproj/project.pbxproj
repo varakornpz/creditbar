@@ -31,6 +31,7 @@
 		7C6277C6C9684DB09990BF8D /* CreditBarWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C6E2BB832BBFE313D82C389 /* CreditBarWidgetBundle.swift */; };
 		5DD50DCA5DC2BDCB8C3600AD /* default-presets.json in Resources */ = {isa = PBXBuildFile; fileRef = 265CCA755B52AEDEE6D91014 /* default-presets.json */; };
 		2BF974C4B6865E619D7F3B19 /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = 8E4EDA9ABEDC346674B08E77 /* AppIcon.icns */; };
+		73336F07AF2F9E7FF4CB61F5 /* MenuBarIcon.svg in Resources */ = {isa = PBXBuildFile; fileRef = F529AD19030307C600191DFB /* MenuBarIcon.svg */; };
 		A7529778E5411261DE1753A5 /* default-presets.json in Resources */ = {isa = PBXBuildFile; fileRef = 265CCA755B52AEDEE6D91014 /* default-presets.json */; };
 		29B83CC31733D421E68E2C88 /* custom.svg in Resources */ = {isa = PBXBuildFile; fileRef = BC24FD34D08DA4B50AF2314D /* custom.svg */; };
 		33B02E21D58442A660C9B0B3 /* deepseek.svg in Resources */ = {isa = PBXBuildFile; fileRef = 300785F053CB272C9637A94E /* deepseek.svg */; };
@@ -124,6 +125,7 @@
 		6D7B092B036835D50CEF4A7C /* openuncensored.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "openuncensored.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/openuncensored.svg"; sourceTree = SOURCE_ROOT; };
 		A1061BF21A2FF68B79DBFE26 /* siliconflow.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "siliconflow.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/siliconflow.svg"; sourceTree = SOURCE_ROOT; };
 		8E4EDA9ABEDC346674B08E77 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; name = "AppIcon.icns"; path = "Sources/CreditBarApp/Resources/AppIcon.icns"; sourceTree = SOURCE_ROOT; };
+		F529AD19030307C600191DFB /* MenuBarIcon.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "MenuBarIcon.svg"; path = "Sources/CreditBarApp/Resources/MenuBarIcon.svg"; sourceTree = SOURCE_ROOT; };
 		CB9485BA4A8A34365810B407 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Info.plist"; path = "Sources/CreditBarApp/Resources/Info.plist"; sourceTree = SOURCE_ROOT; };
 		BF5FD06D82FB0E0B0E0CC90A /* CreditBar.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = "CreditBar.entitlements"; path = "Sources/CreditBarApp/Resources/CreditBar.entitlements"; sourceTree = SOURCE_ROOT; };
 		00C6FACF5438DEEB48BDE7A9 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Info.plist"; path = "Sources/CreditBarWidget/Resources/Info.plist"; sourceTree = SOURCE_ROOT; };
@@ -218,6 +220,7 @@
 				74DB092B05A7EF9782B68FFF /* MenuBarPopoverView.swift */,
 				48DBF7CB61CFBA8E769A5156 /* SettingsView.swift */,
 				8E4EDA9ABEDC346674B08E77 /* AppIcon.icns */,
+				F529AD19030307C600191DFB /* MenuBarIcon.svg */,
 				CB9485BA4A8A34365810B407 /* Info.plist */,
 				BF5FD06D82FB0E0B0E0CC90A /* CreditBar.entitlements */,
 			);
@@ -339,6 +342,7 @@
 			files = (
 				5DD50DCA5DC2BDCB8C3600AD /* default-presets.json in Resources */,
 				2BF974C4B6865E619D7F3B19 /* AppIcon.icns in Resources */,
+				73336F07AF2F9E7FF4CB61F5 /* MenuBarIcon.svg in Resources */,
 				29B83CC31733D421E68E2C88 /* custom.svg */,
 				33B02E21D58442A660C9B0B3 /* deepseek.svg */,
 				ADFD6FBDD70DF272C71566CF /* moonshot.svg */,

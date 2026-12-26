@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import CreditBarCore
 
@@ -11,12 +12,18 @@ struct CreditBarApp: App {
                 .environment(store)
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: store.attentionCount > 0 ? "exclamationmark.circle.fill" : "creditcard.fill")
+                if let icon = MenuBarLogo.templateImage {
+                    Image(nsImage: icon)
+                        .renderingMode(.template)
+                } else {
+                    Image(systemName: "creditcard")
+                }
                 if !store.menuBarTitle.isEmpty {
                     Text(store.menuBarTitle)
                         .monospacedDigit()
                 }
             }
+            .accessibilityLabel("CreditBar")
         }
         .menuBarExtraStyle(.window)
 
@@ -34,4 +41,21 @@ struct CreditBarApp: App {
                 .environment(store)
         }
     }
+}
+
+@MainActor
+private enum MenuBarLogo {
+    static let templateImage: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "MenuBarIcon", withExtension: "svg"),
+              let raw = NSImage(contentsOf: url) else {
+            return nil
+        }
+        let targetSize = NSSize(width: 21, height: 17)
+        let image = NSImage(size: targetSize, flipped: false) { rect in
+            raw.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
 }
