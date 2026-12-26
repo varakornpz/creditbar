@@ -42,16 +42,23 @@ struct SettingsView: View {
             settingsHeaderBar
             Divider()
 
-            Group {
-                switch selectedTab {
-                case .general:
-                    generalTab
-                case .info:
-                    infoTab
-                case .appearance:
-                    appearanceTab
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 18) {
+                    switch selectedTab {
+                    case .general:
+                        generalTab
+                    case .info:
+                        infoTab
+                    case .appearance:
+                        appearanceTab
+                    }
                 }
+                .padding(.horizontal, 18)
+                .padding(.top, 16)
+                .padding(.bottom, 22)
             }
+            .scrollIndicators(.never)
+            .scrollBounceBehavior(.basedOnSize)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 560, height: 676)
@@ -82,28 +89,59 @@ struct SettingsView: View {
 
     // MARK: - General Tab
 
+    @ViewBuilder
     private var generalTab: some View {
-        Form {
-            Section("Refresh & Alerts") {
-                Picker("Auto-refresh interval", selection: Binding(
-                    get: { store.preferences.refreshIntervalMinutes },
-                    set: { newValue in store.updatePreferences { $0.refreshIntervalMinutes = newValue } }
-                )) {
-                    Text("Every 5 minutes").tag(5)
-                    Text("Every 15 minutes").tag(15)
-                    Text("Every 30 minutes").tag(30)
-                    Text("Every 60 minutes").tag(60)
+        settingsSection(title: "Refresh & Alerts") {
+            SettingsCard {
+                SettingsRow {
+                    Text("Auto-refresh interval")
+                    Spacer(minLength: 12)
+                    Picker("", selection: Binding(
+                        get: { store.preferences.refreshIntervalMinutes },
+                        set: { newValue in store.updatePreferences { $0.refreshIntervalMinutes = newValue } }
+                    )) {
+                        Text("Every 5 minutes").tag(5)
+                        Text("Every 15 minutes").tag(15)
+                        Text("Every 30 minutes").tag(30)
+                        Text("Every 60 minutes").tag(60)
+                    }
+                    .labelsHidden()
+                    .frame(width: 158)
                 }
 
-                Toggle("Notify when balance or quota drops below threshold", isOn: Binding(
-                    get: { store.preferences.notifyOnLowBalance },
-                    set: { newValue in store.updatePreferences { $0.notifyOnLowBalance = newValue } }
-                ))
-            }
+                SettingsRowDivider()
 
-            Section {
+                SettingsToggleRow(
+                    title: "Notify when balance or quota drops below threshold",
+                    isOn: Binding(
+                        get: { store.preferences.notifyOnLowBalance },
+                        set: { newValue in store.updatePreferences { $0.notifyOnLowBalance = newValue } }
+                    )
+                )
+            }
+        }
+
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text("Local Subscriptions on This Mac")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Spacer()
+                Button {
+                    store.scanLocalSubscriptions()
+                } label: {
+                    Label("Rescan", systemImage: "arrow.clockwise")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .frame(height: 22)
+            .padding(.horizontal, 2)
+
+            SettingsCard {
                 if store.detectedLocalSubscriptions.isEmpty {
-                    HStack {
+                    SettingsRow {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("No local CLI or desktop app sessions found")
                                 .font(.body)
@@ -111,16 +149,17 @@ struct SettingsView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
-                        Spacer()
+                        Spacer(minLength: 12)
                         Button("Scan again") {
                             store.scanLocalSubscriptions()
                         }
+                        .buttonStyle(.bordered)
                         .controlSize(.small)
                     }
                 } else {
-                    ForEach(store.detectedLocalSubscriptions) { detected in
+                    ForEach(Array(store.detectedLocalSubscriptions.enumerated()), id: \.element.id) { index, detected in
                         let alreadyAdded = store.accounts.contains { $0.subscriptionProvider == detected.provider }
-                        HStack(spacing: 10) {
+                        SettingsRow {
                             ProviderMarkView(
                                 presetID: detected.provider.presetID,
                                 iconName: detected.provider.iconName,
@@ -129,14 +168,17 @@ struct SettingsView: View {
                                 inset: 0.04,
                                 tint: CreditBarTheme.iconInk
                             )
+                            .frame(width: 20, height: 20)
+
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(detected.provider.displayName)
                                     .font(.body)
                                 Text(detected.accountLabel ?? detected.sourceDescription)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
-                            Spacer()
+                            Spacer(minLength: 12)
                             if alreadyAdded && !store.isDemoMode {
                                 Label("Connected", systemImage: "checkmark.circle.fill")
                                     .font(.caption)
@@ -149,26 +191,17 @@ struct SettingsView: View {
                                 .controlSize(.small)
                             }
                         }
+                        if index < store.detectedLocalSubscriptions.count - 1 {
+                            SettingsRowDivider()
+                        }
                     }
                 }
-            } header: {
-                HStack {
-                    Text("Local Subscriptions on This Mac")
-                    Spacer()
-                    Button {
-                        store.scanLocalSubscriptions()
-                    } label: {
-                        Label("Rescan", systemImage: "arrow.clockwise")
-                            .font(.caption.weight(.medium))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-                .frame(height: 22)
             }
+        }
 
-            Section("Demo & Preview") {
-                HStack {
+        settingsSection(title: "Demo & Preview") {
+            SettingsCard {
+                SettingsRow {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(store.isDemoMode ? "Demo mode is active" : "Isolated demo mode")
                             .font(.body)
@@ -176,99 +209,142 @@ struct SettingsView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    Spacer()
+                    Spacer(minLength: 12)
                     if store.isDemoMode {
-                        Button("Reset") {
-                            store.resetDemoMode()
+                        HStack(spacing: 8) {
+                            Button("Reset") {
+                                store.resetDemoMode()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            Button("Exit demo") {
+                                store.exitDemoMode()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                         }
-                        Button("Exit demo") {
-                            store.exitDemoMode()
-                        }
-                        .buttonStyle(.bordered)
                     } else {
                         Button("Enter demo") {
                             store.enterDemoMode()
                         }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
                 }
             }
+        }
 
-            Section("Storage & Security") {
-                LabeledContent("Secrets") {
+        settingsSection(title: "Storage & Security") {
+            SettingsCard {
+                SettingsRow {
+                    Text("Secrets")
+                    Spacer(minLength: 12)
                     Text("macOS Keychain (com.creditbar.apikeys)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                LabeledContent("Shared snapshot file") {
-                    HStack(spacing: 6) {
+
+                SettingsRowDivider()
+
+                SettingsRow {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Shared snapshot file")
                         Text(store.storageLocationPath)
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .textSelection(.enabled)
-                        HoverUtilityButton(helpText: copiedPath ? "Copied" : "Copy path") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(store.storageLocationPath, forType: .string)
-                            copiedPath = true
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                                copiedPath = false
-                            }
-                        } label: {
-                            Image(systemName: copiedPath ? "checkmark" : "doc.on.doc")
-                                .font(.caption)
-                                .foregroundStyle(copiedPath ? CreditBarTheme.healthy : .secondary)
+                    }
+                    Spacer(minLength: 8)
+                    HoverUtilityButton(helpText: copiedPath ? "Copied" : "Copy path") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(store.storageLocationPath, forType: .string)
+                        copiedPath = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            copiedPath = false
                         }
+                    } label: {
+                        Image(systemName: copiedPath ? "checkmark" : "doc.on.doc")
+                            .font(.caption)
+                            .foregroundStyle(copiedPath ? CreditBarTheme.healthy : .secondary)
                     }
                 }
             }
         }
-        .formStyle(.grouped)
     }
 
     // MARK: - Info Tab (Global Defaults + Per-Service OpenUsage-Style Switches)
 
+    @ViewBuilder
     private var infoTab: some View {
-        Form {
-            Section {
-                Picker("Show usage as", selection: Binding(
-                    get: { store.preferences.quotaMetricStyle },
-                    set: { newValue in store.updatePreferences { $0.quotaMetricStyle = newValue } }
-                )) {
-                    ForEach(QuotaMetricStyle.allCases) { style in
-                        Text(style.label).tag(style)
+        settingsSection(
+            title: "All Services",
+            footer: "Global display defaults applied across every service in the Menu Bar, Popover, and Desktop Widgets."
+        ) {
+            SettingsCard {
+                SettingsRow {
+                    Text("Show usage as")
+                    Spacer(minLength: 12)
+                    Picker("", selection: Binding(
+                        get: { store.preferences.quotaMetricStyle },
+                        set: { newValue in store.updatePreferences { $0.quotaMetricStyle = newValue } }
+                    )) {
+                        ForEach(QuotaMetricStyle.allCases) { style in
+                            Text(style.label).tag(style)
+                        }
                     }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 210)
                 }
-                .pickerStyle(.segmented)
 
-                Toggle("Show reset countdown", isOn: Binding(
-                    get: { store.preferences.showResetCountdown },
-                    set: { newValue in store.updatePreferences { $0.showResetCountdown = newValue } }
-                ))
+                SettingsRowDivider()
 
-                Toggle("Show progress bars", isOn: Binding(
-                    get: { store.preferences.showProgressBars },
-                    set: { newValue in store.updatePreferences { $0.showProgressBars = newValue } }
-                ))
+                SettingsToggleRow(
+                    title: "Show reset countdown",
+                    isOn: Binding(
+                        get: { store.preferences.showResetCountdown },
+                        set: { newValue in store.updatePreferences { $0.showResetCountdown = newValue } }
+                    )
+                )
 
-                Toggle("Show plan badge", isOn: Binding(
-                    get: { store.preferences.showPlanBadge },
-                    set: { newValue in store.updatePreferences { $0.showPlanBadge = newValue } }
-                ))
+                SettingsRowDivider()
 
-                Toggle("Show account email", isOn: Binding(
-                    get: { store.preferences.showAccountEmail },
-                    set: { newValue in store.updatePreferences { $0.showAccountEmail = newValue } }
-                ))
-            } header: {
-                Text("All Services")
-            } footer: {
-                Text("Global display defaults applied across every service in the Menu Bar, Popover, and Desktop Widgets.")
+                SettingsToggleRow(
+                    title: "Show progress bars",
+                    isOn: Binding(
+                        get: { store.preferences.showProgressBars },
+                        set: { newValue in store.updatePreferences { $0.showProgressBars = newValue } }
+                    )
+                )
+
+                SettingsRowDivider()
+
+                SettingsToggleRow(
+                    title: "Show plan badge",
+                    isOn: Binding(
+                        get: { store.preferences.showPlanBadge },
+                        set: { newValue in store.updatePreferences { $0.showPlanBadge = newValue } }
+                    )
+                )
+
+                SettingsRowDivider()
+
+                SettingsToggleRow(
+                    title: "Show account email",
+                    isOn: Binding(
+                        get: { store.preferences.showAccountEmail },
+                        set: { newValue in store.updatePreferences { $0.showAccountEmail = newValue } }
+                    )
+                )
             }
+        }
 
-            if store.sortedAccounts.isEmpty {
-                Section("Services") {
-                    HStack(spacing: 12) {
+        if store.sortedAccounts.isEmpty {
+            settingsSection(title: "Services") {
+                SettingsCard {
+                    SettingsRow {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("No services connected yet")
                                 .font(.body)
@@ -276,7 +352,7 @@ struct SettingsView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
-                        Spacer()
+                        Spacer(minLength: 12)
                         Button("Add Provider") {
                             store.prepareStandaloneAdd()
                             WindowLauncher.openAddProvider(using: openWindow)
@@ -285,107 +361,20 @@ struct SettingsView: View {
                         .controlSize(.small)
                     }
                 }
-            } else {
-                ForEach(store.sortedAccounts) { account in
-                    serviceInfoSection(for: account)
-                }
+            }
+        } else {
+            ForEach(store.sortedAccounts) { account in
+                serviceInfoSection(for: account)
             }
         }
-        .formStyle(.grouped)
     }
 
     @ViewBuilder
     private func serviceInfoSection(for account: TrackedAccount) -> some View {
         let snapshot = store.snapshots[account.id]
-        Section {
-            if !account.isEnabled {
-                Text("Hidden from Menu Bar and Desktop Widgets")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else if account.isSubscription {
-                let options = quotaWindowOptions(for: account, snapshot: snapshot)
-                let activeIDs = activeQuotaWindowIDs(for: account, options: options)
+        let showResetLink = account.isSubscription && !account.hiddenQuotaWindowIDs.isEmpty && account.isEnabled
 
-                ForEach(options) { option in
-                    let isOn = activeIDs.contains(option.id)
-                    let isLastActive = isOn && activeIDs.count == 1
-                    Toggle(isOn: Binding(
-                        get: { isOn },
-                        set: { newValue in
-                            guard !(isLastActive && !newValue) else { return }
-                            store.setQuotaWindowVisibility(
-                                accountID: account.id,
-                                windowID: option.id,
-                                isVisible: newValue
-                            )
-                        }
-                    )) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(option.title)
-                                .font(.body)
-                            if let subtitle = option.liveSummary {
-                                Text(subtitle)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                            }
-                        }
-                    }
-                    .disabled(isLastActive)
-                    .help(isLastActive ? "At least one quota window stays visible" : "Show or hide \(option.title)")
-                }
-
-                if (account.subscriptionProvider?.supportsExtraSpend ?? false) || snapshot?.extraSpendText != nil {
-                    Toggle(isOn: Binding(
-                        get: { account.showExtraSpend },
-                        set: { store.setShowExtraSpend(accountID: account.id, show: $0) }
-                    )) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Extra usage spend")
-                                .font(.body)
-                            if let extra = snapshot?.extraSpendText, !extra.isEmpty {
-                                Text(extra)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                            }
-                        }
-                    }
-                }
-
-                Toggle("Pin to Menu Bar", isOn: Binding(
-                    get: { account.isPinnedToMenuBar },
-                    set: { store.setPinned(accountID: account.id, isPinned: $0) }
-                ))
-            } else {
-                let pace = BalanceFormatter.paceSummary(
-                    dailyBurnRate: store.dailyBurnRate(for: account.id),
-                    daysRemaining: store.estimatedDaysRemaining(for: account.id),
-                    currency: snapshot?.currency ?? account.defaultCurrency
-                )
-
-                Toggle(isOn: Binding(
-                    get: { account.showBurnRate },
-                    set: { store.setShowBurnRate(accountID: account.id, show: $0) }
-                )) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Daily burn rate & runway")
-                            .font(.body)
-                        if let pace {
-                            Text(pace)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        }
-                    }
-                }
-
-                Toggle("Pin to Menu Bar", isOn: Binding(
-                    get: { account.isPinnedToMenuBar },
-                    set: { store.setPinned(accountID: account.id, isPinned: $0) }
-                ))
-            }
-        } header: {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
                 ProviderMarkView(
                     account: account,
@@ -418,7 +407,6 @@ struct SettingsView: View {
 
                 Spacer(minLength: 8)
 
-                let showResetLink = account.isSubscription && !account.hiddenQuotaWindowIDs.isEmpty && account.isEnabled
                 AccentLinkButton("Show all") {
                     store.resetQuotaWindowVisibility(accountID: account.id)
                 }
@@ -440,11 +428,236 @@ struct SettingsView: View {
                 ))
                 .labelsHidden()
                 .toggleStyle(.switch)
-                .controlSize(.mini)
+                .controlSize(.small)
                 .help(account.isEnabled ? "Hide \(account.displayName) from Menu Bar & Widgets" : "Enable \(account.displayName)")
             }
             .frame(height: 22)
-            .textCase(nil)
+            .padding(.leading, 2)
+            .padding(.trailing, 14)
+
+            SettingsCard {
+                if !account.isEnabled {
+                    SettingsRow {
+                        Text("Hidden from Menu Bar and Desktop Widgets")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    }
+                } else if account.isSubscription {
+                    let options = quotaWindowOptions(for: account, snapshot: snapshot)
+                    let activeIDs = activeQuotaWindowIDs(for: account, options: options)
+                    let showsExtraSpendRow = (account.subscriptionProvider?.supportsExtraSpend ?? false) || snapshot?.extraSpendText != nil
+
+                    ForEach(options) { option in
+                        let isOn = activeIDs.contains(option.id)
+                        let isLastActive = isOn && activeIDs.count == 1
+                        SettingsToggleRow(
+                            title: option.title,
+                            subtitle: option.liveSummary,
+                            isDisabled: isLastActive,
+                            helpText: isLastActive ? "At least one quota window stays visible" : "Show or hide \(option.title)",
+                            isOn: Binding(
+                                get: { isOn },
+                                set: { newValue in
+                                    guard !(isLastActive && !newValue) else { return }
+                                    store.setQuotaWindowVisibility(
+                                        accountID: account.id,
+                                        windowID: option.id,
+                                        isVisible: newValue
+                                    )
+                                }
+                            )
+                        )
+                        SettingsRowDivider()
+                    }
+
+                    if showsExtraSpendRow {
+                        SettingsToggleRow(
+                            title: "Extra usage spend",
+                            subtitle: snapshot?.extraSpendText,
+                            isOn: Binding(
+                                get: { account.showExtraSpend },
+                                set: { store.setShowExtraSpend(accountID: account.id, show: $0) }
+                            )
+                        )
+                        SettingsRowDivider()
+                    }
+
+                    SettingsToggleRow(
+                        title: "Pin to Menu Bar",
+                        isOn: Binding(
+                            get: { account.isPinnedToMenuBar },
+                            set: { store.setPinned(accountID: account.id, isPinned: $0) }
+                        )
+                    )
+                } else {
+                    let pace = BalanceFormatter.paceSummary(
+                        dailyBurnRate: store.dailyBurnRate(for: account.id),
+                        daysRemaining: store.estimatedDaysRemaining(for: account.id),
+                        currency: snapshot?.currency ?? account.defaultCurrency
+                    )
+
+                    SettingsToggleRow(
+                        title: "Daily burn rate & runway",
+                        subtitle: pace,
+                        isOn: Binding(
+                            get: { account.showBurnRate },
+                            set: { store.setShowBurnRate(accountID: account.id, show: $0) }
+                        )
+                    )
+
+                    SettingsRowDivider()
+
+                    SettingsToggleRow(
+                        title: "Pin to Menu Bar",
+                        isOn: Binding(
+                            get: { account.isPinnedToMenuBar },
+                            set: { store.setPinned(accountID: account.id, isPinned: $0) }
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    // MARK: - Appearance Tab
+
+    @ViewBuilder
+    private var appearanceTab: some View {
+        settingsSection(title: "Theme") {
+            SettingsCard {
+                HStack(spacing: 12) {
+                    ForEach(AppThemePreference.allCases) { option in
+                        ThemeChoiceCard(
+                            theme: option,
+                            isSelected: store.preferences.theme == option,
+                            action: {
+                                store.updatePreferences { $0.theme = option }
+                            }
+                        )
+                    }
+                }
+                .padding(14)
+            }
+        }
+
+        settingsSection(title: "Menu Bar") {
+            SettingsCard {
+                SettingsRow {
+                    Text("Display mode")
+                    Spacer(minLength: 12)
+                    Picker("", selection: Binding(
+                        get: { store.preferences.menuBarDisplayMode },
+                        set: { newValue in store.updatePreferences { $0.menuBarDisplayMode = newValue } }
+                    )) {
+                        ForEach(MenuBarDisplayMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 170)
+                }
+
+                SettingsRowDivider()
+
+                SettingsRow {
+                    Text("Preview")
+                    Spacer(minLength: 12)
+                    HStack(spacing: 6) {
+                        Image(systemName: "creditcard")
+                            .font(.system(size: 12, weight: .medium))
+                        if !menuBarPreviewText.isEmpty {
+                            Text(menuBarPreviewText)
+                                .font(.system(size: 12, weight: .medium))
+                                .monospacedDigit()
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.primary.opacity(0.07))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(CreditBarTheme.hairline.opacity(0.6), lineWidth: 0.5)
+                    )
+                }
+            }
+        }
+
+        settingsSection(title: "Popover & Meters") {
+            SettingsCard {
+                SettingsRow {
+                    Text("Row density")
+                    Spacer(minLength: 12)
+                    Picker("", selection: Binding(
+                        get: { store.preferences.popoverDensity },
+                        set: { newValue in store.updatePreferences { $0.popoverDensity = newValue } }
+                    )) {
+                        ForEach(PopoverDensity.allCases) { density in
+                            Text(density.label).tag(density)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 210)
+                }
+
+                SettingsRowDivider()
+
+                SettingsRow {
+                    Text("Progress bar color")
+                    Spacer(minLength: 12)
+                    Picker("", selection: Binding(
+                        get: { store.preferences.gaugeColorStyle },
+                        set: { newValue in store.updatePreferences { $0.gaugeColorStyle = newValue } }
+                    )) {
+                        ForEach(GaugeColorStyle.allCases) { style in
+                            Text(style.label).tag(style)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 150)
+                }
+
+                SettingsRowDivider()
+
+                SettingsRow {
+                    Text("Bar preview")
+                    Spacer(minLength: 12)
+                    HStack(spacing: 8) {
+                        meterSwatch(percent: 78)
+                        meterSwatch(percent: 28)
+                        meterSwatch(percent: 10)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func settingsSection<Content: View>(
+        title: String,
+        footer: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 2)
+
+            content()
+
+            if let footer, !footer.isEmpty {
+                Text(footer)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 2)
+                    .padding(.top, 1)
+            }
         }
     }
 
@@ -498,90 +711,6 @@ struct SettingsView: View {
         return account.hostDisplay
     }
 
-    // MARK: - Appearance Tab
-
-    private var appearanceTab: some View {
-        Form {
-            Section("Theme") {
-                HStack(spacing: 12) {
-                    ForEach(AppThemePreference.allCases) { option in
-                        ThemeChoiceCard(
-                            theme: option,
-                            isSelected: store.preferences.theme == option,
-                            action: {
-                                store.updatePreferences { $0.theme = option }
-                            }
-                        )
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-
-            Section("Menu Bar") {
-                Picker("Display mode", selection: Binding(
-                    get: { store.preferences.menuBarDisplayMode },
-                    set: { newValue in store.updatePreferences { $0.menuBarDisplayMode = newValue } }
-                )) {
-                    ForEach(MenuBarDisplayMode.allCases) { mode in
-                        Text(mode.label).tag(mode)
-                    }
-                }
-
-                LabeledContent("Preview") {
-                    HStack(spacing: 6) {
-                        Image(systemName: "creditcard")
-                            .font(.system(size: 12, weight: .medium))
-                        if !menuBarPreviewText.isEmpty {
-                            Text(menuBarPreviewText)
-                                .font(.system(size: 12, weight: .medium))
-                                .monospacedDigit()
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.primary.opacity(0.07))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(CreditBarTheme.hairline.opacity(0.6), lineWidth: 0.5)
-                    )
-                }
-            }
-
-            Section("Popover & Meters") {
-                Picker("Row density", selection: Binding(
-                    get: { store.preferences.popoverDensity },
-                    set: { newValue in store.updatePreferences { $0.popoverDensity = newValue } }
-                )) {
-                    ForEach(PopoverDensity.allCases) { density in
-                        Text(density.label).tag(density)
-                    }
-                }
-                .pickerStyle(.segmented)
-
-                Picker("Progress bar color", selection: Binding(
-                    get: { store.preferences.gaugeColorStyle },
-                    set: { newValue in store.updatePreferences { $0.gaugeColorStyle = newValue } }
-                )) {
-                    ForEach(GaugeColorStyle.allCases) { style in
-                        Text(style.label).tag(style)
-                    }
-                }
-
-                LabeledContent("Bar preview") {
-                    HStack(spacing: 8) {
-                        meterSwatch(percent: 78)
-                        meterSwatch(percent: 28)
-                        meterSwatch(percent: 10)
-                    }
-                }
-            }
-        }
-        .formStyle(.grouped)
-    }
-
     private var menuBarPreviewText: String {
         let live = store.menuBarTitle
         if !live.isEmpty || store.preferences.menuBarDisplayMode == .iconOnly {
@@ -615,6 +744,79 @@ struct SettingsView: View {
             }
         }
         .frame(width: 48, height: 4)
+    }
+}
+
+// MARK: - Crisp Native Settings Card & Row Primitives
+
+private struct SettingsCard<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            content()
+        }
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(CreditBarTheme.hairline.opacity(0.75), lineWidth: 0.5)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+private struct SettingsRow<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 10) {
+            content()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9.5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct SettingsToggleRow: View {
+    let title: String
+    var subtitle: String? = nil
+    var isDisabled: Bool = false
+    var helpText: String? = nil
+    @Binding var isOn: Bool
+
+    var body: some View {
+        SettingsRow {
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(title)
+                    .font(.body)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
+            Spacer(minLength: 12)
+            Toggle("", isOn: $isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .disabled(isDisabled)
+                .help(helpText ?? "")
+        }
+    }
+}
+
+private struct SettingsRowDivider: View {
+    var body: some View {
+        Divider()
+            .opacity(0.6)
+            .padding(.horizontal, 14)
     }
 }
 
