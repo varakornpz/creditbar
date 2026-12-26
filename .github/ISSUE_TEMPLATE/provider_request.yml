@@ -1,0 +1,42 @@
+name: Provider Preset Request
+description: Request a built-in JSON preset for an AI API provider
+title: "[Provider] "
+labels: ["enhancement", "provider"]
+body:
+  - type: input
+    id: provider_name
+    attributes:
+      label: Provider name
+      placeholder: e.g. Groq, Together AI, Fireworks, Hyperbolic
+    validations:
+      required: true
+  - type: input
+    id: endpoint
+    attributes:
+      label: Balance / Credits API endpoint
+      description: HTTP method and URL used to check remaining balance or credits
+      placeholder: e.g. GET https://api.example.com/v1/credits
+    validations:
+      required: true
+  - type: input
+    id: auth
+    attributes:
+      label: Authentication header format
+      placeholder: e.g. Authorization: Bearer <key> or x-api-key: <key>
+    validations:
+      required: true
+  - type: textarea
+    id: response_sample
+    attributes:
+      label: Sample JSON response (redact any secrets!)
+      description: Paste an example JSON payload returned by the endpoint so we can map the exact JSONPaths.
+      render: json
+    validations:
+      required: true
+  - type: input
+    id: docs_url
+    attributes:
+      label: Official API documentation URL
+      placeholder: https://docs.example.com/billing
+    validations:
+      required: false

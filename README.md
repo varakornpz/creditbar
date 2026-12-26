@@ -1,74 +1,122 @@
 # CreditBar
 
-A native macOS **Menu Bar**, **Full Dashboard**, and **WidgetKit Desktop Widget** application for tracking prepaid AI API credit balances across multiple providers — including **OpenUncensored**, **OpenRouter**, **DeepSeek**, **SiliconFlow**, **Moonshot / Kimi**, **NanoGPT**, **OneAPI / NewAPI proxies**, and **any custom JSON endpoint**.
+**Native macOS Menu Bar, Desktop Widget, and Dashboard for tracking AI API credit balances.**
 
-## Features
+[![macOS 14+](https://img.shields.io/badge/macOS-14.0%2B-000000?logo=apple)](https://www.apple.com/macos/)
+[![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138?logo=swift&logoColor=white)](https://swift.org)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![CI](https://github.com/varakornpz/creditbar/actions/workflows/ci.yml/badge.svg)](https://github.com/varakornpz/creditbar/actions/workflows/ci.yml)
 
-- **Menu Bar Tracker (`MenuBarExtra`)**: Live combined balance, pinned account, or lowest-balance readout right in your macOS menu bar.
-- **Full Dashboard Window**: Open a full macOS window when managing many providers — combined USD balance summary, 7-day trend chart, searchable/filterable ledger, per-provider history chart, daily burn-rate & runway estimates, and low-balance notifications.
-- **macOS Desktop & Notification Center Widget (`WidgetKit`)**: Native Small, Medium, and Large desktop widgets synced directly from the app.
-- **Config-Driven Preset Engine**: Add or share providers as plain JSON specs (`Sources/CreditBarCore/Resources/default-presets.json`) without modifying Swift code.
-- **Live Connection Tester & JSON Inspector**: Test any API key + endpoint inside the editor, inspect the pretty-printed JSON response, and click any discovered numeric field to map its JSONPath automatically.
-- **Keychain-First Security**: API keys are stored exclusively in the macOS Keychain (`com.creditbar.apikeys`) and never written to disk in plaintext JSON.
+CreditBar keeps all your prepaid AI API credits and proxy quotas visible at a glance — **OpenUncensored**, **OpenRouter**, **DeepSeek**, **SiliconFlow**, **Moonshot / Kimi**, **NanoGPT**, **OneAPI / NewAPI**, and **any custom JSON REST endpoint** — designed to blend cleanly into native macOS.
 
-## Built-in Provider Presets
+---
 
-| Provider | Method | Default Endpoint | Extraction |
+## Why CreditBar?
+
+Most AI quota trackers focus on subscription tools (Claude Pro, Cursor, ChatGPT) and don't support prepaid API keys or self-hosted proxies. CreditBar is built specifically for developers juggling multiple pay-as-you-go API keys:
+
+- **Headerless Menu Bar Popover:** Opens directly into your provider balances with hidden scrollbars, dynamic screen-aware height (expanding cleanly up to your display's visible height), and a compact single-row footer.
+- **Native macOS Desktop Widgets (`WidgetKit`):** Small (up to 5 providers), Medium (adaptive 1- or 2-column grid, up to 10 providers), and Large (up to 10 providers) widgets with minimal monochrome brand marks.
+- **Full Dashboard Window:** When tracking many keys, open the full macOS window for combined totals across currencies, 7-day balance trends, searchable filtering, daily burn rate, and estimated runway.
+- **Prepaid Wallets vs. Capped Limits:** Open-ended prepaid wallets (like OpenUncensored, DeepSeek, or NanoGPT) display remaining balance, burn rate, and estimated days remaining — never a fake percentage bar — with an optional user-defined **Reference Budget** if you want a gauge.
+- **Config-Driven JSON Presets + Live JSON Inspector:** Paste any endpoint and API key, click **Test connection**, inspect the live JSON response, and click any discovered numeric field to map its JSONPath automatically.
+- **Isolated Offline Demo Mode:** Try Refresh, Test Connection, simulated top-ups, and Desktop Widget previews offline without touching your real accounts or Keychain.
+
+---
+
+## Supported Providers
+
+| Provider | Billing Style | Method | Default Endpoint |
 | :--- | :--- | :--- | :--- |
-| **OpenUncensored** | `GET` | `https://api.openuncensored.com/v1/credits` | Fallback JSONPaths (`balance`, `credits`, `remaining`, `data.balance`, …) — editable + live JSON inspector |
-| **OpenRouter (Credits)** | `GET` | `https://openrouter.ai/api/v1/credits` | `data.total_credits - data.total_usage` |
-| **OpenRouter (Key Limit)** | `GET` | `https://openrouter.ai/api/v1/key` | `data.limit_remaining` / `data.limit` |
-| **DeepSeek** | `GET` | `https://api.deepseek.com/user/balance` | `balance_infos[0].total_balance` + dynamic currency |
-| **SiliconFlow (Global & CN)** | `GET` | `https://api.siliconflow.com/v1/user/info` | `data.totalBalance` |
-| **Moonshot / Kimi (Global & CN)** | `GET` | `https://api.moonshot.ai/v1/users/me/balance` | `data.available_balance` |
-| **NanoGPT** | `POST` | `https://nano-gpt.com/api/check-balance` | `usd_balance` via `x-api-key` header |
-| **OneAPI / NewAPI Proxy** | `GET` | Custom proxy `/v1/dashboard/billing/credit_grants` | `total_available` / `total_granted` |
-| **Custom JSON Endpoint** | `GET`/`POST` | Any HTTPS REST endpoint | Custom header, prefix, body & JSONPath |
+| **OpenUncensored** | Prepaid wallet | `GET` | `https://api.openuncensored.com/v1/credits` *(editable)* |
+| **OpenRouter (Credits)** | Cumulative credits | `GET` | `https://openrouter.ai/api/v1/credits` |
+| **OpenRouter (Key Limit)** | Key cap | `GET` | `https://openrouter.ai/api/v1/key` |
+| **DeepSeek** | Prepaid wallet (USD/CNY) | `GET` | `https://api.deepseek.com/user/balance` |
+| **SiliconFlow (Global & CN)** | Prepaid wallet (USD/CNY) | `GET` | `https://api.siliconflow.com/v1/user/info` |
+| **Moonshot / Kimi (Global & CN)** | Prepaid wallet (USD/CNY) | `GET` | `https://api.moonshot.ai/v1/users/me/balance` |
+| **NanoGPT** | Prepaid wallet | `POST` | `https://nano-gpt.com/api/check-balance` (`x-api-key`) |
+| **OneAPI / NewAPI Proxy** | Proxy quota | `GET` | Custom `/v1/dashboard/billing/credit_grants` |
+| **Custom JSON Endpoint** | Any REST API | `GET`/`POST` | Custom URL, header, body & JSONPath |
 
-## Requirements
+You can also **Import / Export Preset JSON files** directly from the Dashboard to share custom provider definitions.
 
+---
+
+## Security & Privacy
+
+- **100% Local-First:** Zero backend servers, zero accounts, zero analytics or telemetry.
+- **Keychain-Only Secrets:** API keys are saved strictly in the macOS Keychain (`com.creditbar.apikeys`) and never written to disk in plaintext.
+- **Separated Demo Storage:** Demo Mode writes only to a temporary `creditbar-demo-state.json` file with an in-memory secret store and removes it automatically when you exit Demo Mode.
+
+See [SECURITY.md](SECURITY.md) for full details.
+
+---
+
+## Getting Started
+
+### Requirements
 - macOS 14.0 (Sonoma) or newer
-- Xcode 16+ / Swift 6
+- Xcode 16+ / Swift 6 (when building from source)
 
-## Quick Start
+### Build & Run Locally (Free — No Paid Developer Account Needed)
 
-### 1. Run Unit Tests (`CreditBarCore`)
 ```bash
-swift test
-```
-
-### 2. Open and Run in Xcode (App + Desktop Widget)
-```bash
+git clone https://github.com/varakornpz/creditbar.git
+cd creditbar
 open CreditBar.xcodeproj
 ```
-Select the **CreditBar** scheme and press **Run (`Cmd + R`)**.
 
-To build from the command line:
+Select the **CreditBar** scheme and press **Cmd + R**.
+
+Once launched, right-click your macOS desktop -> **Edit Widgets…** -> search **CreditBar** to place a Small, Medium, or Large Desktop Widget.
+
+### Command Line Testing & Build
+
 ```bash
+# Run all Swift Testing unit tests (Core, JSONPath, Fetcher, SVG Marks, Demo Isolation)
+swift test
+
+# Build CreditBar.app + embedded CreditBarWidgetExtension.appex
 xcodebuild -project CreditBar.xcodeproj -scheme CreditBar -configuration Debug build
-```
 
-If you add or rename Swift files, regenerate the Xcode project cleanly with:
-```bash
+# Regenerate CreditBar.xcodeproj after adding/removing Swift or SVG files
 python3 scripts/generate_xcodeproj.py
 ```
 
-## Signing & Desktop Widget Notes
+### Gatekeeper Note for Unsigned Releases
+Until builds are notarized with a paid Apple Developer ID certificate, downloaded `.dmg` builds from GitHub Releases may trigger macOS Gatekeeper. You can allow the app via **System Settings -> Privacy & Security -> Open Anyway**, or run:
 
-- By default, the project uses ad-hoc signing (`CODE_SIGN_IDENTITY = "-"`) with **no provisioning profile required**, so you can build and run locally with **$0 Apple Developer cost**.
-- The main app writes non-secret balance snapshots to `~/Library/Application Support/CreditBar/creditbar-state.json`, and the sandboxed `CreditBarWidgetExtension` reads that same file via a read-only home-relative exception (and automatically upgrades to an App Group container if you enable `group.com.creditbar.shared` for Mac App Store builds).
-- API keys are stored strictly in the macOS Keychain (`com.creditbar.apikeys`) and are never written to the shared snapshot file.
-- When distributing publicly outside the App Store, an Apple Developer Program membership ($99/year) is required for Developer ID signing and notarization to bypass macOS Gatekeeper warnings.
+```bash
+xattr -cr /Applications/CreditBar.app
+```
+
+---
 
 ## Project Structure
 
 ```text
-├── Package.swift                                  # SwiftPM package for CreditBarCore + unit tests
+├── Package.swift                                  # SwiftPM manifest for CreditBarCore + tests
 ├── CreditBar.xcodeproj                            # Native macOS App + WidgetKit Extension project
 ├── scripts/generate_xcodeproj.py                  # Deterministic Xcode project generator
 ├── Sources/
-│   ├── CreditBarCore/                             # Shared models, JSONPath engine, HTTP fetcher, Keychain & shared state
-│   ├── CreditBarApp/                              # MenuBarExtra, Dashboard window, Account Editor + JSON Inspector, Settings
-│   └── CreditBarWidget/                           # WidgetKit Desktop Widget (Small / Medium / Large)
-└── Tests/CreditBarCoreTests/                      # Swift Testing unit tests
+│   ├── CreditBarCore/
+│   │   ├── Assets/ProviderMarks.swift             # Optical-bounds monochrome SVG template renderer
+│   │   ├── Demo/DemoEnvironment.swift             # Isolated offline DemoBalanceFetcher & fixtures
+│   │   ├── Engine/                                # JSONPathExtractor, BalanceFetcher, PresetCatalog
+│   │   ├── Models/                                # ProviderPreset, TrackedAccount, BalanceSnapshot
+│   │   ├── Storage/                               # KeychainSecretStore, SharedStore, Formatting
+│   │   └── Resources/                             # default-presets.json & monochrome ProviderIcons/*.svg
+│   ├── CreditBarApp/                              # MenuBarExtra, Dashboard, Detail Panel, JSON Inspector, Settings
+│   └── CreditBarWidget/                           # WidgetKit Desktop Widgets (Small / Medium / Large)
+└── Tests/CreditBarCoreTests/                      # Swift Testing suites
 ```
+
+---
+
+## Contributing
+
+Contributions — especially new provider presets and monochrome SVG icons — are very welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for a step-by-step guide, or open a [Provider Preset Request](.github/ISSUE_TEMPLATE/provider_request.yml).
+
+## License
+
+MIT — see [LICENSE](LICENSE).

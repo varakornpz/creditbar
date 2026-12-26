@@ -1,0 +1,41 @@
+name: Bug Report
+description: Report a bug in CreditBar
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open CreditBar...
+        2. Click...
+    validations:
+      required: true
+  - type: input
+    id: macos_version
+    attributes:
+      label: macOS version
+      placeholder: e.g. macOS 15.3 (Apple Silicon)
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Affected area
+      options:
+        - Menu Bar Popover
+        - Dashboard Window
+        - Desktop Widget (WidgetKit)
+        - Account Editor / JSON Inspector
+        - Demo Mode
+        - Keychain / Storage
+    validations:
+      required: true
