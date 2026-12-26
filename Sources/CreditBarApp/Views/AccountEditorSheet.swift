@@ -38,6 +38,7 @@ struct AccountEditorSheet: View {
 
     // API Credit state
     @State private var selectedPresetID: String = "openuncensored"
+    @State private var presetFilterText: String = ""
     @State private var apiKey: String = ""
     @State private var showAPIKey: Bool = false
     @State private var method: HTTPMethod = .get
@@ -733,48 +734,226 @@ struct AccountEditorSheet: View {
 
     // MARK: - API Credit Configuration
 
+    private var trackedAPIPresetIDs: Set<String> {
+        store.isDemoMode ? [] : Set(store.apiCreditAccounts.map(\.presetID))
+    }
+
+    private var filteredAPIPresets: [ProviderPreset] {
+        let query = presetFilterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return store.allPresets }
+        return store.allPresets.filter { preset in
+            preset.name.localizedCaseInsensitiveContains(query)
+                || preset.category.localizedCaseInsensitiveContains(query)
+                || preset.id.localizedCaseInsensitiveContains(query)
+                || apiPresetCompactTitle(preset).localizedCaseInsensitiveContains(query)
+                || apiPresetSubtitle(preset).localizedCaseInsensitiveContains(query)
+                || (preset.notes?.localizedCaseInsensitiveContains(query) ?? false)
+        }
+    }
+
+    private func apiPresetCompactTitle(_ preset: ProviderPreset) -> String {
+        switch preset.id {
+        case "openrouter-credits", "openrouter-key":
+            return "OpenRouter"
+        case "siliconflow-global", "siliconflow-cn":
+            return "SiliconFlow"
+        case "moonshot-ai", "moonshot-cn":
+            return "Moonshot · Kimi"
+        case "oneapi-proxy":
+            return "OneAPI / NewAPI"
+        case "custom-json":
+            return "Custom JSON"
+        default:
+            return preset.name
+        }
+    }
+
+    private func apiPresetSubtitle(_ preset: ProviderPreset) -> String {
+        switch preset.id {
+        case "openrouter-credits":
+            return "Account Credits"
+        case "openrouter-key":
+            return "API Key Limit"
+        case "deepseek":
+            return "USD / CNY"
+        case "siliconflow-global":
+            return "Global (USD)"
+        case "siliconflow-cn":
+            return "China (CNY)"
+        case "moonshot-ai":
+            return "Global (USD)"
+        case "moonshot-cn":
+            return "China (CNY)"
+        case "oneapi-proxy":
+            return "Self-Hosted Proxy"
+        case "custom-json":
+            return "Any REST Endpoint"
+        default:
+            return preset.category
+        }
+    }
+
     private var presetPickerSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Provider Preset")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    ProviderMarkView(
-                        presetID: selectedPresetID,
-                        iconName: currentPreset?.iconName,
-                        fallbackSymbol: currentPreset?.iconSymbol ?? "curlybraces",
-                        size: 17,
-                        inset: 0.04,
-                        tint: CreditBarTheme.iconInk
-                    )
-                    .frame(width: 22, height: 22)
-
-                    Picker("Preset", selection: $selectedPresetID) {
-                        ForEach(store.allPresets) { preset in
-                            Text("\(preset.name) — \(preset.category)")
-                                .tag(preset.id)
+            HStack(alignment: .center, spacing: 6) {
+                Text("API Provider")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text("· \(store.allPresets.count) presets")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                Spacer(minLength: 8)
+                HStack(spacing: 5) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                    TextField("Filter…", text: $presetFilterText)
+                        .textFieldStyle(.plain)
+                        .font(.caption)
+                        .frame(width: 126)
+                    if !presetFilterText.isEmpty {
+                        Button {
+                            presetFilterText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.tertiary)
                         }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .onChange(of: selectedPresetID) { _, newValue in
-                        if let preset = store.allPresets.first(where: { $0.id == newValue }) {
-                            applyPreset(preset)
-                        }
+                        .buttonStyle(.plain)
                     }
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(CreditBarTheme.cardBorder, lineWidth: 1)
+                )
+            }
 
-                if let note = currentPreset?.notes {
+            let columns = [
+                GridItem(.flexible(), spacing: 7),
+                GridItem(.flexible(), spacing: 7),
+                GridItem(.flexible(), spacing: 7)
+            ]
+
+            ScrollViewReader { scrollProxy in
+                ScrollView(.vertical) {
+                    Group {
+                        if filteredAPIPresets.isEmpty {
+                            Text("No matching API preset")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 28)
+                        } else {
+                            LazyVGrid(columns: columns, spacing: 7) {
+                                ForEach(filteredAPIPresets) { preset in
+                                    apiPresetTile(preset)
+                                }
+                            }
+                            .padding(8)
+                        }
+                    }
+                    .suppressAppKitScrollBars()
+                }
+                .cleanScrollIndicators()
+                .frame(height: 170)
+                .onAppear {
+                    DispatchQueue.main.async {
+                        scrollProxy.scrollTo(selectedPresetID, anchor: .center)
+                    }
+                }
+            }
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.primary.opacity(0.025))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(CreditBarTheme.cardBorder, lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            if let note = currentPreset?.notes, !note.isEmpty {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 1.5)
                     Text(note)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 2)
+            }
+        }
+    }
+
+    private func apiPresetTile(_ preset: ProviderPreset) -> some View {
+        let isSelected = selectedPresetID == preset.id
+        let isTracked = trackedAPIPresetIDs.contains(preset.id)
+        let baseSubtitle = apiPresetSubtitle(preset)
+        let subtitle = isTracked ? "Added · \(baseSubtitle)" : baseSubtitle
+        let tileFill: Color = isSelected
+            ? Color.accentColor.opacity(0.10)
+            : Color(nsColor: .controlBackgroundColor)
+        let tileBorder: Color = isSelected
+            ? Color.accentColor.opacity(0.55)
+            : CreditBarTheme.cardBorder
+
+        return Button {
+            selectedPresetID = preset.id
+            applyPreset(preset)
+        } label: {
+            HStack(spacing: 8) {
+                ProviderMarkView(
+                    presetID: preset.id,
+                    iconName: preset.iconName,
+                    fallbackSymbol: preset.iconSymbol,
+                    size: 15,
+                    inset: 0.04,
+                    tint: isSelected ? .primary : CreditBarTheme.iconInk
+                )
+                .frame(width: 18, height: 18)
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(apiPresetCompactTitle(preset))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    Text(subtitle)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 2)
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.accentColor)
                 }
             }
-            .padding(12)
-            .hairlineSurface(cornerRadius: 10)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                    .fill(tileFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                    .strokeBorder(tileBorder, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .id(preset.id)
     }
 
     private var identityAndSecretSection: some View {
@@ -1341,7 +1520,7 @@ struct AccountEditorSheet: View {
         usedPathsText = preset.usedPaths.joined(separator: ", ")
         currencyPathsText = preset.currencyPaths.joined(separator: ", ")
         defaultCurrency = preset.defaultCurrency
-        showAdvancedConfig = ["openuncensored", "custom-json", "oneapi-proxy"].contains(preset.id)
+        showAdvancedConfig = ["custom-json", "oneapi-proxy"].contains(preset.id)
         testResult = nil
     }
 
