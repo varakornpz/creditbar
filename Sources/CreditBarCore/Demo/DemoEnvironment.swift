@@ -9,35 +9,113 @@ public enum DemoFixtures {
             presets.first { $0.id == id } ?? presets[0]
         }
 
+        // Subscriptions (ChatGPT Plus & Claude Pro)
+        let chatGPT = TrackedAccount.subscription(
+            provider: .chatgpt,
+            displayName: "ChatGPT",
+            authMode: .oauth,
+            accountEmail: "demo@example.com",
+            isPinnedToMenuBar: true,
+            lowQuotaThresholdPercent: 15.0,
+            sortOrder: 0
+        )
+
+        let claude = TrackedAccount.subscription(
+            provider: .claude,
+            displayName: "Claude",
+            authMode: .oauth,
+            accountEmail: "demo@example.com",
+            isPinnedToMenuBar: true,
+            lowQuotaThresholdPercent: 15.0,
+            sortOrder: 1
+        )
+
+        // Prepaid & Capped API Credits
         let openUncensored = TrackedAccount.from(
             preset: preset("openuncensored"),
             displayName: "OpenUncensored",
-            sortOrder: 0
+            sortOrder: 2
         )
 
         var openRouter = TrackedAccount.from(
             preset: preset("openrouter-credits"),
             displayName: "OpenRouter Main",
-            sortOrder: 1
+            sortOrder: 3
         )
         openRouter.isPinnedToMenuBar = true
 
         let deepSeek = TrackedAccount.from(
             preset: preset("deepseek"),
             displayName: "DeepSeek API",
-            sortOrder: 2
+            sortOrder: 4
         )
 
         var nanoGPT = TrackedAccount.from(
             preset: preset("nanogpt"),
             displayName: "NanoGPT Prepaid",
-            sortOrder: 3
+            sortOrder: 5
         )
         nanoGPT.referenceBudget = 20.0
 
-        let accounts = [openUncensored, openRouter, deepSeek, nanoGPT]
+        let accounts = [chatGPT, claude, openUncensored, openRouter, deepSeek, nanoGPT]
+
+        let chatGPTSessionReset = now.addingTimeInterval(3 * 3600 + 18 * 60)
+        let chatGPTWeeklyReset = now.addingTimeInterval(4 * 86_400 + 6 * 3600)
+        let claudeSessionReset = now.addingTimeInterval(1 * 3600 + 42 * 60)
+        let claudeWeeklyReset = now.addingTimeInterval(5 * 86_400 + 2 * 3600)
 
         let snapshots: [UUID: BalanceSnapshot] = [
+            chatGPT.id: BalanceSnapshot(
+                accountID: chatGPT.id,
+                status: .ok,
+                httpStatusCode: 200,
+                matchedRemainingPath: "rate_limit.primary_window.used_percent",
+                rawResponsePreview: #"{"plan_type": "plus", "rate_limit": {"primary_window": {"used_percent": 24, "limit_window_seconds": 18000}, "secondary_window": {"used_percent": 38, "limit_window_seconds": 604800}}}"#,
+                fetchedAt: now,
+                planName: "Plus",
+                quotaWindows: [
+                    QuotaWindow(
+                        id: "session",
+                        label: "Session",
+                        usedPercent: 24,
+                        resetsAt: chatGPTSessionReset,
+                        periodSeconds: 18_000
+                    ),
+                    QuotaWindow(
+                        id: "weekly",
+                        label: "Weekly",
+                        usedPercent: 38,
+                        resetsAt: chatGPTWeeklyReset,
+                        periodSeconds: 604_800
+                    )
+                ]
+            ),
+            claude.id: BalanceSnapshot(
+                accountID: claude.id,
+                status: .ok,
+                httpStatusCode: 200,
+                matchedRemainingPath: "five_hour.utilization",
+                rawResponsePreview: #"{"five_hour": {"utilization": 58}, "seven_day": {"utilization": 22}, "extra_usage": {"is_enabled": true, "used_credits": 240, "monthly_limit": 2000, "currency": "USD"}}"#,
+                fetchedAt: now,
+                planName: "Pro",
+                quotaWindows: [
+                    QuotaWindow(
+                        id: "session",
+                        label: "Session",
+                        usedPercent: 58,
+                        resetsAt: claudeSessionReset,
+                        periodSeconds: 18_000
+                    ),
+                    QuotaWindow(
+                        id: "weekly",
+                        label: "Weekly",
+                        usedPercent: 22,
+                        resetsAt: claudeWeeklyReset,
+                        periodSeconds: 604_800
+                    )
+                ],
+                extraSpendText: "Extra usage $2.40 / $20.00"
+            ),
             openUncensored.id: BalanceSnapshot(
                 accountID: openUncensored.id,
                 remaining: 8.42,
@@ -124,6 +202,15 @@ public enum DemoFixtures {
     public static func makeInitialSecretStore(for accounts: [TrackedAccount]) -> InMemorySecretStore {
         var secrets: [UUID: String] = [:]
         for account in accounts {
+            if account.isSubscription {
+                let bundle = SubscriptionTokenBundle(
+                    accessToken: "demo-oauth-\(account.subscriptionProvider?.rawValue ?? "sub")",
+                    refreshToken: "demo-refresh-token",
+                    accountLabel: account.accountEmail ?? "demo@example.com"
+                )
+                secrets[account.id] = bundle.encodedString()
+                continue
+            }
             switch account.presetID {
             case "openuncensored":
                 secrets[account.id] = "ou-demo-preview-key"
@@ -138,31 +225,27 @@ public enum DemoFixtures {
 }
 
 /// Offline simulated `BalanceFetching` implementation used exclusively while Demo Mode is active.
-/// Produces realistic JSON payloads matching each preset's schema and runs them through the real
-/// `JSONPathExtractor`, so Refresh, burn-rate charts, and Test Connection all work offline without errors.
+/// Handles both prepaid API JSON endpoints (via `JSONPathExtractor`) and subscriptions (ChatGPT, Claude, Cursor, Copilot).
 public final class DemoBalanceFetcher: BalanceFetching, @unchecked Sendable {
     private let lock = NSLock()
     private var simulatedBalances: [UUID: Double]
     private var simulatedTotals: [UUID: Double]
+    private var simulatedSubscriptionWindows: [UUID: [QuotaWindow]]
+    private var simulatedPlans: [UUID: String]
+    private var simulatedExtraSpend: [UUID: String]
     private let simulatedLatencyNanoseconds: UInt64
 
     public init(
         initialSnapshots: [UUID: BalanceSnapshot] = [:],
         simulatedLatencyMilliseconds: UInt64 = 180
     ) {
-        var balances: [UUID: Double] = [:]
-        var totals: [UUID: Double] = [:]
-        for (id, snap) in initialSnapshots {
-            if let remaining = snap.remaining {
-                balances[id] = remaining
-            }
-            if let total = snap.total {
-                totals[id] = total
-            }
-        }
-        self.simulatedBalances = balances
-        self.simulatedTotals = totals
+        self.simulatedBalances = [:]
+        self.simulatedTotals = [:]
+        self.simulatedSubscriptionWindows = [:]
+        self.simulatedPlans = [:]
+        self.simulatedExtraSpend = [:]
         self.simulatedLatencyNanoseconds = simulatedLatencyMilliseconds * 1_000_000
+        self.seed(from: initialSnapshots)
     }
 
     public func fetchBalance(for account: TrackedAccount, apiKey: String) async -> BalanceSnapshot {
@@ -178,12 +261,24 @@ public final class DemoBalanceFetcher: BalanceFetching, @unchecked Sendable {
         defer { lock.unlock() }
         simulatedBalances = [:]
         simulatedTotals = [:]
+        simulatedSubscriptionWindows = [:]
+        simulatedPlans = [:]
+        simulatedExtraSpend = [:]
         for (id, snap) in snapshots {
             if let remaining = snap.remaining {
                 simulatedBalances[id] = remaining
             }
             if let total = snap.total {
                 simulatedTotals[id] = total
+            }
+            if let windows = snap.quotaWindows {
+                simulatedSubscriptionWindows[id] = windows
+            }
+            if let plan = snap.planName {
+                simulatedPlans[id] = plan
+            }
+            if let extra = snap.extraSpendText {
+                simulatedExtraSpend[id] = extra
             }
         }
     }
@@ -200,9 +295,30 @@ public final class DemoBalanceFetcher: BalanceFetching, @unchecked Sendable {
         return updated
     }
 
+    public func resetDemoSubscription(accountID: UUID) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let existing = simulatedSubscriptionWindows[accountID] {
+            simulatedSubscriptionWindows[accountID] = existing.map { win in
+                QuotaWindow(
+                    id: win.id,
+                    label: win.label,
+                    usedPercent: 8,
+                    resetsAt: win.resetsAt,
+                    periodSeconds: win.periodSeconds,
+                    detailText: win.detailText
+                )
+            }
+        }
+    }
+
     private func simulate(for account: TrackedAccount, deductUsage: Bool) async -> ConnectionTestResult {
         if simulatedLatencyNanoseconds > 0 {
             try? await Task.sleep(nanoseconds: simulatedLatencyNanoseconds)
+        }
+
+        if account.isSubscription {
+            return simulateSubscription(for: account, deductUsage: deductUsage)
         }
 
         let now = Date()
@@ -221,7 +337,6 @@ public final class DemoBalanceFetcher: BalanceFetching, @unchecked Sendable {
             return ConnectionTestResult(snapshot: snap, prettyJSON: pretty, discoveredNumericFields: [])
         }
 
-        // Exercise the exact same JSONPathExtractor rules used in Live Mode
         let discovered = JSONPathExtractor.discoverNumericFields(in: jsonObject)
         let totalMatch = JSONPathExtractor.extractFirstDouble(from: jsonObject, paths: account.totalPaths)
         let usedMatch = JSONPathExtractor.extractFirstDouble(from: jsonObject, paths: account.usedPaths)
@@ -277,6 +392,94 @@ public final class DemoBalanceFetcher: BalanceFetching, @unchecked Sendable {
         return ConnectionTestResult(snapshot: snap, prettyJSON: pretty, discoveredNumericFields: discovered)
     }
 
+    private func simulateSubscription(for account: TrackedAccount, deductUsage: Bool) -> ConnectionTestResult {
+        let now = Date()
+        let provider = account.subscriptionProvider ?? .chatgpt
+
+        let (windows, plan, extra): ([QuotaWindow], String, String?) = lock.withLock {
+            var current = simulatedSubscriptionWindows[account.id] ?? defaultDemoWindows(for: provider, now: now)
+            if deductUsage {
+                current = current.enumerated().map { idx, win in
+                    let delta = idx == 0 ? 4.0 : 1.5
+                    let nextUsed = min(100.0, win.usedPercent + delta)
+                    return QuotaWindow(
+                        id: win.id,
+                        label: win.label,
+                        usedPercent: nextUsed,
+                        resetsAt: win.resetsAt,
+                        periodSeconds: win.periodSeconds,
+                        detailText: win.detailText
+                    )
+                }
+            }
+            simulatedSubscriptionWindows[account.id] = current
+            let resolvedPlan = simulatedPlans[account.id] ?? defaultDemoPlan(for: provider)
+            simulatedPlans[account.id] = resolvedPlan
+            return (current, resolvedPlan, simulatedExtraSpend[account.id])
+        }
+
+        let status = SubscriptionUsageParser.computeSubscriptionStatus(
+            windows: windows,
+            lowThresholdPercent: account.lowBalanceThreshold
+        )
+        let previewObj: [String: Any] = [
+            "provider": provider.rawValue,
+            "plan": plan,
+            "windows": windows.map { [
+                "label": $0.label,
+                "used_percent": Int($0.usedPercent.rounded()),
+                "remaining_percent": Int($0.remainingPercent.rounded())
+            ] }
+        ]
+        let previewData = (try? JSONSerialization.data(withJSONObject: previewObj, options: [.prettyPrinted, .sortedKeys])) ?? Data()
+        let pretty = String(data: previewData, encoding: .utf8) ?? "{}"
+
+        let snap = BalanceSnapshot(
+            accountID: account.id,
+            status: status,
+            httpStatusCode: 200,
+            matchedRemainingPath: "\(provider.rawValue).quota",
+            rawResponsePreview: pretty,
+            fetchedAt: now,
+            planName: plan,
+            quotaWindows: windows,
+            extraSpendText: extra
+        )
+        return ConnectionTestResult(snapshot: snap, prettyJSON: pretty, discoveredNumericFields: [])
+    }
+
+    private func defaultDemoWindows(for provider: SubscriptionProvider, now: Date) -> [QuotaWindow] {
+        switch provider {
+        case .chatgpt:
+            return [
+                QuotaWindow(id: "session", label: "Session", usedPercent: 24, resetsAt: now.addingTimeInterval(3 * 3600 + 15 * 60), periodSeconds: 18_000),
+                QuotaWindow(id: "weekly", label: "Weekly", usedPercent: 38, resetsAt: now.addingTimeInterval(4 * 86_400 + 6 * 3600), periodSeconds: 604_800)
+            ]
+        case .claude:
+            return [
+                QuotaWindow(id: "session", label: "Session", usedPercent: 46, resetsAt: now.addingTimeInterval(2 * 3600 + 10 * 60), periodSeconds: 18_000),
+                QuotaWindow(id: "weekly", label: "Weekly", usedPercent: 28, resetsAt: now.addingTimeInterval(5 * 86_400), periodSeconds: 604_800)
+            ]
+        case .cursor:
+            return [
+                QuotaWindow(id: "plan", label: "Plan usage", usedPercent: 34, resetsAt: now.addingTimeInterval(14 * 86_400), periodSeconds: 2_592_000)
+            ]
+        case .copilot:
+            return [
+                QuotaWindow(id: "premium", label: "Premium", usedPercent: 29, resetsAt: now.addingTimeInterval(19 * 86_400), periodSeconds: 2_592_000, detailText: "213 / 300 left")
+            ]
+        }
+    }
+
+    private func defaultDemoPlan(for provider: SubscriptionProvider) -> String {
+        switch provider {
+        case .chatgpt: return "Plus"
+        case .claude: return "Pro"
+        case .cursor: return "Pro"
+        case .copilot: return "Pro"
+        }
+    }
+
     private func nextValues(for account: TrackedAccount, deductUsage: Bool) -> (remaining: Double, total: Double?) {
         lock.lock()
         defer { lock.unlock() }
@@ -291,7 +494,6 @@ public final class DemoBalanceFetcher: BalanceFetching, @unchecked Sendable {
             return (initialBalance, total)
         }
 
-        // Deterministic-feeling small deduction per manual refresh so charts & burn rate visibly move
         let step: Double
         switch account.presetID {
         case "openrouter-credits", "openrouter-key":
@@ -385,7 +587,6 @@ public final class DemoBalanceFetcher: BalanceFetching, @unchecked Sendable {
                 "currency": currency
             ]
         default:
-            // For custom endpoints, synthesize a payload matching the user's first remaining path when simple
             if let firstPath = account.remainingPaths.first, !firstPath.isEmpty, !firstPath.contains("[") {
                 object = buildNestedDictionary(path: firstPath, leafValue: roundedRemaining, currency: currency)
             } else {

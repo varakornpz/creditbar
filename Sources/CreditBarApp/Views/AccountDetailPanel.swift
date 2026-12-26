@@ -18,17 +18,25 @@ struct AccountDetailPanel: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 16) {
                 headerBlock
-                balanceMetricsBlock
-                historyChartBlock
-                endpointDetailsBlock
+
+                if account.isSubscription {
+                    subscriptionQuotasBlock
+                    subscriptionDetailsBlock
+                } else {
+                    balanceMetricsBlock
+                    historyChartBlock
+                    endpointDetailsBlock
+                }
+
                 if let raw = snapshot?.rawResponsePreview, !raw.isEmpty {
                     rawResponseBlock(raw)
                 }
+
                 actionsBlock
             }
-            .padding(18)
+            .padding(16)
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .confirmationDialog(
@@ -36,14 +44,16 @@ struct AccountDetailPanel: View {
             isPresented: $showingDeleteConfirm,
             titleVisibility: .visible
         ) {
-            Button("Delete account and Keychain key", role: .destructive) {
+            Button("Delete provider & credentials", role: .destructive) {
                 store.deleteAccount(id: account.id)
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This deletes the stored API key from macOS Keychain and clears its local balance history.")
+            Text("This removes the stored token/key from macOS Keychain and clears its local history.")
         }
     }
+
+    // MARK: - Header
 
     private var headerBlock: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -56,27 +66,43 @@ struct AccountDetailPanel: View {
             .frame(width: 30, height: 30)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(account.displayName)
-                    .font(.headline)
                 HStack(spacing: 6) {
-                    StatusDot(status: snapshot?.status, size: 7)
-                    Text(CreditBarTheme.statusLabel(for: snapshot?.status))
+                    Text(account.displayName)
+                        .font(.headline)
+                        .lineLimit(1)
+                    if let plan = snapshot?.planName, !plan.isEmpty {
+                        Text(plan)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(Color.primary.opacity(0.07)))
+                    }
+                }
+                HStack(spacing: 5) {
+                    StatusDot(status: snapshot?.status, size: 6.5)
+                    Text(CreditBarTheme.statusLabel(for: snapshot?.status, isSubscription: account.isSubscription))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Text("·")
-                        .foregroundStyle(.secondary)
-                    Text(account.category)
+                        .foregroundStyle(.tertiary)
+                    Text(account.isSubscription ? (account.subscriptionAuthMode?.label ?? "Subscription") : account.category)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
 
-            Spacer()
+            Spacer(minLength: 4)
 
             Button {
                 Task { await store.refreshAccount(id: account.id) }
             } label: {
-                Image(systemName: "arrow.clockwise")
+                if store.refreshingAccountIDs.contains(account.id) {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                }
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -85,9 +111,117 @@ struct AccountDetailPanel: View {
         }
     }
 
+    // MARK: - Subscription Quotas
+
+    private var subscriptionQuotasBlock: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Usage Quotas")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+
+            if let windows = snapshot?.quotaWindows, !windows.isEmpty {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(windows) { window in
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(window.label)
+                                    .font(.subheadline.weight(.medium))
+                                Spacer()
+                                Text("\(BalanceFormatter.formatPercent(window.remainingPercent)) left")
+                                    .font(.subheadline.weight(.semibold))
+                                    .monospacedDigit()
+                            }
+
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Color.primary.opacity(0.08))
+                                    Capsule()
+                                        .fill(CreditBarTheme.quotaGaugeColor(
+                                            remainingPercent: window.remainingPercent,
+                                            lowThreshold: account.lowBalanceThreshold ?? 15.0
+                                        ))
+                                        .frame(width: max(4, geo.size.width * window.remainingFraction))
+                                }
+                            }
+                            .frame(height: 5.5)
+
+                            HStack {
+                                Text("\(BalanceFormatter.formatPercent(window.usedPercent)) used")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                                if let detail = window.detailText {
+                                    Text("· \(detail)")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if let reset = BalanceFormatter.resetCountdown(until: window.resetsAt) {
+                                    Text(reset)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                }
+                            }
+                        }
+                    }
+
+                    if let extra = snapshot?.extraSpendText, !extra.isEmpty {
+                        Divider()
+                        HStack {
+                            Text("Additional usage")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text(extra)
+                                .font(.caption.weight(.medium))
+                                .monospacedDigit()
+                        }
+                    }
+                }
+            } else if snapshot?.isError == true {
+                errorCallout(snapshot?.errorMessage ?? "Authentication error")
+            } else {
+                Text("No quota data synced yet. Click Refresh or Edit to sign in.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .hairlineSurface(cornerRadius: 10)
+    }
+
+    private var subscriptionDetailsBlock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Connection Details")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+
+            VStack(alignment: .leading, spacing: 6) {
+                detailRow("Provider", account.subscriptionProvider?.displayName ?? account.displayName)
+                if let plan = snapshot?.planName {
+                    detailRow("Plan", plan)
+                }
+                if let email = account.accountEmail, !email.isEmpty {
+                    detailRow("Account", email)
+                }
+                detailRow("Auth mode", account.subscriptionAuthMode?.label ?? "Browser OAuth")
+                detailRow("Last synced", BalanceFormatter.relativeTime(from: snapshot?.fetchedAt))
+                if let threshold = account.lowBalanceThreshold {
+                    detailRow("Low alert", "Below \(Int(threshold.rounded()))% remaining")
+                }
+            }
+            .padding(12)
+            .hairlineSurface(cornerRadius: 10)
+        }
+    }
+
+    // MARK: - API Credit Metrics
+
     private var balanceMetricsBlock: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Remaining balance")
+            Text("Remaining Balance")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -165,20 +299,7 @@ struct AccountDetailPanel: View {
             }
 
             if let error = snapshot?.errorMessage {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(CreditBarTheme.danger)
-                        .font(.caption)
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(CreditBarTheme.danger)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(CreditBarTheme.danger.opacity(0.09))
-                )
+                errorCallout(error)
             }
 
             Divider()
@@ -189,7 +310,7 @@ struct AccountDetailPanel: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     if let rate = burnRate {
-                        Text("\(BalanceFormatter.format(rate, currency: snapshot?.currency ?? account.defaultCurrency))/day")
+                        Text("\(BalanceFormatter.format(rate, currency: currency))/day")
                             .font(.subheadline.weight(.medium))
                             .monospacedDigit()
                     } else {
@@ -223,12 +344,12 @@ struct AccountDetailPanel: View {
 
     private var historyChartBlock: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Balance history")
+            Text("Balance History")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
 
             if history.count >= 2 {
-                    Chart(history) { point in
+                Chart(history) { point in
                     AreaMark(
                         x: .value("Date", point.timestamp),
                         y: .value("Balance", point.remaining)
@@ -256,7 +377,7 @@ struct AccountDetailPanel: View {
                 .chartYAxis {
                     AxisMarks(position: .leading, values: .automatic(desiredCount: 3))
                 }
-                .frame(height: 130)
+                .frame(height: 124)
                 .padding(12)
                 .hairlineSurface(cornerRadius: 10)
             } else {
@@ -272,7 +393,7 @@ struct AccountDetailPanel: View {
 
     private var endpointDetailsBlock: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Endpoint configuration")
+            Text("Endpoint Configuration")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
 
@@ -293,6 +414,25 @@ struct AccountDetailPanel: View {
         }
     }
 
+    // MARK: - Shared Helpers
+
+    private func errorCallout(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(CreditBarTheme.danger)
+                .font(.caption)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(CreditBarTheme.danger)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(CreditBarTheme.danger.opacity(0.09))
+        )
+    }
+
     private func detailRow(_ label: String, _ value: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text(label)
@@ -308,7 +448,7 @@ struct AccountDetailPanel: View {
     }
 
     private func rawResponseBlock(_ raw: String) -> some View {
-        DisclosureGroup("Last JSON response", isExpanded: $showingRawJSON) {
+        DisclosureGroup("Last JSON Response", isExpanded: $showingRawJSON) {
             ScrollView([.horizontal, .vertical]) {
                 Text(raw)
                     .font(.system(size: 11, design: .monospaced))
@@ -316,7 +456,7 @@ struct AccountDetailPanel: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
             }
-            .frame(maxHeight: 170)
+            .frame(maxHeight: 160)
             .hairlineSurface(cornerRadius: 8)
             .padding(.top, 4)
         }
@@ -327,7 +467,7 @@ struct AccountDetailPanel: View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
                 Button(action: onEdit) {
-                    Label("Edit & test", systemImage: "slider.horizontal.3")
+                    Label(account.isSubscription ? "Edit / Sign In" : "Edit & Test", systemImage: "slider.horizontal.3")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
@@ -342,24 +482,36 @@ struct AccountDetailPanel: View {
 
             HStack(spacing: 8) {
                 if store.isDemoMode {
-                    Button {
-                        store.simulateDemoTopUp(accountID: account.id, amount: 10.0)
-                    } label: {
-                        Label("+$10 top-up", systemImage: "plus.circle")
-                            .font(.caption)
+                    if account.isSubscription {
+                        Button {
+                            store.simulateDemoQuotaReset(accountID: account.id)
+                        } label: {
+                            Label("Reset quota", systemImage: "arrow.counterclockwise")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    } else {
+                        Button {
+                            store.simulateDemoTopUp(accountID: account.id, amount: 10.0)
+                        } label: {
+                            Label("+$10 top-up", systemImage: "plus.circle")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                } else if let docsString = preset?.docsURL, let url = URL(string: docsString) {
+                } else if let docsString = (account.isSubscription ? account.subscriptionProvider?.docsURL : preset?.docsURL),
+                          let url = URL(string: docsString) {
                     Link(destination: url) {
-                        Label("Top-up / Docs", systemImage: "arrow.up.right.square")
+                        Label(account.isSubscription ? "Usage & Plan" : "Top-up / Docs", systemImage: "arrow.up.right.square")
                             .font(.caption)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
 
-                Button(account.isEnabled ? "Pause sync" : "Resume sync") {
+                Button(account.isEnabled ? "Pause" : "Resume") {
                     store.toggleEnabled(for: account.id)
                 }
                 .buttonStyle(.bordered)
@@ -374,7 +526,7 @@ struct AccountDetailPanel: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .help("Delete account")
+                .help("Delete provider")
             }
         }
     }

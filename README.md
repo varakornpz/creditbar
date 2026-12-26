@@ -1,30 +1,42 @@
 # CreditBar
 
-**Native macOS Menu Bar, Desktop Widget, and Dashboard for tracking AI API credit balances.**
+**Native macOS Menu Bar, Desktop Widget, and Dashboard for tracking AI subscriptions and prepaid API credit balances.**
 
 [![macOS 14+](https://img.shields.io/badge/macOS-14.0%2B-000000?logo=apple)](https://www.apple.com/macos/)
 [![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/varakornpz/creditbar/actions/workflows/ci.yml/badge.svg)](https://github.com/varakornpz/creditbar/actions/workflows/ci.yml)
 
-CreditBar keeps all your prepaid AI API credits and proxy quotas visible at a glance — **OpenUncensored**, **OpenRouter**, **DeepSeek**, **SiliconFlow**, **Moonshot / Kimi**, **NanoGPT**, **OneAPI / NewAPI**, and **any custom JSON REST endpoint** — designed to blend cleanly into native macOS.
+CreditBar keeps both your **AI subscriptions** (**ChatGPT Plus/Pro**, **Claude Pro/Max**, **Cursor**, **GitHub Copilot**) and your **prepaid AI API credits** (**OpenUncensored**, **OpenRouter**, **DeepSeek**, **SiliconFlow**, **Moonshot / Kimi**, **NanoGPT**, **OneAPI / NewAPI**, and **any custom JSON REST endpoint**) visible at a glance — designed to blend seamlessly into native macOS.
 
 ---
 
 ## Why CreditBar?
 
-Most AI quota trackers focus on subscription tools (Claude Pro, Cursor, ChatGPT) and don't support prepaid API keys or self-hosted proxies. CreditBar is built specifically for developers juggling multiple pay-as-you-go API keys:
+Most AI trackers handle either consumer subscriptions *or* one specific API provider. CreditBar unifies both in one quiet, native SwiftUI app:
 
-- **Headerless Menu Bar Popover:** Opens directly into your provider balances with hidden scrollbars, dynamic screen-aware height (expanding cleanly up to your display's visible height), and a compact single-row footer.
-- **Native macOS Desktop Widgets (`WidgetKit`):** Small (up to 5 providers), Medium (adaptive 1- or 2-column grid, up to 10 providers), and Large (up to 10 providers) widgets with minimal monochrome brand marks.
-- **Full Dashboard Window:** When tracking many keys, open the full macOS window for combined totals across currencies, 7-day balance trends, searchable filtering, daily burn rate, and estimated runway.
+- **Subscriptions + Prepaid APIs Together:** Track 5-hour Session and 7-day Weekly quota windows with live reset countdowns for **ChatGPT**, **Claude**, **Cursor**, and **GitHub Copilot** (via 1-click Browser Sign-In or automatic local CLI/app detection) right alongside pay-as-you-go API wallets.
+- **Headerless Menu Bar Popover:** Opens directly into your quotas and balances with hidden scrollbars, dynamic screen-aware height (expanding cleanly up to your display's visible height), and a compact footer with working Dashboard, Add, Refresh, Demo, and Settings actions.
+- **Interactive macOS Desktop Widgets (`WidgetKit`):** Small, Medium, and Large headerless widgets with monochrome brand marks, reset countdowns, burn rate, and `creditbar://` deep links that jump directly to the clicked provider in CreditBar.
+- **Native macOS Dashboard + Collapsible Inspector:** 2-column `NavigationSplitView` paired with macOS 14's native `.inspector`, proportional summary cards, responsive subscription cards, clean API credit ledger, 7-day balance trends, daily burn rate, and estimated runway.
 - **Prepaid Wallets vs. Capped Limits:** Open-ended prepaid wallets (like OpenUncensored, DeepSeek, or NanoGPT) display remaining balance, burn rate, and estimated days remaining — never a fake percentage bar — with an optional user-defined **Reference Budget** if you want a gauge.
-- **Config-Driven JSON Presets + Live JSON Inspector:** Paste any endpoint and API key, click **Test connection**, inspect the live JSON response, and click any discovered numeric field to map its JSONPath automatically.
-- **Isolated Offline Demo Mode:** Try Refresh, Test Connection, simulated top-ups, and Desktop Widget previews offline without touching your real accounts or Keychain.
+- **Config-Driven JSON Presets + Live JSON Inspector:** Paste any endpoint and API key, click **Test Connection**, inspect the live JSON response, and click any discovered numeric field to map its JSONPath automatically.
+- **Isolated Offline Demo Mode:** Preview ChatGPT, Claude, prepaid APIs, Refresh, Test Connection, simulated top-ups, and Desktop Widgets offline without touching your real accounts or Keychain.
 
 ---
 
 ## Supported Providers
+
+### AI Subscriptions (Quotas & Reset Countdowns)
+
+| Provider | Sign-In Options | Metrics Tracked |
+| :--- | :--- | :--- |
+| **ChatGPT (Plus / Pro / Team)** | Browser OAuth PKCE, Device Flow, Codex CLI (`~/.codex/auth.json`), or Manual Token | 5h Session `%`, 7d Weekly `%`, reset countdowns, plan tier, extra credits |
+| **Claude (Pro / Max / Team)** | Browser OAuth PKCE, Claude Code (`~/.claude/.credentials.json`), or Manual Token | 5h Session `%`, 7d Weekly `%`, Sonnet window, extra usage spend |
+| **Cursor (Pro / Ultra / Teams)** | Browser Login, local Cursor Desktop app, or Manual Token | Plan usage `%`, model pools, on-demand spend, billing cycle reset |
+| **GitHub Copilot (Pro / Business)** | GitHub Device Flow, local `~/.config/github-copilot`, or Manual Token | Monthly Premium / Chat / Completions `%`, remaining requests, reset date |
+
+### Prepaid & Pay-As-You-Go API Credits
 
 | Provider | Billing Style | Method | Default Endpoint |
 | :--- | :--- | :--- | :--- |

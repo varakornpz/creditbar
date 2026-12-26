@@ -25,9 +25,17 @@ public protocol BalanceFetching: Sendable {
 /// into a normalized `BalanceSnapshot`.
 public final class BalanceFetcher: BalanceFetching, Sendable {
     private let session: URLSession
+    private let subscriptionFetcher: SubscriptionFetcher
 
-    public init(session: URLSession = BalanceFetcher.makeDefaultSession()) {
+    public init(
+        session: URLSession = BalanceFetcher.makeDefaultSession(),
+        onSubscriptionTokenRefreshed: (@Sendable (UUID, SubscriptionTokenBundle) -> Void)? = nil
+    ) {
         self.session = session
+        self.subscriptionFetcher = SubscriptionFetcher(
+            session: session,
+            onTokenRefreshed: onSubscriptionTokenRefreshed
+        )
     }
 
     public static func makeDefaultSession() -> URLSession {
@@ -43,6 +51,9 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
     }
 
     public func testConnection(for account: TrackedAccount, apiKey: String) async -> ConnectionTestResult {
+        if account.isSubscription {
+            return await subscriptionFetcher.fetchUsage(for: account, storedSecret: apiKey)
+        }
         let now = Date()
         guard let url = URL(string: account.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)),
               let scheme = url.scheme?.lowercased(),

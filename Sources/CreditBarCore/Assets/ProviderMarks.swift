@@ -4,6 +4,10 @@ import SwiftUI
 /// Maps preset IDs and optional explicit icon names to bundled monochrome SVG marks.
 public enum ProviderMarkCatalog {
     public static let bundledMarkIDs: [String] = [
+        "chatgpt",
+        "claude",
+        "cursor",
+        "copilot",
         "openuncensored",
         "openrouter",
         "deepseek",
@@ -22,6 +26,10 @@ public enum ProviderMarkCatalog {
         }
 
         let lower = presetID.lowercased()
+        if lower.contains("chatgpt") || lower.contains("codex") || lower.contains("openai") { return "chatgpt" }
+        if lower.contains("claude") || lower.contains("anthropic") { return "claude" }
+        if lower.contains("cursor") { return "cursor" }
+        if lower.contains("copilot") || lower.contains("github") { return "copilot" }
         if lower.contains("openuncensored") { return "openuncensored" }
         if lower.contains("openrouter") { return "openrouter" }
         if lower.contains("deepseek") { return "deepseek" }

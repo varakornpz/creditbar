@@ -1,0 +1,888 @@
+import CryptoKit
+import Foundation
+import Network
+
+/// Prompt emitted by `SubscriptionOAuthClient` while waiting for the user to finish
+/// authenticating in their browser or entering a device code.
+public enum SubscriptionLoginPrompt: Sendable {
+    case browser(url: URL, acceptsPastedCode: Bool, hint: String)
+    case deviceCode(userCode: String, verificationURL: URL)
+}
+
+public struct SubscriptionLoginResult: Sendable {
+    public var provider: SubscriptionProvider
+    public var accountLabel: String
+    public var tokenBundle: SubscriptionTokenBundle
+
+    public init(provider: SubscriptionProvider, accountLabel: String, tokenBundle: SubscriptionTokenBundle) {
+        self.provider = provider
+        self.accountLabel = accountLabel
+        self.tokenBundle = tokenBundle
+    }
+}
+
+public enum SubscriptionLoginError: LocalizedError, Sendable {
+    case cancelled
+    case invalidState
+    case invalidCode
+    case requestFailed(String)
+    case listenerFailed(String)
+    case expired
+
+    public var errorDescription: String? {
+        switch self {
+        case .cancelled:
+            return "Sign-in was cancelled."
+        case .invalidState:
+            return "Sign-in state did not match this request. Please try again."
+        case .invalidCode:
+            return "Could not read an authorization code from the pasted text."
+        case .requestFailed(let message):
+            return message
+        case .listenerFailed(let message):
+            return "Could not listen for the browser callback: \(message)"
+        case .expired:
+            return "Sign-in timed out. Please try again."
+        }
+    }
+}
+
+/// Handles OAuth PKCE browser sign-in, device-code sign-in, and refresh-token renewal
+/// for ChatGPT, Claude, Cursor, and GitHub Copilot.
+public final class SubscriptionOAuthClient: Sendable {
+    private let session: URLSession
+
+    // Public OAuth client identifiers used by the official CLIs
+    public static let chatGPTClientID = "app_EMoamEEZ73f0CkXaXp7hrann"
+    public static let claudeClientID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
+    public static let cursorClientID = "KbZUR41cY7W6zRSdpSUJ7I7mLYBKOCmB"
+    public static let copilotClientID = "Iv1.b507a08c87ecfe98"
+
+    public init(session: URLSession = BalanceFetcher.makeDefaultSession()) {
+        self.session = session
+    }
+
+    // MARK: - Interactive Sign-in Entry Point
+
+    public func signIn(
+        provider: SubscriptionProvider,
+        onPrompt: @escaping @Sendable (SubscriptionLoginPrompt) async -> Void,
+        pastedCodes: AsyncStream<String>
+    ) async throws -> SubscriptionLoginResult {
+        switch provider {
+        case .chatgpt:
+            return try await signInChatGPT(onPrompt: onPrompt, pastedCodes: pastedCodes)
+        case .claude:
+            return try await signInClaude(onPrompt: onPrompt, pastedCodes: pastedCodes)
+        case .cursor:
+            return try await signInCursor(onPrompt: onPrompt)
+        case .copilot:
+            return try await signInCopilot(onPrompt: onPrompt)
+        }
+    }
+
+    // MARK: - Token Refresh
+
+    public func refreshToken(
+        provider: SubscriptionProvider,
+        bundle: SubscriptionTokenBundle
+    ) async throws -> SubscriptionTokenBundle {
+        guard let refreshToken = bundle.refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !refreshToken.isEmpty else {
+            throw SubscriptionLoginError.requestFailed("No refresh token available. Please sign in again.")
+        }
+
+        switch provider {
+        case .chatgpt:
+            let body = "grant_type=refresh_token&client_id=\(urlFormEncode(Self.chatGPTClientID))&refresh_token=\(urlFormEncode(refreshToken))"
+            let (data, status) = try await postRaw(
+                url: URL(string: "https://auth.openai.com/oauth/token")!,
+                contentType: "application/x-www-form-urlencoded",
+                body: Data(body.utf8)
+            )
+            guard (200...299).contains(status) else {
+                throw SubscriptionLoginError.requestFailed("ChatGPT session expired (HTTP \(status)). Sign in again.")
+            }
+            let decoded = try JSONDecoder().decode(OAuthTokenPayload.self, from: data)
+            let updatedAccountID = bundle.accountID ?? chatGPTAccountID(from: decoded.accessToken)
+            let expiry = LocalCredentialDetector.jwtExpiry(decoded.accessToken)
+                ?? decoded.expiresIn.map { Date().addingTimeInterval($0) }
+            return SubscriptionTokenBundle(
+                accessToken: decoded.accessToken,
+                refreshToken: decoded.refreshToken ?? refreshToken,
+                expiresAt: expiry,
+                accountID: updatedAccountID,
+                accountLabel: bundle.accountLabel
+            )
+
+        case .claude:
+            let payload: [String: String] = [
+                "grant_type": "refresh_token",
+                "refresh_token": refreshToken,
+                "client_id": Self.claudeClientID,
+                "scope": "user:profile user:inference"
+            ]
+            var (data, status) = try await postJSON(
+                url: URL(string: "https://platform.claude.com/v1/oauth/token")!,
+                object: payload
+            )
+            if status == 400,
+               let err = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String,
+               err == "invalid_scope" {
+                var fallbackPayload = payload
+                fallbackPayload["scope"] = "user:profile"
+                (data, status) = try await postJSON(
+                    url: URL(string: "https://platform.claude.com/v1/oauth/token")!,
+                    object: fallbackPayload
+                )
+            }
+            guard (200...299).contains(status) else {
+                throw SubscriptionLoginError.requestFailed("Claude session expired (HTTP \(status)). Sign in again.")
+            }
+            let decoded = try JSONDecoder().decode(OAuthTokenPayload.self, from: data)
+            let expiry = decoded.expiresIn.map { Date().addingTimeInterval($0) }
+            return SubscriptionTokenBundle(
+                accessToken: decoded.accessToken,
+                refreshToken: decoded.refreshToken ?? refreshToken,
+                expiresAt: expiry,
+                accountID: bundle.accountID,
+                accountLabel: bundle.accountLabel
+            )
+
+        case .cursor:
+            let (data, status) = try await postJSON(
+                url: URL(string: "https://api2.cursor.sh/oauth/token")!,
+                object: [
+                    "grant_type": "refresh_token",
+                    "client_id": Self.cursorClientID,
+                    "refresh_token": refreshToken
+                ]
+            )
+            if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               json["shouldLogout"] as? Bool == true {
+                throw SubscriptionLoginError.requestFailed("Cursor signed out this session. Please sign in again.")
+            }
+            guard (200...299).contains(status) else {
+                throw SubscriptionLoginError.requestFailed("Cursor session expired (HTTP \(status)). Sign in again.")
+            }
+            let decoded = try JSONDecoder().decode(OAuthTokenPayload.self, from: data)
+            return SubscriptionTokenBundle(
+                accessToken: decoded.accessToken,
+                refreshToken: decoded.refreshToken ?? decoded.accessToken,
+                expiresAt: LocalCredentialDetector.jwtExpiry(decoded.accessToken),
+                accountID: LocalCredentialDetector.cursorUserID(from: decoded.accessToken) ?? bundle.accountID,
+                accountLabel: bundle.accountLabel
+            )
+
+        case .copilot:
+            throw SubscriptionLoginError.requestFailed("GitHub Copilot token expired. Sign in again.")
+        }
+    }
+
+    // MARK: - ChatGPT Browser PKCE (+ Device Code fallback)
+
+    private func signInChatGPT(
+        onPrompt: @escaping @Sendable (SubscriptionLoginPrompt) async -> Void,
+        pastedCodes: AsyncStream<String>
+    ) async throws -> SubscriptionLoginResult {
+        let pkce = PKCEChallenge.generate()
+        let state = UUID().uuidString
+
+        if let server = try? await LoopbackOAuthServer.start(expectedState: state, port: 1455, path: "/auth/callback") {
+            defer { server.stop() }
+            var comps = URLComponents(string: "https://auth.openai.com/oauth/authorize")!
+            comps.queryItems = [
+                URLQueryItem(name: "client_id", value: Self.chatGPTClientID),
+                URLQueryItem(name: "response_type", value: "code"),
+                URLQueryItem(name: "redirect_uri", value: server.redirectURI),
+                URLQueryItem(name: "scope", value: "openid profile email offline_access"),
+                URLQueryItem(name: "code_challenge", value: pkce.challenge),
+                URLQueryItem(name: "code_challenge_method", value: "S256"),
+                URLQueryItem(name: "state", value: state),
+                URLQueryItem(name: "id_token_add_organizations", value: "true"),
+                URLQueryItem(name: "codex_cli_simplified_flow", value: "true"),
+                URLQueryItem(name: "originator", value: "pi")
+            ]
+            guard let authURL = comps.url else {
+                throw SubscriptionLoginError.requestFailed("Could not build ChatGPT authorization URL.")
+            }
+            await onPrompt(.browser(
+                url: authURL,
+                acceptsPastedCode: true,
+                hint: "Complete ChatGPT sign-in in your browser. CreditBar will capture the callback automatically."
+            ))
+
+            let code = try await raceCallbackAndPaste(server: server, expectedState: state, pastedCodes: pastedCodes)
+            return try await exchangeChatGPTCode(code: code, verifier: pkce.verifier, redirectURI: server.redirectURI)
+        } else {
+            return try await signInChatGPTDeviceFlow(onPrompt: onPrompt)
+        }
+    }
+
+    private func signInChatGPTDeviceFlow(
+        onPrompt: @escaping @Sendable (SubscriptionLoginPrompt) async -> Void
+    ) async throws -> SubscriptionLoginResult {
+        let (startData, startStatus) = try await postJSON(
+            url: URL(string: "https://auth.openai.com/api/accounts/deviceauth/usercode")!,
+            object: ["client_id": Self.chatGPTClientID]
+        )
+        guard (200...299).contains(startStatus),
+              let startJSON = try? JSONSerialization.jsonObject(with: startData) as? [String: Any],
+              let deviceAuthID = startJSON["device_auth_id"] as? String,
+              let userCode = startJSON["user_code"] as? String else {
+            throw SubscriptionLoginError.requestFailed("Could not start ChatGPT device sign-in (HTTP \(startStatus)).")
+        }
+
+        let interval = SubscriptionUsageParser.parseNumber(startJSON["interval"]) ?? 5
+        await onPrompt(.deviceCode(
+            userCode: userCode,
+            verificationURL: URL(string: "https://auth.openai.com/codex/device")!
+        ))
+
+        let deadline = Date().addingTimeInterval(600)
+        var pollSeconds = max(interval, 2)
+        while Date() < deadline {
+            try Task.checkCancellation()
+            try await Task.sleep(for: .seconds(pollSeconds))
+            let (pollData, pollStatus) = try await postJSON(
+                url: URL(string: "https://auth.openai.com/api/accounts/deviceauth/token")!,
+                object: ["device_auth_id": deviceAuthID, "user_code": userCode]
+            )
+            if (200...299).contains(pollStatus),
+               let obj = try? JSONSerialization.jsonObject(with: pollData) as? [String: Any],
+               let authCode = obj["authorization_code"] as? String,
+               let verifier = obj["code_verifier"] as? String {
+                return try await exchangeChatGPTCode(
+                    code: authCode,
+                    verifier: verifier,
+                    redirectURI: "https://auth.openai.com/deviceauth/callback"
+                )
+            }
+            if pollStatus == 403 || pollStatus == 404 {
+                continue
+            }
+            let err = (try? JSONSerialization.jsonObject(with: pollData) as? [String: Any])?["error"] as? String ?? ""
+            if err == "deviceauth_authorization_pending" { continue }
+            if err == "slow_down" { pollSeconds += 2; continue }
+            if err == "expired_token" { throw SubscriptionLoginError.expired }
+            throw SubscriptionLoginError.requestFailed("ChatGPT device sign-in failed (\(err.isEmpty ? "HTTP \(pollStatus)" : err)).")
+        }
+        throw SubscriptionLoginError.expired
+    }
+
+    private func exchangeChatGPTCode(
+        code: String,
+        verifier: String,
+        redirectURI: String
+    ) async throws -> SubscriptionLoginResult {
+        let form = [
+            "grant_type=authorization_code",
+            "client_id=\(urlFormEncode(Self.chatGPTClientID))",
+            "code=\(urlFormEncode(code))",
+            "code_verifier=\(urlFormEncode(verifier))",
+            "redirect_uri=\(urlFormEncode(redirectURI))"
+        ].joined(separator: "&")
+
+        let (data, status) = try await postRaw(
+            url: URL(string: "https://auth.openai.com/oauth/token")!,
+            contentType: "application/x-www-form-urlencoded",
+            body: Data(form.utf8)
+        )
+        guard (200...299).contains(status),
+              let token = try? JSONDecoder().decode(OAuthTokenPayload.self, from: data) else {
+            throw SubscriptionLoginError.requestFailed("ChatGPT token exchange failed (HTTP \(status)).")
+        }
+
+        let accountID = chatGPTAccountID(from: token.accessToken)
+        let email = token.idToken.flatMap(LocalCredentialDetector.decodeJWTPayload)?["email"] as? String
+            ?? LocalCredentialDetector.decodeJWTPayload(token.accessToken)?["email"] as? String
+        let expiry = LocalCredentialDetector.jwtExpiry(token.accessToken)
+            ?? token.expiresIn.map { Date().addingTimeInterval($0) }
+
+        let bundle = SubscriptionTokenBundle(
+            accessToken: token.accessToken,
+            refreshToken: token.refreshToken,
+            expiresAt: expiry,
+            accountID: accountID,
+            accountLabel: email
+        )
+        return SubscriptionLoginResult(
+            provider: .chatgpt,
+            accountLabel: email ?? "ChatGPT",
+            tokenBundle: bundle
+        )
+    }
+
+    // MARK: - Claude Browser PKCE
+
+    private func signInClaude(
+        onPrompt: @escaping @Sendable (SubscriptionLoginPrompt) async -> Void,
+        pastedCodes: AsyncStream<String>
+    ) async throws -> SubscriptionLoginResult {
+        let pkce = PKCEChallenge.generate()
+        let state = UUID().uuidString
+        let server = try await LoopbackOAuthServer.start(expectedState: state, port: 0, path: "/callback")
+        defer { server.stop() }
+
+        var comps = URLComponents(string: "https://claude.ai/oauth/authorize")!
+        comps.queryItems = [
+            URLQueryItem(name: "client_id", value: Self.claudeClientID),
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "redirect_uri", value: server.redirectURI),
+            URLQueryItem(name: "scope", value: "user:profile user:inference"),
+            URLQueryItem(name: "code_challenge", value: pkce.challenge),
+            URLQueryItem(name: "code_challenge_method", value: "S256"),
+            URLQueryItem(name: "state", value: state),
+            URLQueryItem(name: "code", value: "true")
+        ]
+        guard let authURL = comps.url else {
+            throw SubscriptionLoginError.requestFailed("Could not build Claude authorization URL.")
+        }
+
+        await onPrompt(.browser(
+            url: authURL,
+            acceptsPastedCode: true,
+            hint: "Approve Claude access in your browser. If Claude displays a code instead of redirecting, paste it below."
+        ))
+
+        let code = try await raceCallbackAndPaste(server: server, expectedState: state, pastedCodes: pastedCodes)
+        let (data, status) = try await postJSON(
+            url: URL(string: "https://platform.claude.com/v1/oauth/token")!,
+            object: [
+                "grant_type": "authorization_code",
+                "client_id": Self.claudeClientID,
+                "code": code,
+                "state": state,
+                "redirect_uri": server.redirectURI,
+                "code_verifier": pkce.verifier
+            ]
+        )
+        guard (200...299).contains(status),
+              let token = try? JSONDecoder().decode(OAuthTokenPayload.self, from: data) else {
+            throw SubscriptionLoginError.requestFailed("Claude token exchange failed (HTTP \(status)).")
+        }
+
+        // Best-effort profile lookup for user email
+        var email: String?
+        if let profileURL = URL(string: "https://api.anthropic.com/api/oauth/profile") {
+            var req = URLRequest(url: profileURL)
+            req.setValue("Bearer \(token.accessToken)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
+            if let (pData, pResp) = try? await session.data(for: req),
+               let http = pResp as? HTTPURLResponse,
+               (200...299).contains(http.statusCode),
+               let pJSON = try? JSONSerialization.jsonObject(with: pData) as? [String: Any] {
+                let acct = pJSON["account"] as? [String: Any]
+                email = (acct?["email"] as? String) ?? (pJSON["email"] as? String)
+            }
+        }
+
+        let bundle = SubscriptionTokenBundle(
+            accessToken: token.accessToken,
+            refreshToken: token.refreshToken,
+            expiresAt: token.expiresIn.map { Date().addingTimeInterval($0) },
+            accountID: nil,
+            accountLabel: email
+        )
+        return SubscriptionLoginResult(
+            provider: .claude,
+            accountLabel: email ?? "Claude",
+            tokenBundle: bundle
+        )
+    }
+
+    // MARK: - Cursor Deep-Control Browser Login
+
+    private func signInCursor(
+        onPrompt: @escaping @Sendable (SubscriptionLoginPrompt) async -> Void
+    ) async throws -> SubscriptionLoginResult {
+        let pkce = PKCEChallenge.generate()
+        let uuid = UUID().uuidString
+
+        var comps = URLComponents(string: "https://cursor.com/loginDeepControl")!
+        comps.queryItems = [
+            URLQueryItem(name: "challenge", value: pkce.challenge),
+            URLQueryItem(name: "uuid", value: uuid),
+            URLQueryItem(name: "mode", value: "login"),
+            URLQueryItem(name: "redirectTarget", value: "cli")
+        ]
+        guard let authURL = comps.url else {
+            throw SubscriptionLoginError.requestFailed("Could not build Cursor sign-in URL.")
+        }
+
+        await onPrompt(.browser(
+            url: authURL,
+            acceptsPastedCode: false,
+            hint: "Approve Cursor sign-in in your browser. CreditBar will detect completion automatically."
+        ))
+
+        var pollComps = URLComponents(string: "https://api2.cursor.sh/auth/poll")!
+        pollComps.queryItems = [
+            URLQueryItem(name: "uuid", value: uuid),
+            URLQueryItem(name: "verifier", value: pkce.verifier)
+        ]
+        guard let pollURL = pollComps.url else {
+            throw SubscriptionLoginError.requestFailed("Could not build Cursor poll URL.")
+        }
+
+        let deadline = Date().addingTimeInterval(300)
+        while Date() < deadline {
+            try Task.checkCancellation()
+            try await Task.sleep(for: .seconds(2))
+            let (data, resp) = try await session.data(from: pollURL)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if (200...299).contains(status),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let accessToken = obj["accessToken"] as? String, !accessToken.isEmpty {
+                let refreshToken = (obj["refreshToken"] as? String) ?? accessToken
+                let userID = LocalCredentialDetector.cursorUserID(from: accessToken)
+                let email = await fetchCursorEmail(accessToken: accessToken, userID: userID)
+                let bundle = SubscriptionTokenBundle(
+                    accessToken: accessToken,
+                    refreshToken: refreshToken,
+                    expiresAt: LocalCredentialDetector.jwtExpiry(accessToken),
+                    accountID: userID,
+                    accountLabel: email
+                )
+                return SubscriptionLoginResult(
+                    provider: .cursor,
+                    accountLabel: email ?? "Cursor",
+                    tokenBundle: bundle
+                )
+            }
+            if status == 404 || status == 202 {
+                continue
+            }
+            throw SubscriptionLoginError.requestFailed("Cursor sign-in failed (HTTP \(status)).")
+        }
+        throw SubscriptionLoginError.expired
+    }
+
+    private func fetchCursorEmail(accessToken: String, userID: String?) async -> String? {
+        guard let userID, let url = URL(string: "https://cursor.com/api/auth/me") else { return nil }
+        var req = URLRequest(url: url)
+        req.setValue("WorkosCursorSessionToken=\(userID)%3A%3A\(accessToken)", forHTTPHeaderField: "Cookie")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, resp) = try? await session.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        return (json["email"] as? String) ?? (json["name"] as? String)
+    }
+
+    // MARK: - GitHub Copilot Device Flow
+
+    private func signInCopilot(
+        onPrompt: @escaping @Sendable (SubscriptionLoginPrompt) async -> Void
+    ) async throws -> SubscriptionLoginResult {
+        let startBody = "client_id=\(urlFormEncode(Self.copilotClientID))&scope=\(urlFormEncode("read:user"))"
+        let (startData, startStatus) = try await postRaw(
+            url: URL(string: "https://github.com/login/device/code")!,
+            contentType: "application/x-www-form-urlencoded",
+            body: Data(startBody.utf8),
+            extraHeaders: ["Accept": "application/json", "User-Agent": "CreditBar"]
+        )
+        guard (200...299).contains(startStatus),
+              let startJSON = try? JSONSerialization.jsonObject(with: startData) as? [String: Any],
+              let deviceCode = startJSON["device_code"] as? String,
+              let userCode = startJSON["user_code"] as? String,
+              let verifyStr = (startJSON["verification_uri_complete"] as? String) ?? (startJSON["verification_uri"] as? String),
+              let verifyURL = URL(string: verifyStr) else {
+            throw SubscriptionLoginError.requestFailed("Could not start GitHub device sign-in (HTTP \(startStatus)).")
+        }
+
+        let interval = SubscriptionUsageParser.parseNumber(startJSON["interval"]) ?? 5
+        let expiresIn = SubscriptionUsageParser.parseNumber(startJSON["expires_in"]) ?? 600
+        await onPrompt(.deviceCode(userCode: userCode, verificationURL: verifyURL))
+
+        let deadline = Date().addingTimeInterval(min(expiresIn, 600))
+        var pollSeconds = max(interval, 3)
+
+        while Date() < deadline {
+            try Task.checkCancellation()
+            try await Task.sleep(for: .seconds(pollSeconds))
+            let pollBody = [
+                "client_id=\(urlFormEncode(Self.copilotClientID))",
+                "device_code=\(urlFormEncode(deviceCode))",
+                "grant_type=\(urlFormEncode("urn:ietf:params:oauth:grant-type:device_code"))"
+            ].joined(separator: "&")
+
+            let (pollData, _) = try await postRaw(
+                url: URL(string: "https://github.com/login/oauth/access_token")!,
+                contentType: "application/x-www-form-urlencoded",
+                body: Data(pollBody.utf8),
+                extraHeaders: ["Accept": "application/json", "User-Agent": "CreditBar"]
+            )
+            if let token = try? JSONDecoder().decode(OAuthTokenPayload.self, from: pollData),
+               !token.accessToken.isEmpty {
+                let login = await fetchGitHubLogin(token: token.accessToken)
+                let bundle = SubscriptionTokenBundle(
+                    accessToken: token.accessToken,
+                    refreshToken: nil,
+                    expiresAt: nil,
+                    accountID: nil,
+                    accountLabel: login
+                )
+                return SubscriptionLoginResult(
+                    provider: .copilot,
+                    accountLabel: login ?? "GitHub Copilot",
+                    tokenBundle: bundle
+                )
+            }
+            let err = (try? JSONSerialization.jsonObject(with: pollData) as? [String: Any])?["error"] as? String ?? ""
+            if err == "authorization_pending" { continue }
+            if err == "slow_down" { pollSeconds += 3; continue }
+            if err == "expired_token" { throw SubscriptionLoginError.expired }
+            if err == "access_denied" { throw SubscriptionLoginError.cancelled }
+        }
+        throw SubscriptionLoginError.expired
+    }
+
+    private func fetchGitHubLogin(token: String) async -> String? {
+        guard let url = URL(string: "https://api.github.com/user") else { return nil }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("CreditBar", forHTTPHeaderField: "User-Agent")
+        guard let (data, resp) = try? await session.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        return json["login"] as? String
+    }
+
+    // MARK: - Helpers
+
+    private func raceCallbackAndPaste(
+        server: LoopbackOAuthServer,
+        expectedState: String,
+        pastedCodes: AsyncStream<String>
+    ) async throws -> String {
+        try await withThrowingTaskGroup(of: String.self) { group in
+            defer { group.cancelAll() }
+            group.addTask {
+                try await server.waitForCode()
+            }
+            group.addTask {
+                var iter = pastedCodes.makeAsyncIterator()
+                while let raw = await iter.next() {
+                    if let code = Self.extractPastedAuthCode(raw, expectedState: expectedState) {
+                        return code
+                    }
+                    throw SubscriptionLoginError.invalidCode
+                }
+                // Stream closed without pasted code; wait until cancelled by loopback task
+                try await Task.sleep(for: .seconds(3600))
+                throw SubscriptionLoginError.cancelled
+            }
+            guard let first = try await group.next() else {
+                throw SubscriptionLoginError.cancelled
+            }
+            return first
+        }
+    }
+
+    /// Extracts an OAuth `code` from a full callback URL, `code#state` string, or bare code.
+    public static func extractPastedAuthCode(_ raw: String, expectedState: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        if let url = URL(string: trimmed),
+           url.scheme != nil,
+           let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+           let items = comps.queryItems,
+           let code = items.first(where: { $0.name == "code" })?.value,
+           !code.isEmpty {
+            if let state = items.first(where: { $0.name == "state" })?.value,
+               !state.isEmpty,
+               state != expectedState {
+                return nil
+            }
+            return code
+        }
+
+        if let hashIndex = trimmed.firstIndex(of: "#") {
+            let code = String(trimmed[..<hashIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let state = String(trimmed[trimmed.index(after: hashIndex)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !state.isEmpty && state != expectedState { return nil }
+            return code.isEmpty ? nil : code
+        }
+
+        return trimmed
+    }
+
+    private func chatGPTAccountID(from accessToken: String) -> String? {
+        guard let payload = LocalCredentialDetector.decodeJWTPayload(accessToken),
+              let auth = payload["https://api.openai.com/auth"] as? [String: Any] else {
+            return nil
+        }
+        return auth["chatgpt_account_id"] as? String
+    }
+
+    private func postJSON(url: URL, object: [String: Any]) async throws -> (Data, Int) {
+        let body = try JSONSerialization.data(withJSONObject: object)
+        return try await postRaw(url: url, contentType: "application/json", body: body)
+    }
+
+    private func postRaw(
+        url: URL,
+        contentType: String,
+        body: Data,
+        extraHeaders: [String: String] = [:]
+    ) async throws -> (Data, Int) {
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.httpBody = body
+        req.timeoutInterval = 15
+        req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        for (k, v) in extraHeaders {
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+        let (data, resp) = try await session.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        return (data, code)
+    }
+
+    private func urlFormEncode(_ string: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return string.addingPercentEncoding(withAllowedCharacters: allowed) ?? string
+    }
+}
+
+private struct OAuthTokenPayload: Decodable {
+    let accessToken: String
+    let refreshToken: String?
+    let expiresIn: Double?
+    let idToken: String?
+
+    enum CodingKeys: String, CodingKey {
+        case accessToken = "access_token"
+        case refreshToken = "refresh_token"
+        case expiresIn = "expires_in"
+        case idToken = "id_token"
+    }
+}
+
+private struct PKCEChallenge: Sendable {
+    let verifier: String
+    let challenge: String
+
+    static func generate() -> PKCEChallenge {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        let verifier = base64URL(Data(bytes))
+        let digest = SHA256.hash(data: Data(verifier.utf8))
+        let challenge = base64URL(Data(digest))
+        return PKCEChallenge(verifier: verifier, challenge: challenge)
+    }
+
+    private static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+}
+
+/// Tiny localhost HTTP callback server built on `Network.framework` (`NWListener`) for OAuth PKCE redirects.
+private final class LoopbackOAuthServer: @unchecked Sendable {
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "com.creditbar.oauth.loopback")
+    private let expectedState: String
+    private let callbackPath: String
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<String, Error>?
+    private var resolvedResult: Result<String, Error>?
+
+    public let port: UInt16
+
+    var redirectURI: String {
+        "http://localhost:\(port)\(callbackPath)"
+    }
+
+    private init(listener: NWListener, port: UInt16, expectedState: String, path: String) {
+        self.listener = listener
+        self.port = port
+        self.expectedState = expectedState
+        self.callbackPath = path
+    }
+
+    static func start(expectedState: String, port: UInt16, path: String) async throws -> LoopbackOAuthServer {
+        let params = NWParameters.tcp
+        params.allowLocalEndpointReuse = true
+        let nwPort: NWEndpoint.Port = port == 0 ? .any : (NWEndpoint.Port(rawValue: port) ?? .any)
+        let listener = try NWListener(using: params, on: nwPort)
+
+        let boundPort: UInt16 = try await withCheckedThrowingContinuation { cont in
+            let queue = DispatchQueue(label: "com.creditbar.oauth.startup")
+            let resumed = LockedFlag()
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    guard resumed.markOnce() else { return }
+                    if let assigned = listener.port?.rawValue, assigned > 0 {
+                        cont.resume(returning: assigned)
+                    } else {
+                        cont.resume(throwing: SubscriptionLoginError.listenerFailed("No port assigned"))
+                    }
+                case .failed(let error):
+                    guard resumed.markOnce() else { return }
+                    cont.resume(throwing: SubscriptionLoginError.listenerFailed(error.localizedDescription))
+                case .cancelled:
+                    guard resumed.markOnce() else { return }
+                    cont.resume(throwing: SubscriptionLoginError.cancelled)
+                default:
+                    break
+                }
+            }
+            listener.start(queue: queue)
+        }
+
+        let server = LoopbackOAuthServer(listener: listener, port: boundPort, expectedState: expectedState, path: path)
+        server.beginAccepting()
+        return server
+    }
+
+    private func beginAccepting() {
+        listener.newConnectionHandler = { [weak self] connection in
+            self?.handle(connection)
+        }
+    }
+
+    func waitForCode() async throws -> String {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                lock.lock()
+                if let existing = resolvedResult {
+                    lock.unlock()
+                    cont.resume(with: existing)
+                } else {
+                    continuation = cont
+                    lock.unlock()
+                }
+            }
+        } onCancel: {
+            self.finish(with: .failure(SubscriptionLoginError.cancelled))
+            self.stop()
+        }
+    }
+
+    func stop() {
+        listener.cancel()
+        finish(with: .failure(SubscriptionLoginError.cancelled))
+    }
+
+    private func handle(_ connection: NWConnection) {
+        connection.start(queue: queue)
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, _, _ in
+            guard let self else {
+                connection.cancel()
+                return
+            }
+            defer { connection.cancel() }
+            guard let data, let requestText = String(data: data, encoding: .utf8),
+                  let firstLine = requestText.split(separator: "\r\n").first else {
+                return
+            }
+            let parts = firstLine.split(separator: " ")
+            guard parts.count >= 2 else { return }
+            let target = String(parts[1])
+            guard let comps = URLComponents(string: "http://localhost\(target)"),
+                  comps.path == self.callbackPath else {
+                self.sendResponse(connection: connection, status: "404 Not Found", body: "Not found")
+                return
+            }
+
+            let items = comps.queryItems ?? []
+            if let errorMsg = items.first(where: { $0.name == "error_description" || $0.name == "error" })?.value {
+                self.sendResponse(
+                    connection: connection,
+                    status: "400 Bad Request",
+                    body: "Sign-in failed: \(errorMsg). You can close this window."
+                )
+                self.finish(with: .failure(SubscriptionLoginError.requestFailed("Authorization failed: \(errorMsg)")))
+                return
+            }
+
+            let state = items.first(where: { $0.name == "state" })?.value
+            let code = items.first(where: { $0.name == "code" })?.value
+
+            guard state == self.expectedState else {
+                self.sendResponse(
+                    connection: connection,
+                    status: "400 Bad Request",
+                    body: "Invalid state parameter. You can close this window."
+                )
+                self.finish(with: .failure(SubscriptionLoginError.invalidState))
+                return
+            }
+
+            guard let code, !code.isEmpty else {
+                self.sendResponse(
+                    connection: connection,
+                    status: "400 Bad Request",
+                    body: "Missing authorization code. You can close this window."
+                )
+                self.finish(with: .failure(SubscriptionLoginError.invalidCode))
+                return
+            }
+
+            let html = """
+            <!doctype html>
+            <html><head><meta charset="utf-8"><title>CreditBar</title>
+            <style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f5f5f7;color:#1d1d1f;}
+            .card{background:#fff;padding:28px 36px;border-radius:14px;box-shadow:0 4px 20px rgba(0,0,0,0.06);text-align:center;}
+            h1{font-size:18px;margin:0 0 6px;}p{font-size:13px;color:#6e6e73;margin:0;}</style></head>
+            <body><div class="card"><h1>Connected to CreditBar</h1><p>You can close this tab and return to CreditBar.</p></div></body></html>
+            """
+            self.sendResponse(connection: connection, status: "200 OK", body: html, contentType: "text/html; charset=utf-8")
+            self.finish(with: .success(code))
+        }
+    }
+
+    private func sendResponse(
+        connection: NWConnection,
+        status: String,
+        body: String,
+        contentType: String = "text/plain; charset=utf-8"
+    ) {
+        let bodyData = Data(body.utf8)
+        let headers = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(bodyData.count)\r\nConnection: close\r\n\r\n"
+        var responseData = Data(headers.utf8)
+        responseData.append(bodyData)
+        connection.send(content: responseData, completion: .idempotent)
+    }
+
+    private func finish(with result: Result<String, Error>) {
+        lock.lock()
+        guard resolvedResult == nil else {
+            lock.unlock()
+            return
+        }
+        resolvedResult = result
+        let cont = continuation
+        continuation = nil
+        lock.unlock()
+        cont?.resume(with: result)
+    }
+}
+
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var marked = false
+
+    func markOnce() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if marked { return false }
+        marked = true
+        return true
+    }
+}

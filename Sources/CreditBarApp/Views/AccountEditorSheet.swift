@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import CreditBarCore
 
@@ -6,13 +7,36 @@ struct AccountEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let existingAccount: TrackedAccount?
-    let initialPresetID: String?
+    let draftRequest: NewAccountDraftRequest?
 
-    @State private var selectedPresetID: String = "openuncensored"
+    // Common state
+    @State private var accountKind: AccountKind = .subscription
     @State private var displayName: String = ""
+    @State private var isPinnedToMenuBar: Bool = false
+
+    // Subscription state
+    @State private var subscriptionProvider: SubscriptionProvider = .chatgpt
+    @State private var subscriptionAuthMode: SubscriptionAuthMode = .oauth
+    @State private var accountEmail: String = ""
+    @State private var lowQuotaThresholdText: String = "15"
+    @State private var tokenBundle: SubscriptionTokenBundle?
+    @State private var manualTokenText: String = ""
+    @State private var showManualToken: Bool = false
+    @State private var detectedLocal: DetectedSubscription?
+
+    // Interactive OAuth sign-in state
+    @State private var isSigningIn: Bool = false
+    @State private var activeLoginPrompt: SubscriptionLoginPrompt?
+    @State private var loginErrorMessage: String?
+    @State private var pastedCodeText: String = ""
+    @State private var loginTask: Task<Void, Never>?
+    @State private var pastedCodeContinuation: AsyncStream<String>.Continuation?
+    @State private var copiedDeviceCode: Bool = false
+
+    // API Credit state
+    @State private var selectedPresetID: String = "openuncensored"
     @State private var apiKey: String = ""
     @State private var showAPIKey: Bool = false
-
     @State private var method: HTTPMethod = .get
     @State private var endpointURL: String = ""
     @State private var authHeaderName: String = "Authorization"
@@ -25,15 +49,15 @@ struct AccountEditorSheet: View {
     @State private var defaultCurrency: String = "USD"
     @State private var lowBalanceThresholdText: String = "2.00"
     @State private var referenceBudgetText: String = ""
-    @State private var isPinnedToMenuBar: Bool = false
-
     @State private var showAdvancedConfig: Bool = false
+
+    // Live tester state
     @State private var isTesting: Bool = false
     @State private var testResult: ConnectionTestResult?
 
-    init(existingAccount: TrackedAccount?, initialPresetID: String? = nil) {
+    init(existingAccount: TrackedAccount?, draftRequest: NewAccountDraftRequest? = nil) {
         self.existingAccount = existingAccount
-        self.initialPresetID = initialPresetID
+        self.draftRequest = draftRequest
     }
 
     var body: some View {
@@ -43,45 +67,417 @@ struct AccountEditorSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if existingAccount == nil {
-                        presetPickerSection
+                        accountKindPicker
                     }
-                    identityAndSecretSection
-                    advancedEndpointSection
-                    liveTesterSection
+
+                    if accountKind == .subscription {
+                        subscriptionProviderPicker
+                        subscriptionAuthSection
+                        subscriptionIdentitySection
+                        liveTesterSection
+                    } else {
+                        if existingAccount == nil {
+                            presetPickerSection
+                        }
+                        identityAndSecretSection
+                        advancedEndpointSection
+                        liveTesterSection
+                    }
                 }
                 .padding(20)
             }
             Divider()
             sheetFooter
         }
-        .frame(width: 620, height: 660)
+        .frame(width: 640, height: 670)
         .onAppear(perform: populateInitialValues)
+        .onDisappear(perform: cancelActiveSignIn)
     }
+
+    // MARK: - Header & Type Switch
 
     private var sheetHeader: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(existingAccount == nil ? "Add provider" : "Edit provider")
+                Text(existingAccount == nil ? "Add Provider" : "Edit Provider")
                     .font(.headline)
                 Text(
                     store.isDemoMode
                         ? "Demo mode — offline simulated responses; real Keychain and accounts are untouched."
-                        : "API keys are saved locally in macOS Keychain and never written to JSON."
+                        : "Credentials and tokens are saved locally in macOS Keychain and never written to JSON."
                 )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
             Spacer()
-            Button("Cancel") { dismiss() }
-                .keyboardShortcut(.cancelAction)
+            Button("Cancel") {
+                cancelActiveSignIn()
+                dismiss()
+            }
+            .keyboardShortcut(.cancelAction)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
     }
 
+    private var accountKindPicker: some View {
+        Picker("Provider Type", selection: $accountKind) {
+            Text("Subscription (ChatGPT, Claude…)").tag(AccountKind.subscription)
+            Text("API Credits (Prepaid / JSON)").tag(AccountKind.apiCredit)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .onChange(of: accountKind) { _, newKind in
+            cancelActiveSignIn()
+            testResult = nil
+            if newKind == .subscription {
+                applySubscriptionProvider(subscriptionProvider)
+            } else if let preset = currentPreset {
+                applyPreset(preset)
+            }
+        }
+    }
+
+    // MARK: - Subscription Configuration
+
+    private var subscriptionProviderPicker: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Subscription Service")
+                .font(.subheadline.weight(.semibold))
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                ForEach(SubscriptionProvider.allCases) { provider in
+                    let isSelected = subscriptionProvider == provider
+                    Button {
+                        guard existingAccount == nil else { return }
+                        subscriptionProvider = provider
+                        applySubscriptionProvider(provider)
+                    } label: {
+                        HStack(spacing: 10) {
+                            ProviderMarkView(
+                                presetID: provider.presetID,
+                                iconName: provider.iconName,
+                                fallbackSymbol: provider.iconSymbol,
+                                size: 18,
+                                inset: 0.04,
+                                tint: CreditBarTheme.iconInk
+                            )
+                            .frame(width: 22, height: 22)
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(provider.displayName)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                Text(provider.defaultSubtitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if isSelected {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isSelected ? Color.accentColor.opacity(0.09) : Color(nsColor: .controlBackgroundColor))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(
+                                    isSelected ? Color.accentColor.opacity(0.45) : CreditBarTheme.hairline.opacity(0.75),
+                                    lineWidth: isSelected ? 1 : 0.5
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(existingAccount != nil && !isSelected)
+                }
+            }
+        }
+    }
+
+    private var subscriptionAuthSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Authentication")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Picker("Method", selection: $subscriptionAuthMode) {
+                    ForEach(SubscriptionAuthMode.allCases) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 310)
+                .onChange(of: subscriptionAuthMode) { _, _ in
+                    cancelActiveSignIn()
+                    loginErrorMessage = nil
+                    refreshLocalDetection()
+                }
+            }
+
+            switch subscriptionAuthMode {
+            case .oauth:
+                oauthAuthContent
+            case .localApp:
+                localAppAuthContent
+            case .manualToken:
+                manualTokenAuthContent
+            }
+        }
+        .padding(14)
+        .hairlineSurface(cornerRadius: 10)
+    }
+
+    @ViewBuilder
+    private var oauthAuthContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let bundle = tokenBundle, !isSigningIn {
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(CreditBarTheme.healthy)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Signed in to \(subscriptionProvider.displayName)")
+                            .font(.callout.weight(.medium))
+                        if let label = bundle.accountLabel, !label.isEmpty {
+                            Text(label)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Button("Sign in again") {
+                        startBrowserSignIn()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            } else if isSigningIn {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Waiting for \(subscriptionProvider.displayName) authorization…")
+                            .font(.callout.weight(.medium))
+                        Spacer()
+                        Button("Cancel") {
+                            cancelActiveSignIn()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
+                    if let prompt = activeLoginPrompt {
+                        switch prompt {
+                        case .deviceCode(let userCode, let verifyURL):
+                            HStack(spacing: 10) {
+                                Text(userCode)
+                                    .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(Color.primary.opacity(0.06))
+                                    )
+                                    .textSelection(.enabled)
+
+                                Button(copiedDeviceCode ? "Copied" : "Copy Code") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(userCode, forType: .string)
+                                    copiedDeviceCode = true
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                        copiedDeviceCode = false
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+
+                                Button("Open Page") {
+                                    NSWorkspace.shared.open(verifyURL)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                            }
+                        case .browser(let authURL, let acceptsPaste, let hint):
+                            Text(hint)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 8) {
+                                Button("Reopen Browser") {
+                                    NSWorkspace.shared.open(authURL)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                            if acceptsPaste {
+                                HStack(spacing: 6) {
+                                    TextField("Optional: paste redirect URL or code here", text: $pastedCodeText)
+                                        .textFieldStyle(.roundedBorder)
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                    Button("Submit") {
+                                        let trimmed = pastedCodeText.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        if !trimmed.isEmpty {
+                                            pastedCodeContinuation?.yield(trimmed)
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .disabled(pastedCodeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Sign in directly with your normal \(subscriptionProvider.displayName) account.")
+                            .font(.callout)
+                        Text("No CLI installation required. Tokens are stored locally in macOS Keychain.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button {
+                        startBrowserSignIn()
+                    } label: {
+                        Label(subscriptionProvider.signInButtonTitle, systemImage: "safari")
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+
+            if let err = loginErrorMessage {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(CreditBarTheme.danger)
+                        .font(.caption)
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(CreditBarTheme.danger)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var localAppAuthContent: some View {
+        HStack(spacing: 10) {
+            if let detected = detectedLocal {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(CreditBarTheme.healthy)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Detected from \(detected.sourceDescription)")
+                        .font(.callout.weight(.medium))
+                    if let label = detected.accountLabel, !label.isEmpty {
+                        Text(label)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else {
+                Image(systemName: "info.circle")
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Not detected in \(subscriptionProvider.localSourceDescription)")
+                        .font(.callout)
+                    Text("Sign in to that app/CLI first, or switch to Sign in with Browser above.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Button("Rescan") {
+                refreshLocalDetection()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+    }
+
+    private var manualTokenAuthContent: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Group {
+                    if showManualToken {
+                        TextField(subscriptionProvider.manualTokenHint, text: $manualTokenText)
+                    } else {
+                        SecureField(subscriptionProvider.manualTokenHint, text: $manualTokenText)
+                    }
+                }
+                .textFieldStyle(.roundedBorder)
+                .font(.system(.body, design: .monospaced))
+
+                Button {
+                    showManualToken.toggle()
+                } label: {
+                    Image(systemName: showManualToken ? "eye.slash" : "eye")
+                }
+                .buttonStyle(.bordered)
+            }
+            Text("Stored securely in macOS Keychain. Works with an access token or raw JSON token bundle.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var subscriptionIdentitySection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Display & Alerts")
+                .font(.subheadline.weight(.semibold))
+
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                GridRow {
+                    Text("Display name")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 110, alignment: .trailing)
+                    TextField("e.g. ChatGPT Personal", text: $displayName)
+                        .textFieldStyle(.roundedBorder)
+                }
+
+                GridRow {
+                    Text("Account label")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 110, alignment: .trailing)
+                    TextField("Optional email or workspace", text: $accountEmail)
+                        .textFieldStyle(.roundedBorder)
+                }
+
+                GridRow {
+                    Text("Low quota alert")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 110, alignment: .trailing)
+                    HStack(spacing: 8) {
+                        TextField("15", text: $lowQuotaThresholdText)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 64)
+                            .monospacedDigit()
+                        Text("% remaining")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Toggle("Pin to Menu Bar", isOn: $isPinnedToMenuBar)
+                            .toggleStyle(.checkbox)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .hairlineSurface(cornerRadius: 10)
+    }
+
+    // MARK: - API Credit Configuration
+
     private var presetPickerSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Provider preset")
+            Text("Provider Preset")
                 .font(.subheadline.weight(.semibold))
 
             HStack(spacing: 10) {
@@ -119,7 +515,7 @@ struct AccountEditorSheet: View {
 
     private var identityAndSecretSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Credentials & alerts")
+            Text("Credentials & Alerts")
                 .font(.subheadline.weight(.semibold))
 
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
@@ -200,7 +596,7 @@ struct AccountEditorSheet: View {
     }
 
     private var advancedEndpointSection: some View {
-        DisclosureGroup("Endpoint & JSONPath mapping", isExpanded: $showAdvancedConfig) {
+        DisclosureGroup("Endpoint & JSONPath Mapping", isExpanded: $showAdvancedConfig) {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
                 GridRow {
                     Text("Endpoint URL")
@@ -300,15 +696,21 @@ struct AccountEditorSheet: View {
         .hairlineSurface(cornerRadius: 10)
     }
 
+    // MARK: - Live Tester
+
     private var liveTesterSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Live connection & JSON inspector")
+                    Text(accountKind == .subscription ? "Test Quota Fetch" : "Live Connection & JSON Inspector")
                         .font(.subheadline.weight(.semibold))
-                    Text("Test your key against the endpoint and click any discovered JSON field to map it.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text(
+                        accountKind == .subscription
+                            ? "Verify your sign-in and preview live Session / Weekly quota meters before saving."
+                            : "Test your key against the endpoint and click any discovered JSON field to map it."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button {
@@ -317,17 +719,30 @@ struct AccountEditorSheet: View {
                     if isTesting {
                         ProgressView().controlSize(.small)
                     } else {
-                        Label("Test connection", systemImage: "play.fill")
+                        Label("Test Connection", systemImage: "play.fill")
                     }
                 }
                 .buttonStyle(.bordered)
-                .disabled(isTesting || endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(isTesting || !canTest)
             }
 
             if let result = testResult {
                 HStack(spacing: 8) {
                     StatusDot(status: result.snapshot.status, size: 8)
-                    if let remaining = result.snapshot.remaining {
+                    if accountKind == .subscription, let windows = result.snapshot.quotaWindows, !windows.isEmpty {
+                        let summary = windows
+                            .prefix(2)
+                            .map { "\($0.label): \(BalanceFormatter.formatPercent($0.remainingPercent)) left" }
+                            .joined(separator: " · ")
+                        Text(summary)
+                            .font(.callout.weight(.semibold))
+                            .monospacedDigit()
+                        if let plan = result.snapshot.planName {
+                            Text("(\(plan))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if let remaining = result.snapshot.remaining {
                         Text("Parsed balance: \(BalanceFormatter.format(remaining, currency: result.snapshot.currency))")
                             .font(.callout.weight(.semibold))
                             .monospacedDigit()
@@ -337,7 +752,7 @@ struct AccountEditorSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                     } else {
-                        Text(result.snapshot.errorMessage ?? "Could not extract balance")
+                        Text(result.snapshot.errorMessage ?? "Could not fetch usage")
                             .font(.caption)
                             .foregroundStyle(CreditBarTheme.danger)
                     }
@@ -358,7 +773,7 @@ struct AccountEditorSheet: View {
                         .strokeBorder(CreditBarTheme.hairline.opacity(0.75), lineWidth: 0.5)
                 )
 
-                if !result.discoveredNumericFields.isEmpty {
+                if accountKind == .apiCredit && !result.discoveredNumericFields.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Click a numeric field to use as Remaining Path:")
                             .font(.caption2)
@@ -396,7 +811,7 @@ struct AccountEditorSheet: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(10)
                     }
-                    .frame(maxHeight: 140)
+                    .frame(maxHeight: 130)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(Color(nsColor: .textBackgroundColor))
@@ -412,23 +827,54 @@ struct AccountEditorSheet: View {
         .hairlineSurface(cornerRadius: 10)
     }
 
+    // MARK: - Footer
+
     private var sheetFooter: some View {
         HStack {
+            if accountKind == .subscription && !canSave && !isSigningIn {
+                Text("Sign in, detect a local session, or paste a token to continue.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Spacer()
-            Button("Save provider") {
+            Button("Save Provider") {
                 let account = buildDraftAccount()
-                store.upsertAccount(account, apiKey: apiKey)
+                store.upsertAccount(account, apiKey: resolvedSecretToSave())
                 dismiss()
             }
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
-            .disabled(displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(!canSave)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
     }
 
-    // MARK: - Helpers
+    // MARK: - Validation & Helpers
+
+    private var canTest: Bool {
+        if accountKind == .subscription {
+            return store.isDemoMode || !resolvedSecretToSave().isEmpty || (subscriptionAuthMode == .localApp && detectedLocal != nil)
+        }
+        return !endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var canSave: Bool {
+        let hasName = !displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard hasName else { return false }
+        if accountKind == .subscription {
+            if store.isDemoMode { return true }
+            switch subscriptionAuthMode {
+            case .oauth:
+                return tokenBundle != nil || existingAccount != nil
+            case .localApp:
+                return detectedLocal != nil || existingAccount != nil
+            case .manualToken:
+                return !manualTokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || existingAccount != nil
+            }
+        }
+        return !endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     private var currentPreset: ProviderPreset? {
         store.allPresets.first { $0.id == selectedPresetID }
@@ -436,31 +882,88 @@ struct AccountEditorSheet: View {
 
     private func populateInitialValues() {
         if let account = existingAccount {
-            selectedPresetID = account.presetID
+            accountKind = account.kind
             displayName = account.displayName
-            apiKey = store.loadAPIKey(for: account.id)
-            method = account.method
-            endpointURL = account.endpointURL
-            authHeaderName = account.authHeaderName
-            authHeaderPrefix = account.authHeaderPrefix
-            requestBody = account.requestBody ?? ""
-            remainingPathsText = account.remainingPaths.joined(separator: ", ")
-            totalPathsText = account.totalPaths.joined(separator: ", ")
-            usedPathsText = account.usedPaths.joined(separator: ", ")
-            currencyPathsText = account.currencyPaths.joined(separator: ", ")
-            defaultCurrency = account.defaultCurrency
-            lowBalanceThresholdText = account.lowBalanceThreshold.map { String(format: "%.2f", $0) } ?? ""
-            referenceBudgetText = account.referenceBudget.map { String(format: "%.2f", $0) } ?? ""
             isPinnedToMenuBar = account.isPinnedToMenuBar
-            showAdvancedConfig = true
-        } else {
-            let targetID = initialPresetID ?? "openuncensored"
-            selectedPresetID = store.allPresets.contains(where: { $0.id == targetID })
-                ? targetID
-                : (store.allPresets.first?.id ?? "custom-json")
-            if let preset = currentPreset {
-                applyPreset(preset)
+
+            if account.isSubscription {
+                subscriptionProvider = account.subscriptionProvider ?? .chatgpt
+                subscriptionAuthMode = account.subscriptionAuthMode ?? .oauth
+                accountEmail = account.accountEmail ?? ""
+                lowQuotaThresholdText = account.lowBalanceThreshold.map { String(Int($0.rounded())) } ?? "15"
+                let saved = store.loadAPIKey(for: account.id)
+                if let bundle = SubscriptionTokenBundle.decode(from: saved) {
+                    tokenBundle = bundle
+                    if subscriptionAuthMode == .manualToken {
+                        manualTokenText = bundle.accessToken
+                    }
+                }
+                refreshLocalDetection()
+            } else {
+                selectedPresetID = account.presetID
+                apiKey = store.loadAPIKey(for: account.id)
+                method = account.method
+                endpointURL = account.endpointURL
+                authHeaderName = account.authHeaderName
+                authHeaderPrefix = account.authHeaderPrefix
+                requestBody = account.requestBody ?? ""
+                remainingPathsText = account.remainingPaths.joined(separator: ", ")
+                totalPathsText = account.totalPaths.joined(separator: ", ")
+                usedPathsText = account.usedPaths.joined(separator: ", ")
+                currencyPathsText = account.currencyPaths.joined(separator: ", ")
+                defaultCurrency = account.defaultCurrency
+                lowBalanceThresholdText = account.lowBalanceThreshold.map { String(format: "%.2f", $0) } ?? ""
+                referenceBudgetText = account.referenceBudget.map { String(format: "%.2f", $0) } ?? ""
+                showAdvancedConfig = true
             }
+            return
+        }
+
+        // New provider draft
+        if let req = draftRequest {
+            accountKind = req.kind
+            if req.kind == .subscription {
+                subscriptionProvider = req.subscriptionProvider ?? .chatgpt
+                subscriptionAuthMode = req.subscriptionAuthMode ?? .oauth
+                applySubscriptionProvider(subscriptionProvider)
+            } else {
+                let targetID = req.presetID ?? "openuncensored"
+                selectedPresetID = store.allPresets.contains(where: { $0.id == targetID })
+                    ? targetID
+                    : (store.allPresets.first?.id ?? "custom-json")
+                if let preset = currentPreset {
+                    applyPreset(preset)
+                }
+            }
+        } else {
+            accountKind = .subscription
+            subscriptionProvider = .chatgpt
+            applySubscriptionProvider(.chatgpt)
+        }
+    }
+
+    private func applySubscriptionProvider(_ provider: SubscriptionProvider) {
+        displayName = provider.displayName
+        tokenBundle = nil
+        manualTokenText = ""
+        accountEmail = ""
+        loginErrorMessage = nil
+        testResult = nil
+        refreshLocalDetection()
+        if detectedLocal != nil && draftRequest?.subscriptionAuthMode == nil {
+            subscriptionAuthMode = .localApp
+            accountEmail = detectedLocal?.accountLabel ?? ""
+        } else if draftRequest?.subscriptionAuthMode == nil {
+            subscriptionAuthMode = .oauth
+        }
+    }
+
+    private func refreshLocalDetection() {
+        detectedLocal = LocalCredentialDetector.detect(provider: subscriptionProvider)
+        if subscriptionAuthMode == .localApp,
+           let label = detectedLocal?.accountLabel,
+           accountEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            accountEmail = label
         }
     }
 
@@ -476,9 +979,73 @@ struct AccountEditorSheet: View {
         usedPathsText = preset.usedPaths.joined(separator: ", ")
         currencyPathsText = preset.currencyPaths.joined(separator: ", ")
         defaultCurrency = preset.defaultCurrency
-        // Expand endpoint editor automatically for customizable presets
         showAdvancedConfig = ["openuncensored", "custom-json", "oneapi-proxy"].contains(preset.id)
         testResult = nil
+    }
+
+    private func startBrowserSignIn() {
+        cancelActiveSignIn()
+        isSigningIn = true
+        loginErrorMessage = nil
+        pastedCodeText = ""
+        activeLoginPrompt = nil
+
+        let provider = subscriptionProvider
+        let (stream, continuation) = AsyncStream<String>.makeStream()
+        pastedCodeContinuation = continuation
+
+        loginTask = Task {
+            let client = SubscriptionOAuthClient()
+            do {
+                let result = try await client.signIn(
+                    provider: provider,
+                    onPrompt: { prompt in
+                        await MainActor.run {
+                            self.activeLoginPrompt = prompt
+                            switch prompt {
+                            case .browser(let url, _, _):
+                                NSWorkspace.shared.open(url)
+                            case .deviceCode(_, let verifyURL):
+                                NSWorkspace.shared.open(verifyURL)
+                            }
+                        }
+                    },
+                    pastedCodes: stream
+                )
+                await MainActor.run {
+                    self.tokenBundle = result.tokenBundle
+                    if self.accountEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self.accountEmail = result.tokenBundle.accountLabel ?? ""
+                    }
+                    if self.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self.displayName = provider.displayName
+                    }
+                    self.isSigningIn = false
+                    self.activeLoginPrompt = nil
+                    self.runLiveTest()
+                }
+            } catch is CancellationError {
+                await MainActor.run {
+                    self.isSigningIn = false
+                    self.activeLoginPrompt = nil
+                }
+            } catch {
+                await MainActor.run {
+                    self.isSigningIn = false
+                    self.activeLoginPrompt = nil
+                    self.loginErrorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func cancelActiveSignIn() {
+        loginTask?.cancel()
+        loginTask = nil
+        pastedCodeContinuation?.finish()
+        pastedCodeContinuation = nil
+        isSigningIn = false
+        activeLoginPrompt = nil
     }
 
     private func splitPaths(_ text: String) -> [String] {
@@ -488,7 +1055,41 @@ struct AccountEditorSheet: View {
             .filter { !$0.isEmpty }
     }
 
+    private func resolvedSecretToSave() -> String {
+        if accountKind == .subscription {
+            switch subscriptionAuthMode {
+            case .oauth:
+                return tokenBundle?.encodedString() ?? ""
+            case .localApp:
+                return detectedLocal?.tokenBundle.encodedString() ?? ""
+            case .manualToken:
+                let trimmed = manualTokenText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return "" }
+                if let bundle = SubscriptionTokenBundle.decode(from: trimmed) {
+                    return bundle.encodedString()
+                }
+                return trimmed
+            }
+        }
+        return apiKey
+    }
+
     private func buildDraftAccount() -> TrackedAccount {
+        if accountKind == .subscription {
+            let threshold = Double(lowQuotaThresholdText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 15.0
+            let trimmedEmail = accountEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+            return TrackedAccount.subscription(
+                id: existingAccount?.id ?? UUID(),
+                provider: subscriptionProvider,
+                displayName: displayName.trimmingCharacters(in: .whitespacesAndNewlines),
+                authMode: subscriptionAuthMode,
+                accountEmail: trimmedEmail.isEmpty ? nil : trimmedEmail,
+                isPinnedToMenuBar: isPinnedToMenuBar,
+                lowQuotaThresholdPercent: threshold,
+                sortOrder: existingAccount?.sortOrder ?? store.accounts.count
+            )
+        }
+
         let preset = currentPreset
         let threshold = Double(lowBalanceThresholdText.trimmingCharacters(in: .whitespacesAndNewlines))
         let parsedRef = Double(referenceBudgetText.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -501,6 +1102,7 @@ struct AccountEditorSheet: View {
             iconName: existingAccount?.iconName ?? preset?.iconName,
             iconSymbol: existingAccount?.iconSymbol ?? preset?.iconSymbol ?? "creditcard",
             accentHex: existingAccount?.accentHex ?? preset?.accentHex ?? "#10B981",
+            kind: .apiCredit,
             method: method,
             endpointURL: endpointURL.trimmingCharacters(in: .whitespacesAndNewlines),
             authHeaderName: authHeaderName.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -524,7 +1126,7 @@ struct AccountEditorSheet: View {
     private func runLiveTest() {
         isTesting = true
         let draft = buildDraftAccount()
-        let key = apiKey
+        let key = resolvedSecretToSave()
         Task {
             let result = await store.testConnection(account: draft, apiKey: key)
             testResult = result

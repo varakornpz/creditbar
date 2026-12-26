@@ -1,10 +1,11 @@
+import AppKit
 import SwiftUI
 import CreditBarCore
 
 struct MenuBarPopoverView: View {
     @Environment(CreditBarStore.self) private var store
     @Environment(\.openWindow) private var openWindow
-    @State private var showingAddSheet = false
+    @Environment(\.dismiss) private var dismiss
     @State private var listContentHeight: CGFloat = 0
 
     private var maxListHeight: CGFloat {
@@ -14,9 +15,13 @@ struct MenuBarPopoverView: View {
 
     private var resolvedListHeight: CGFloat {
         guard listContentHeight > 0 else {
-            return min(CGFloat(store.sortedAccounts.count) * 54 + 16, maxListHeight)
+            return min(CGFloat(store.sortedAccounts.count) * 56 + 24, maxListHeight)
         }
         return min(listContentHeight, maxListHeight)
+    }
+
+    private var hasBothKinds: Bool {
+        !store.subscriptionAccounts.isEmpty && !store.apiCreditAccounts.isEmpty
     }
 
     var body: some View {
@@ -28,11 +33,7 @@ struct MenuBarPopoverView: View {
             Divider()
             footerSection
         }
-        .frame(width: 348)
-        .sheet(isPresented: $showingAddSheet) {
-            AccountEditorSheet(existingAccount: nil)
-                .environment(store)
-        }
+        .frame(width: 354)
     }
 
     @ViewBuilder
@@ -44,13 +45,13 @@ struct MenuBarPopoverView: View {
                     .foregroundStyle(.secondary)
                 Text("No providers yet")
                     .font(.subheadline.weight(.medium))
-                Text("Add OpenUncensored, OpenRouter, DeepSeek, or any custom JSON endpoint.")
+                Text("Connect ChatGPT, Claude, Cursor, Copilot, or prepaid APIs like OpenUncensored and OpenRouter.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                 HStack(spacing: 8) {
                     Button("Add provider") {
-                        openDashboard()
+                        openAddProvider()
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
@@ -66,22 +67,50 @@ struct MenuBarPopoverView: View {
             .frame(maxWidth: .infinity)
         } else {
             ScrollView(.vertical) {
-                VStack(spacing: 3) {
-                    ForEach(store.sortedAccounts) { account in
-                        MenuBarAccountRow(
-                            account: account,
-                            snapshot: store.snapshots[account.id],
-                            burnRate: store.dailyBurnRate(for: account.id),
-                            daysRemaining: store.estimatedDaysRemaining(for: account.id),
-                            isRefreshing: store.refreshingAccountIDs.contains(account.id),
-                            onSelect: {
-                                store.selectedAccountID = account.id
-                                openDashboard()
-                            },
-                            onRefresh: {
-                                Task { await store.refreshAccount(id: account.id) }
-                            }
-                        )
+                VStack(alignment: .leading, spacing: 3) {
+                    if !store.subscriptionAccounts.isEmpty {
+                        if hasBothKinds {
+                            sectionMicroLabel("Subscriptions")
+                        }
+                        ForEach(store.subscriptionAccounts) { account in
+                            MenuBarSubscriptionRow(
+                                account: account,
+                                snapshot: store.snapshots[account.id],
+                                isRefreshing: store.refreshingAccountIDs.contains(account.id),
+                                onSelect: {
+                                    store.selectedAccountID = account.id
+                                    store.showInspector = true
+                                    openDashboard()
+                                },
+                                onRefresh: {
+                                    Task { await store.refreshAccount(id: account.id) }
+                                }
+                            )
+                        }
+                    }
+
+                    if !store.apiCreditAccounts.isEmpty {
+                        if hasBothKinds {
+                            sectionMicroLabel("API Credits")
+                                .padding(.top, 4)
+                        }
+                        ForEach(store.apiCreditAccounts) { account in
+                            MenuBarAPIRow(
+                                account: account,
+                                snapshot: store.snapshots[account.id],
+                                burnRate: store.dailyBurnRate(for: account.id),
+                                daysRemaining: store.estimatedDaysRemaining(for: account.id),
+                                isRefreshing: store.refreshingAccountIDs.contains(account.id),
+                                onSelect: {
+                                    store.selectedAccountID = account.id
+                                    store.showInspector = true
+                                    openDashboard()
+                                },
+                                onRefresh: {
+                                    Task { await store.refreshAccount(id: account.id) }
+                                }
+                            )
+                        }
                     }
                 }
                 .padding(.horizontal, 8)
@@ -103,27 +132,30 @@ struct MenuBarPopoverView: View {
         }
     }
 
+    private func sectionMicroLabel(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(.tertiary)
+            .padding(.horizontal, 10)
+            .padding(.top, 2)
+            .padding(.bottom, 1)
+    }
+
     private var footerSection: some View {
-        HStack(spacing: 10) {
-            Button {
+        HStack(spacing: 4) {
+            FooterActionButton(help: "Open full Dashboard window") {
                 openDashboard()
             } label: {
                 Label("Dashboard", systemImage: "macwindow")
                     .font(.caption.weight(.medium))
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.primary.opacity(0.85))
-            .help("Open full Dashboard window")
 
-            Button {
-                showingAddSheet = true
+            FooterActionButton(help: "Add Subscription or API provider") {
+                openAddProvider()
             } label: {
                 Image(systemName: "plus")
                     .font(.caption.weight(.medium))
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .help("Add provider")
 
             Spacer(minLength: 4)
 
@@ -132,9 +164,13 @@ struct MenuBarPopoverView: View {
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                     .monospacedDigit()
+                    .padding(.trailing, 2)
             }
 
-            Button {
+            FooterActionButton(
+                disabled: store.isRefreshingAll || store.accounts.isEmpty,
+                help: "Refresh all providers"
+            ) {
                 Task { await store.refreshAll() }
             } label: {
                 Image(systemName: "arrow.clockwise")
@@ -147,49 +183,213 @@ struct MenuBarPopoverView: View {
                         value: store.isRefreshingAll
                     )
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .disabled(store.isRefreshingAll || store.accounts.isEmpty)
-            .help("Refresh all accounts")
 
             if !store.isDemoMode {
-                Button {
+                FooterActionButton(help: "Enter Demo Mode") {
                     store.enterDemoMode()
                 } label: {
                     Image(systemName: "flask")
                         .font(.caption)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help("Enter Demo Mode")
             }
 
-            SettingsLink {
+            FooterActionButton(help: "Settings (⌘,)") {
+                openSettingsWindow()
+            } label: {
                 Image(systemName: "gearshape")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
-            .help("Settings")
 
-            Button("Quit") {
+            FooterActionButton(help: "Quit CreditBar") {
                 NSApplication.shared.terminate(nil)
+            } label: {
+                Text("Quit")
+                    .font(.caption)
             }
-            .buttonStyle(.plain)
-            .font(.caption)
-            .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
     }
 
     private func openDashboard() {
-        openWindow(id: "dashboard")
-        NSApplication.shared.activate(ignoringOtherApps: true)
+        WindowLauncher.openDashboard(using: openWindow)
+        dismiss()
+    }
+
+    private func openAddProvider() {
+        store.requestAddAccount()
+        WindowLauncher.openDashboard(using: openWindow)
+        dismiss()
+    }
+
+    private func openSettingsWindow() {
+        WindowLauncher.openSettings(using: openWindow)
+        dismiss()
     }
 }
 
-private struct MenuBarAccountRow: View {
+// MARK: - Footer Button with Reliable Hit Target & Hover Pill
+
+private struct FooterActionButton<Label: View>: View {
+    var disabled: Bool = false
+    var help: String
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            label()
+                .foregroundStyle(disabled ? .tertiary : (isHovered ? .primary : .secondary))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(isHovered && !disabled ? Color.primary.opacity(0.07) : Color.clear)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .onHover { isHovered = $0 }
+        .help(help)
+    }
+}
+
+// MARK: - Subscription Row
+
+private struct MenuBarSubscriptionRow: View {
+    let account: TrackedAccount
+    let snapshot: BalanceSnapshot?
+    let isRefreshing: Bool
+    let onSelect: () -> Void
+    let onRefresh: () -> Void
+
+    @State private var isHovered = false
+
+    private var primaryWindow: QuotaWindow? {
+        snapshot?.primaryQuotaWindow
+    }
+
+    private var secondaryWindow: QuotaWindow? {
+        snapshot?.secondaryQuotaWindow
+    }
+
+    private var subtitleText: String {
+        if let error = snapshot?.errorMessage, snapshot?.isError == true {
+            return error
+        }
+        if let primary = primaryWindow {
+            if let reset = BalanceFormatter.compactResetCountdown(until: primary.resetsAt) {
+                return "\(primary.label) · resets \(reset)"
+            }
+            return primary.label
+        }
+        return account.hostDisplay
+    }
+
+    var body: some View {
+        Button(action: onSelect) {
+            VStack(spacing: 6) {
+                HStack(spacing: 10) {
+                    ProviderMarkView(
+                        account: account,
+                        size: 17,
+                        inset: 0.04,
+                        tint: CreditBarTheme.iconInk
+                    )
+                    .frame(width: 22, height: 22)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text(account.displayName)
+                                .font(.system(size: 13, weight: .medium))
+                                .lineLimit(1)
+                            if let plan = snapshot?.planName, !plan.isEmpty {
+                                Text(plan)
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+                            }
+                            if account.isPinnedToMenuBar {
+                                Image(systemName: "pin.fill")
+                                    .font(.system(size: 8))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        HStack(spacing: 5) {
+                            StatusDot(status: snapshot?.status, size: 6)
+                            Text(subtitleText)
+                                .font(.caption2)
+                                .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .secondary)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Spacer(minLength: 8)
+
+                    if isRefreshing {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else if let primary = primaryWindow {
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(BalanceFormatter.formatPercent(primary.remainingPercent))
+                                .font(.system(size: 13, weight: .semibold))
+                                .monospacedDigit()
+                            if let secondary = secondaryWindow {
+                                Text("\(secondary.label.prefix(2)) \(BalanceFormatter.formatPercent(secondary.remainingPercent))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                        }
+                    } else {
+                        Text(snapshot?.isError == true ? "!" : "—")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .secondary)
+                    }
+                }
+
+                if let primary = primaryWindow {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(Color.primary.opacity(0.08))
+                            Capsule()
+                                .fill(CreditBarTheme.quotaGaugeColor(
+                                    remainingPercent: primary.remainingPercent,
+                                    lowThreshold: account.lowBalanceThreshold ?? 15.0
+                                ))
+                                .frame(width: max(3, geo.size.width * primary.remainingFraction))
+                        }
+                    }
+                    .frame(height: 2.5)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isHovered ? Color.primary.opacity(0.055) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .contextMenu {
+            Button("Refresh now", action: onRefresh)
+            Button("Open in Dashboard", action: onSelect)
+        }
+    }
+}
+
+// MARK: - API Credit Row
+
+private struct MenuBarAPIRow: View {
     let account: TrackedAccount
     let snapshot: BalanceSnapshot?
     let burnRate: Double?
@@ -254,7 +454,7 @@ private struct MenuBarAccountRow: View {
                             StatusDot(status: snapshot?.status, size: 6)
                             Text(subtitleText)
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .secondary)
                                 .lineLimit(1)
                         }
                     }
@@ -287,7 +487,7 @@ private struct MenuBarAccountRow: View {
                                 .fill(Color.primary.opacity(0.08))
                             Capsule()
                                 .fill(CreditBarTheme.gaugeColor(for: snapshot?.status))
-                                .frame(width: max(4, geo.size.width * fraction))
+                                .frame(width: max(3, geo.size.width * fraction))
                         }
                     }
                     .frame(height: 2.5)

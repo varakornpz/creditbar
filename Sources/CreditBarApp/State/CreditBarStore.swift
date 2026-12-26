@@ -4,6 +4,14 @@ import UserNotifications
 import WidgetKit
 import CreditBarCore
 
+/// Pre-configuration payload when launching the Add Provider sheet from Menu Bar, empty state, or shortcuts.
+struct NewAccountDraftRequest: Equatable {
+    var kind: AccountKind = .subscription
+    var presetID: String?
+    var subscriptionProvider: SubscriptionProvider?
+    var subscriptionAuthMode: SubscriptionAuthMode?
+}
+
 @Observable
 @MainActor
 final class CreditBarStore {
@@ -14,11 +22,19 @@ final class CreditBarStore {
     var preferences: AppPreferences = AppPreferences()
 
     var selectedAccountID: UUID?
+    var showInspector: Bool = true
     var isDemoMode: Bool = false
     var isRefreshingAll: Bool = false
     var refreshingAccountIDs: Set<UUID> = []
     var lastSyncDate: Date?
     var statusBannerMessage: String?
+
+    /// Cross-window coordination so Menu Bar `+` or deep links cleanly present the sheet inside Dashboard.
+    var shouldPresentAddSheet: Bool = false
+    var pendingNewAccountRequest: NewAccountDraftRequest?
+
+    /// Subscriptions locally detected from Codex CLI, Claude Code, Cursor, or GitHub Copilot on this Mac.
+    var detectedLocalSubscriptions: [DetectedSubscription] = []
 
     private let sharedStore: SharedStore
     private let liveSecretStore: SecretStoreProtocol
@@ -38,14 +54,21 @@ final class CreditBarStore {
     init(
         sharedStore: SharedStore = SharedStore(),
         secretStore: SecretStoreProtocol = KeychainSecretStore(),
-        fetcher: BalanceFetching = BalanceFetcher()
+        fetcher: BalanceFetching? = nil
     ) {
         self.sharedStore = sharedStore
         self.liveSecretStore = secretStore
-        self.liveFetcher = fetcher
+        self.liveFetcher = fetcher ?? BalanceFetcher(
+            onSubscriptionTokenRefreshed: { accountID, updatedBundle in
+                try? secretStore.saveSecret(updatedBundle.encodedString(), for: accountID)
+            }
+        )
         loadInitialSession()
+        scanLocalSubscriptions()
         startAutoRefreshLoop()
     }
+
+    // MARK: - Derived Collections
 
     var allPresets: [ProviderPreset] {
         PresetCatalog.mergedPresets(customPresets: customPresets)
@@ -63,6 +86,20 @@ final class CreditBarStore {
         }
     }
 
+    var subscriptionAccounts: [TrackedAccount] {
+        sortedAccounts.filter(\.isSubscription)
+    }
+
+    var apiCreditAccounts: [TrackedAccount] {
+        sortedAccounts.filter { !$0.isSubscription }
+    }
+
+    /// Detected local subscriptions that the user hasn't already added yet (only relevant in Live mode).
+    var unconnectedDetectedSubscriptions: [DetectedSubscription] {
+        let connectedProviders = Set(accounts.compactMap(\.subscriptionProvider))
+        return detectedLocalSubscriptions.filter { !connectedProviders.contains($0.provider) }
+    }
+
     var totalsByCurrency: [(currency: String, total: Double)] {
         BalanceFormatter.totalsByCurrency(accounts: accounts, snapshots: snapshots)
     }
@@ -74,6 +111,24 @@ final class CreditBarStore {
         }.count
     }
 
+    /// The enabled subscription currently tightest on quota (lowest remaining %).
+    var tightestSubscription: (account: TrackedAccount, window: QuotaWindow)? {
+        var best: (TrackedAccount, QuotaWindow)?
+        for account in subscriptionAccounts where account.isEnabled {
+            guard let snap = snapshots[account.id], let windows = snap.quotaWindows else { continue }
+            for window in windows {
+                if let currentBest = best {
+                    if window.remainingPercent < currentBest.1.remainingPercent {
+                        best = (account, window)
+                    }
+                } else {
+                    best = (account, window)
+                }
+            }
+        }
+        return best
+    }
+
     var menuBarTitle: String {
         switch preferences.menuBarDisplayMode {
         case .iconOnly:
@@ -82,18 +137,26 @@ final class CreditBarStore {
             if let primary = totalsByCurrency.first {
                 return BalanceFormatter.format(primary.total, currency: primary.currency, compact: true)
             }
+            if let tight = tightestSubscription {
+                return BalanceFormatter.formatPercent(tight.window.remainingPercent)
+            }
             return ""
         case .pinnedAccount:
             if let pinned = sortedAccounts.first(where: { $0.isPinnedToMenuBar && $0.isEnabled }),
                let snap = snapshots[pinned.id] {
-                return BalanceFormatter.format(snap.remaining, currency: snap.currency, compact: true)
+                if pinned.isSubscription, let primaryWin = snap.primaryQuotaWindow {
+                    return BalanceFormatter.formatPercent(primaryWin.remainingPercent)
+                }
+                if let rem = snap.remaining {
+                    return BalanceFormatter.format(rem, currency: snap.currency, compact: true)
+                }
             }
             if let primary = totalsByCurrency.first {
                 return BalanceFormatter.format(primary.total, currency: primary.currency, compact: true)
             }
             return ""
         case .lowestBalance:
-            let lowest = accounts
+            let lowest = apiCreditAccounts
                 .filter(\.isEnabled)
                 .compactMap { snapshots[$0.id] }
                 .filter { $0.remaining != nil }
@@ -101,12 +164,52 @@ final class CreditBarStore {
             if let lowest {
                 return BalanceFormatter.format(lowest.remaining, currency: lowest.currency, compact: true)
             }
+            if let tight = tightestSubscription {
+                return BalanceFormatter.formatPercent(tight.window.remainingPercent)
+            }
             return ""
         }
     }
 
     var storageLocationPath: String {
         sharedStore.storagePath
+    }
+
+    // MARK: - Window / Sheet Coordination
+
+    func requestAddAccount(_ request: NewAccountDraftRequest = NewAccountDraftRequest()) {
+        pendingNewAccountRequest = request
+        shouldPresentAddSheet = true
+    }
+
+    func selectAccountFromDeepLink(id: UUID) {
+        if accounts.contains(where: { $0.id == id }) {
+            selectedAccountID = id
+            showInspector = true
+        }
+    }
+
+    // MARK: - Local Subscription Detection
+
+    func scanLocalSubscriptions() {
+        detectedLocalSubscriptions = LocalCredentialDetector.detectAll()
+    }
+
+    /// One-click connect for an auto-detected local CLI/app subscription.
+    func connectDetectedSubscription(_ detected: DetectedSubscription) {
+        if isDemoMode {
+            exitDemoMode()
+        }
+        let account = TrackedAccount.subscription(
+            provider: detected.provider,
+            displayName: detected.provider.displayName,
+            authMode: .localApp,
+            accountEmail: detected.accountLabel,
+            isPinnedToMenuBar: true,
+            lowQuotaThresholdPercent: 15.0,
+            sortOrder: (accounts.map(\.sortOrder).max() ?? -1) + 1
+        )
+        upsertAccount(account, apiKey: detected.tokenBundle.encodedString())
     }
 
     // MARK: - Persistence & Session Mode
@@ -130,7 +233,11 @@ final class CreditBarStore {
         self.customPresets = state.customPresets
         self.preferences = state.preferences
         self.lastSyncDate = state.snapshots.values.map(\.fetchedAt).max()
-        self.selectedAccountID = sortedAccounts.first?.id
+        if let existing = selectedAccountID, state.accounts.contains(where: { $0.id == existing }) {
+            self.selectedAccountID = existing
+        } else {
+            self.selectedAccountID = sortedAccounts.first?.id
+        }
     }
 
     func loadPersistedState() {
@@ -195,6 +302,15 @@ final class CreditBarStore {
         }
     }
 
+    /// Demo-only helper to simulate a fresh subscription quota reset.
+    func simulateDemoQuotaReset(accountID: UUID) {
+        guard isDemoMode else { return }
+        demoFetcher.resetDemoSubscription(accountID: accountID)
+        Task {
+            await refreshAccount(id: accountID)
+        }
+    }
+
     // MARK: - Account CRUD
 
     func loadAPIKey(for accountID: UUID) -> String {
@@ -220,6 +336,7 @@ final class CreditBarStore {
         }
 
         selectedAccountID = account.id
+        showInspector = true
         persistState()
 
         Task {
@@ -288,7 +405,6 @@ final class CreditBarStore {
             return results
         }
 
-        // Ignore stale results if user toggled Demo/Live mode mid-flight
         guard sessionIsDemo == isDemoMode else {
             refreshingAccountIDs.removeAll()
             return
@@ -397,10 +513,22 @@ final class CreditBarStore {
         guard current.status == .lowBalance || current.status == .depleted else { return }
         guard previous != current.status else { return }
 
-        let title = current.status == .depleted
-            ? "\(account.displayName) credits depleted"
-            : "\(account.displayName) balance running low"
-        let formatted = BalanceFormatter.format(current.remaining, currency: current.currency)
+        let title: String
+        let bodyText: String
+        if account.isSubscription {
+            let lowest = BalanceFormatter.formatPercent(current.lowestRemainingPercent)
+            title = current.status == .depleted
+                ? "\(account.displayName) quota reached"
+                : "\(account.displayName) quota running low"
+            bodyText = "Remaining quota: \(lowest)"
+        } else {
+            title = current.status == .depleted
+                ? "\(account.displayName) credits depleted"
+                : "\(account.displayName) balance running low"
+            let formatted = BalanceFormatter.format(current.remaining, currency: current.currency)
+            bodyText = "Remaining balance: \(formatted)"
+        }
+
         let identifier = "creditbar.low.\(account.id.uuidString)"
 
         Task {
@@ -409,7 +537,7 @@ final class CreditBarStore {
             guard granted else { return }
             let content = UNMutableNotificationContent()
             content.title = title
-            content.body = "Remaining balance: \(formatted)"
+            content.body = bodyText
             content.sound = .default
 
             let request = UNNotificationRequest(

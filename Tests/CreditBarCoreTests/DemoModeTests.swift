@@ -12,9 +12,21 @@ struct DemoModeTests {
             simulatedLatencyMilliseconds: 0
         )
 
+        let chatGPT = state.accounts.first { $0.subscriptionProvider == .chatgpt }!
         let openUncensored = state.accounts.first { $0.presetID == "openuncensored" }!
         let openRouter = state.accounts.first { $0.presetID == "openrouter-credits" }!
         let deepSeek = state.accounts.first { $0.presetID == "deepseek" }!
+
+        // Subscription refresh ticks down simulated quota cleanly and reset restores it
+        let beforeCG = state.snapshots[chatGPT.id]!.primaryQuotaWindow!.remainingPercent
+        let refreshedCG = await fetcher.fetchBalance(for: chatGPT, apiKey: "")
+        #expect(refreshedCG.status == .ok)
+        #expect(refreshedCG.planName == "Plus")
+        #expect((refreshedCG.primaryQuotaWindow?.remainingPercent ?? 100) < beforeCG)
+
+        fetcher.resetDemoSubscription(accountID: chatGPT.id)
+        let resetCG = await fetcher.testConnection(for: chatGPT, apiKey: "")
+        #expect(resetCG.snapshot.primaryQuotaWindow?.remainingPercent == 92)
 
         // Refresh deducts small usage without failing or returning auth errors
         let beforeOU = state.snapshots[openUncensored.id]!.remaining!
@@ -71,7 +83,8 @@ struct DemoModeTests {
         #expect(store.isDemoStateActive == true)
         let effectiveDuringDemo = store.loadEffectiveState()
         #expect(effectiveDuringDemo.isDemo == true)
-        #expect(effectiveDuringDemo.state.accounts.count == 4)
+        #expect(effectiveDuringDemo.state.accounts.count == 6)
+        #expect(effectiveDuringDemo.state.accounts.filter(\.isSubscription).count == 2)
 
         // Real file remains completely untouched even while Demo Mode is active
         let liveDuringDemo = store.loadState()

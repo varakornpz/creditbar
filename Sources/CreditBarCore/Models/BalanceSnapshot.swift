@@ -31,7 +31,7 @@ public enum BalanceCeiling: Equatable, Sendable {
     }
 }
 
-/// Latest balance snapshot for a single tracked account.
+/// Latest balance or subscription quota snapshot for a single tracked account.
 public struct BalanceSnapshot: Codable, Identifiable, Hashable, Sendable {
     public var id: UUID { accountID }
     public var accountID: UUID
@@ -46,6 +46,11 @@ public struct BalanceSnapshot: Codable, Identifiable, Hashable, Sendable {
     public var rawResponsePreview: String?
     public var fetchedAt: Date
 
+    // Subscription quota telemetry (nil for pure prepaid API credit accounts)
+    public var planName: String?
+    public var quotaWindows: [QuotaWindow]?
+    public var extraSpendText: String?
+
     public init(
         accountID: UUID,
         remaining: Double? = nil,
@@ -57,7 +62,10 @@ public struct BalanceSnapshot: Codable, Identifiable, Hashable, Sendable {
         httpStatusCode: Int? = nil,
         matchedRemainingPath: String? = nil,
         rawResponsePreview: String? = nil,
-        fetchedAt: Date = Date()
+        fetchedAt: Date = Date(),
+        planName: String? = nil,
+        quotaWindows: [QuotaWindow]? = nil,
+        extraSpendText: String? = nil
     ) {
         self.accountID = accountID
         self.remaining = remaining
@@ -70,6 +78,9 @@ public struct BalanceSnapshot: Codable, Identifiable, Hashable, Sendable {
         self.matchedRemainingPath = matchedRemainingPath
         self.rawResponsePreview = rawResponsePreview
         self.fetchedAt = fetchedAt
+        self.planName = planName
+        self.quotaWindows = quotaWindows
+        self.extraSpendText = extraSpendText
     }
 
     /// Resolves whether a progress gauge should compare against an API-reported total,
@@ -95,6 +106,23 @@ public struct BalanceSnapshot: Codable, Identifiable, Hashable, Sendable {
     /// Convenience property for API-only remaining fraction.
     public var remainingFraction: Double? {
         remainingFraction(referenceBudget: nil)
+    }
+
+    public var hasQuotaWindows: Bool {
+        !(quotaWindows?.isEmpty ?? true)
+    }
+
+    public var primaryQuotaWindow: QuotaWindow? {
+        quotaWindows?.first
+    }
+
+    public var secondaryQuotaWindow: QuotaWindow? {
+        guard let windows = quotaWindows, windows.count > 1 else { return nil }
+        return windows[1]
+    }
+
+    public var lowestRemainingPercent: Double? {
+        quotaWindows?.map(\.remainingPercent).min()
     }
 
     public var isHealthy: Bool {
@@ -135,19 +163,19 @@ public struct BalanceHistoryPoint: Codable, Identifiable, Hashable, Sendable {
 }
 
 public enum MenuBarDisplayMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    case iconOnly = "iconOnly"
     case totalUSD = "totalUSD"
     case pinnedAccount = "pinnedAccount"
     case lowestBalance = "lowestBalance"
-    case iconOnly = "iconOnly"
 
     public var id: String { rawValue }
 
     public var label: String {
         switch self {
-        case .totalUSD: return "Total USD balance"
-        case .pinnedAccount: return "Pinned account"
-        case .lowestBalance: return "Lowest balance"
         case .iconOnly: return "Icon only"
+        case .totalUSD: return "Total USD balance"
+        case .pinnedAccount: return "Pinned provider"
+        case .lowestBalance: return "Lowest API balance"
         }
     }
 }

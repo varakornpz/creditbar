@@ -36,6 +36,12 @@ public enum BalanceFormatter {
         return "\(sign)\(symbol)\(formatted)"
     }
 
+    public static func formatPercent(_ value: Double?) -> String {
+        guard let value, value.isFinite else { return "—" }
+        let clamped = min(max(value, 0), 100)
+        return "\(Int(clamped.rounded()))%"
+    }
+
     public static func relativeTime(from date: Date?, now: Date = Date()) -> String {
         guard let date else { return "Never" }
         let seconds = Int(now.timeIntervalSince(date))
@@ -47,6 +53,31 @@ public enum BalanceFormatter {
         if hours < 24 { return "\(hours)h ago" }
         let days = hours / 24
         return "\(days)d ago"
+    }
+
+    /// Formats a future quota reset timestamp as a short duration (e.g. "2h 14m", "4d 6h").
+    public static func compactResetCountdown(until date: Date?, now: Date = Date()) -> String? {
+        guard let date else { return nil }
+        let remaining = Int(date.timeIntervalSince(now))
+        if remaining <= 0 { return "now" }
+        let minutes = max(1, remaining / 60)
+        if minutes < 60 {
+            return "\(minutes)m"
+        }
+        let hours = minutes / 60
+        let remMinutes = minutes % 60
+        if hours < 24 {
+            return remMinutes > 0 ? "\(hours)h \(remMinutes)m" : "\(hours)h"
+        }
+        let days = hours / 24
+        let remHours = hours % 24
+        return remHours > 0 ? "\(days)d \(remHours)h" : "\(days)d"
+    }
+
+    public static func resetCountdown(until date: Date?, now: Date = Date(), prefix: String = "Resets in ") -> String? {
+        guard let short = compactResetCountdown(until: date, now: now) else { return nil }
+        if short == "now" { return "Resetting soon" }
+        return "\(prefix)\(short)"
     }
 
     public static func paceSummary(
@@ -63,13 +94,13 @@ public enum BalanceFormatter {
         return rateText
     }
 
-    /// Aggregates total remaining balance grouped by currency code across enabled accounts.
+    /// Aggregates total remaining balance grouped by currency code across enabled API credit accounts.
     public static func totalsByCurrency(
         accounts: [TrackedAccount],
         snapshots: [UUID: BalanceSnapshot]
     ) -> [(currency: String, total: Double)] {
         var totals: [String: Double] = [:]
-        for account in accounts where account.isEnabled {
+        for account in accounts where account.isEnabled && !account.isSubscription {
             guard let snap = snapshots[account.id], let remaining = snap.remaining else { continue }
             totals[snap.currency.uppercased(), default: 0] += remaining
         }

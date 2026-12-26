@@ -4,7 +4,7 @@ import CreditBarCore
 
 /// Native Apple macOS semantic palette.
 /// Avoids custom brand-colored chrome; inherits the user's macOS System Accent Color
-/// and reserves color strictly for actionable states (low balance, depleted, errors).
+/// and reserves color strictly for actionable states (low balance/quota, depleted, errors).
 enum CreditBarTheme {
     static let healthy = Color(nsColor: .systemGreen)
     static let warning = Color(nsColor: .systemOrange)
@@ -33,7 +33,7 @@ enum CreditBarTheme {
         guard let status else { return Color(nsColor: .tertiaryLabelColor) }
         switch status {
         case .ok:
-            return Color.primary.opacity(0.45)
+            return Color.primary.opacity(0.42)
         case .lowBalance:
             return warning
         case .depleted, .authError, .networkError, .parseError:
@@ -41,13 +41,24 @@ enum CreditBarTheme {
         }
     }
 
-    static func statusLabel(for status: SnapshotStatus?) -> String {
+    /// Gauge color for an individual subscription quota window based on its remaining percentage.
+    static func quotaGaugeColor(remainingPercent: Double, lowThreshold: Double = 15.0) -> Color {
+        if remainingPercent <= 0.1 {
+            return danger
+        }
+        if remainingPercent <= lowThreshold {
+            return warning
+        }
+        return Color.primary.opacity(0.45)
+    }
+
+    static func statusLabel(for status: SnapshotStatus?, isSubscription: Bool = false) -> String {
         guard let status else { return "Not synced" }
         switch status {
         case .ok: return "Healthy"
-        case .lowBalance: return "Low balance"
-        case .depleted: return "Depleted"
-        case .authError: return "Auth error"
+        case .lowBalance: return isSubscription ? "Low quota" : "Low balance"
+        case .depleted: return isSubscription ? "Limit reached" : "Depleted"
+        case .authError: return "Sign-in needed"
         case .networkError: return "Connection error"
         case .parseError: return "Parse error"
         }
