@@ -120,6 +120,8 @@ struct AccountEditorSheet: View {
                     updated.sortOrder = payload.match.existing.sortOrder
                     updated.createdAt = payload.match.existing.createdAt
                     updated.hiddenQuotaWindowIDs = payload.match.existing.hiddenQuotaWindowIDs
+                    updated.showExtraSpend = payload.match.existing.showExtraSpend
+                    updated.showBurnRate = payload.match.existing.showBurnRate
                     store.upsertAccount(updated, apiKey: payload.secret)
                     pendingDuplicateSave = nil
                     closeEditor()
@@ -1359,6 +1361,7 @@ struct AccountEditorSheet: View {
                 isPinnedToMenuBar: isPinnedToMenuBar,
                 lowQuotaThresholdPercent: threshold,
                 hiddenQuotaWindowIDs: existingAccount?.hiddenQuotaWindowIDs ?? [],
+                showExtraSpend: existingAccount?.showExtraSpend ?? true,
                 sortOrder: existingAccount?.sortOrder ?? store.accounts.count
             )
         }
@@ -1392,6 +1395,8 @@ struct AccountEditorSheet: View {
             lowBalanceThreshold: threshold,
             referenceBudget: referenceBudget,
             hiddenQuotaWindowIDs: existingAccount?.hiddenQuotaWindowIDs ?? [],
+            showExtraSpend: existingAccount?.showExtraSpend ?? true,
+            showBurnRate: existingAccount?.showBurnRate ?? true,
             sortOrder: existingAccount?.sortOrder ?? store.accounts.count,
             createdAt: existingAccount?.createdAt ?? Date()
         )

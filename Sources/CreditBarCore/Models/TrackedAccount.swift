@@ -42,6 +42,10 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
     public var referenceBudget: Double?
     /// Quota window IDs the user chose to hide on the bar, popover, and widgets (empty = show all).
     public var hiddenQuotaWindowIDs: [String]
+    /// Per-service toggle for showing extra/overage spend line (subscriptions).
+    public var showExtraSpend: Bool
+    /// Per-service toggle for showing daily burn rate & runway (API credits).
+    public var showBurnRate: Bool
     public var sortOrder: Int
     public var createdAt: Date
 
@@ -73,6 +77,8 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         lowBalanceThreshold: Double? = 2.0,
         referenceBudget: Double? = nil,
         hiddenQuotaWindowIDs: [String] = [],
+        showExtraSpend: Bool = true,
+        showBurnRate: Bool = true,
         sortOrder: Int = 0,
         createdAt: Date = Date()
     ) {
@@ -103,6 +109,8 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         self.lowBalanceThreshold = lowBalanceThreshold
         self.referenceBudget = referenceBudget
         self.hiddenQuotaWindowIDs = hiddenQuotaWindowIDs
+        self.showExtraSpend = showExtraSpend
+        self.showBurnRate = showBurnRate
         self.sortOrder = sortOrder
         self.createdAt = createdAt
     }
@@ -112,7 +120,7 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         case kind, subscriptionProvider, subscriptionAuthMode, accountEmail
         case method, endpointURL, authHeaderName, authHeaderPrefix, extraHeaders, requestBody
         case remainingPaths, totalPaths, usedPaths, currencyPaths, defaultCurrency
-        case isEnabled, isPinnedToMenuBar, lowBalanceThreshold, referenceBudget, hiddenQuotaWindowIDs, sortOrder, createdAt
+        case isEnabled, isPinnedToMenuBar, lowBalanceThreshold, referenceBudget, hiddenQuotaWindowIDs, showExtraSpend, showBurnRate, sortOrder, createdAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -144,6 +152,8 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         lowBalanceThreshold = try c.decodeIfPresent(Double.self, forKey: .lowBalanceThreshold)
         referenceBudget = try c.decodeIfPresent(Double.self, forKey: .referenceBudget)
         hiddenQuotaWindowIDs = try c.decodeIfPresent([String].self, forKey: .hiddenQuotaWindowIDs) ?? []
+        showExtraSpend = try c.decodeIfPresent(Bool.self, forKey: .showExtraSpend) ?? true
+        showBurnRate = try c.decodeIfPresent(Bool.self, forKey: .showBurnRate) ?? true
         sortOrder = try c.decodeIfPresent(Int.self, forKey: .sortOrder) ?? 0
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
     }
@@ -183,6 +193,7 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         isPinnedToMenuBar: Bool = false,
         lowQuotaThresholdPercent: Double? = 15.0,
         hiddenQuotaWindowIDs: [String] = [],
+        showExtraSpend: Bool = true,
         sortOrder: Int = 0
     ) -> TrackedAccount {
         let resolvedName = displayName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
@@ -216,6 +227,7 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
             lowBalanceThreshold: lowQuotaThresholdPercent,
             referenceBudget: nil,
             hiddenQuotaWindowIDs: hiddenQuotaWindowIDs,
+            showExtraSpend: showExtraSpend,
             sortOrder: sortOrder
         )
     }

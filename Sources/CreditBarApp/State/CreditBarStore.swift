@@ -100,6 +100,14 @@ final class CreditBarStore {
         sortedAccounts.filter { !$0.isSubscription }
     }
 
+    var enabledSubscriptionAccounts: [TrackedAccount] {
+        subscriptionAccounts.filter(\.isEnabled)
+    }
+
+    var enabledAPICreditAccounts: [TrackedAccount] {
+        apiCreditAccounts.filter(\.isEnabled)
+    }
+
     /// Detected local subscriptions that the user hasn't already added yet (only relevant in Live mode).
     var unconnectedDetectedSubscriptions: [DetectedSubscription] {
         let connectedProviders = Set(accounts.compactMap(\.subscriptionProvider))
@@ -426,6 +434,30 @@ final class CreditBarStore {
     func toggleEnabled(for id: UUID) {
         guard let index = accounts.firstIndex(where: { $0.id == id }) else { return }
         accounts[index].isEnabled.toggle()
+        persistState()
+    }
+
+    func setEnabled(accountID: UUID, isEnabled: Bool) {
+        guard let index = accounts.firstIndex(where: { $0.id == accountID }) else { return }
+        accounts[index].isEnabled = isEnabled
+        persistState()
+    }
+
+    func setPinned(accountID: UUID, isPinned: Bool) {
+        guard let index = accounts.firstIndex(where: { $0.id == accountID }) else { return }
+        accounts[index].isPinnedToMenuBar = isPinned
+        persistState()
+    }
+
+    func setShowExtraSpend(accountID: UUID, show: Bool) {
+        guard let index = accounts.firstIndex(where: { $0.id == accountID }) else { return }
+        accounts[index].showExtraSpend = show
+        persistState()
+    }
+
+    func setShowBurnRate(accountID: UUID, show: Bool) {
+        guard let index = accounts.firstIndex(where: { $0.id == accountID }) else { return }
+        accounts[index].showBurnRate = show
         persistState()
     }
 

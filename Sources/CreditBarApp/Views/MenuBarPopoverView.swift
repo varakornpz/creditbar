@@ -16,15 +16,15 @@ struct MenuBarPopoverView: View {
     private var resolvedListHeight: CGFloat {
         let isCompact = store.preferences.popoverDensity == .compact
         guard listContentHeight > 0 else {
-            let estimatedSubHeight = CGFloat(store.subscriptionAccounts.count) * (isCompact ? 76 : 92)
-            let estimatedAPIHeight = CGFloat(store.apiCreditAccounts.count) * (isCompact ? 48 : 58)
+            let estimatedSubHeight = CGFloat(store.enabledSubscriptionAccounts.count) * (isCompact ? 76 : 92)
+            let estimatedAPIHeight = CGFloat(store.enabledAPICreditAccounts.count) * (isCompact ? 48 : 58)
             return min(estimatedSubHeight + estimatedAPIHeight + 24, maxListHeight)
         }
         return min(listContentHeight, maxListHeight)
     }
 
     private var hasBothKinds: Bool {
-        !store.subscriptionAccounts.isEmpty && !store.apiCreditAccounts.isEmpty
+        !store.enabledSubscriptionAccounts.isEmpty && !store.enabledAPICreditAccounts.isEmpty
     }
 
     var body: some View {
@@ -103,14 +103,33 @@ struct MenuBarPopoverView: View {
             .onAppear {
                 store.scanLocalSubscriptions()
             }
+        } else if store.enabledSubscriptionAccounts.isEmpty && store.enabledAPICreditAccounts.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: "pause.circle")
+                    .font(.system(size: 20, weight: .light))
+                    .foregroundStyle(.secondary)
+                Text("All services are hidden")
+                    .font(.subheadline.weight(.medium))
+                Text("Re-enable a service in Settings → Info to display it here.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button("Open Settings") {
+                    openSettingsWindow()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity)
         } else {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 3) {
-                    if !store.subscriptionAccounts.isEmpty {
+                    if !store.enabledSubscriptionAccounts.isEmpty {
                         if hasBothKinds {
                             sectionMicroLabel("Subscriptions")
                         }
-                        ForEach(Array(store.subscriptionAccounts.enumerated()), id: \.element.id) { index, account in
+                        ForEach(Array(store.enabledSubscriptionAccounts.enumerated()), id: \.element.id) { index, account in
                             MenuBarSubscriptionRow(
                                 account: account,
                                 snapshot: store.snapshots[account.id],
@@ -134,7 +153,7 @@ struct MenuBarPopoverView: View {
                                     store.deleteAccount(id: account.id)
                                 }
                             )
-                            if index < store.subscriptionAccounts.count - 1 {
+                            if index < store.enabledSubscriptionAccounts.count - 1 {
                                 Divider()
                                     .opacity(0.45)
                                     .padding(.leading, 38)
@@ -143,12 +162,12 @@ struct MenuBarPopoverView: View {
                         }
                     }
 
-                    if !store.apiCreditAccounts.isEmpty {
+                    if !store.enabledAPICreditAccounts.isEmpty {
                         if hasBothKinds {
                             sectionMicroLabel("API Credits")
                                 .padding(.top, 4)
                         }
-                        ForEach(store.apiCreditAccounts) { account in
+                        ForEach(store.enabledAPICreditAccounts) { account in
                             MenuBarAPIRow(
                                 account: account,
                                 snapshot: store.snapshots[account.id],
@@ -504,7 +523,7 @@ private struct MenuBarSubscriptionRow: View {
                         .padding(.leading, 28)
                 }
 
-                if preferences.showExtraSpend, let extra = snapshot?.extraSpendText, !extra.isEmpty {
+                if account.showExtraSpend, preferences.showExtraSpend, let extra = snapshot?.extraSpendText, !extra.isEmpty {
                     Text(extra)
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
@@ -575,7 +594,7 @@ private struct MenuBarAPIRow: View {
         case .referenceBudget(let ref):
             return "ref \(BalanceFormatter.format(ref, currency: currency, compact: true))"
         case .none:
-            guard preferences.showBurnRate else { return nil }
+            guard account.showBurnRate && preferences.showBurnRate else { return nil }
             return BalanceFormatter.paceSummary(
                 dailyBurnRate: burnRate,
                 daysRemaining: daysRemaining,

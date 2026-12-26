@@ -223,17 +223,53 @@ struct SettingsView: View {
         .formStyle(.grouped)
     }
 
-    // MARK: - Info Tab (Per-Service Quota Fields & Display Toggles)
+    // MARK: - Info Tab (Global Defaults + Per-Service OpenUsage-Style Switches)
 
     private var infoTab: some View {
         Form {
             Section {
-                if store.subscriptionAccounts.isEmpty {
+                Picker("Show usage as", selection: Binding(
+                    get: { store.preferences.quotaMetricStyle },
+                    set: { newValue in store.updatePreferences { $0.quotaMetricStyle = newValue } }
+                )) {
+                    ForEach(QuotaMetricStyle.allCases) { style in
+                        Text(style.label).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Toggle("Show reset countdown", isOn: Binding(
+                    get: { store.preferences.showResetCountdown },
+                    set: { newValue in store.updatePreferences { $0.showResetCountdown = newValue } }
+                ))
+
+                Toggle("Show progress bars", isOn: Binding(
+                    get: { store.preferences.showProgressBars },
+                    set: { newValue in store.updatePreferences { $0.showProgressBars = newValue } }
+                ))
+
+                Toggle("Show plan badge", isOn: Binding(
+                    get: { store.preferences.showPlanBadge },
+                    set: { newValue in store.updatePreferences { $0.showPlanBadge = newValue } }
+                ))
+
+                Toggle("Show account email", isOn: Binding(
+                    get: { store.preferences.showAccountEmail },
+                    set: { newValue in store.updatePreferences { $0.showAccountEmail = newValue } }
+                ))
+            } header: {
+                Text("All Services")
+            } footer: {
+                Text("Global display defaults applied across every service in the Menu Bar, Popover, and Desktop Widgets.")
+            }
+
+            if store.sortedAccounts.isEmpty {
+                Section("Services") {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("No subscription services connected yet")
+                            Text("No services connected yet")
                                 .font(.body)
-                            Text("Connect ChatGPT, Claude, Antigravity, or another subscription to choose which quota windows (5h, Weekly, etc.) appear on your bar.")
+                            Text("Connect ChatGPT, Claude, Antigravity, or an API provider to customize each service’s fields individually.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -245,75 +281,218 @@ struct SettingsView: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                     }
-                } else {
-                    ForEach(store.subscriptionAccounts) { account in
-                        ProviderQuotaFieldsRow(
-                            account: account,
-                            snapshot: store.snapshots[account.id],
-                            onToggleWindow: { windowID, isVisible in
-                                store.setQuotaWindowVisibility(
-                                    accountID: account.id,
-                                    windowID: windowID,
-                                    isVisible: isVisible
-                                )
-                            },
-                            onReset: {
-                                store.resetQuotaWindowVisibility(accountID: account.id)
-                            }
-                        )
-                    }
                 }
-            } header: {
-                Text("Quota Windows per Service")
-            } footer: {
-                Text("Choose which quota windows (such as 5h Session or Weekly) are shown for each service across the Menu Bar, Popover, and Desktop Widgets. At least one window stays enabled per service.")
-            }
-
-            Section("Subscription Fields") {
-                Picker("Quota percentage", selection: Binding(
-                    get: { store.preferences.quotaMetricStyle },
-                    set: { newValue in store.updatePreferences { $0.quotaMetricStyle = newValue } }
-                )) {
-                    ForEach(QuotaMetricStyle.allCases) { style in
-                        Text(style.label).tag(style)
-                    }
+            } else {
+                ForEach(store.sortedAccounts) { account in
+                    serviceInfoSection(for: account)
                 }
-                .pickerStyle(.segmented)
-
-                Toggle("Show reset countdown (e.g. resets 1h 50m)", isOn: Binding(
-                    get: { store.preferences.showResetCountdown },
-                    set: { newValue in store.updatePreferences { $0.showResetCountdown = newValue } }
-                ))
-
-                Toggle("Show progress bars", isOn: Binding(
-                    get: { store.preferences.showProgressBars },
-                    set: { newValue in store.updatePreferences { $0.showProgressBars = newValue } }
-                ))
-
-                Toggle("Show plan badge (Plus, Pro, AI Pro)", isOn: Binding(
-                    get: { store.preferences.showPlanBadge },
-                    set: { newValue in store.updatePreferences { $0.showPlanBadge = newValue } }
-                ))
-
-                Toggle("Show account email in Menu Bar", isOn: Binding(
-                    get: { store.preferences.showAccountEmail },
-                    set: { newValue in store.updatePreferences { $0.showAccountEmail = newValue } }
-                ))
-
-                Toggle("Show extra usage spend", isOn: Binding(
-                    get: { store.preferences.showExtraSpend },
-                    set: { newValue in store.updatePreferences { $0.showExtraSpend = newValue } }
-                ))
-            }
-
-            Section("API Credit Fields") {
-                Toggle("Show daily burn rate & estimated runway", isOn: Binding(
-                    get: { store.preferences.showBurnRate },
-                    set: { newValue in store.updatePreferences { $0.showBurnRate = newValue } }
-                ))
             }
         }
         .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private func serviceInfoSection(for account: TrackedAccount) -> some View {
+        let snapshot = store.snapshots[account.id]
+        Section {
+            if !account.isEnabled {
+                Text("Hidden from Menu Bar and Desktop Widgets")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if account.isSubscription {
+                let options = quotaWindowOptions(for: account, snapshot: snapshot)
+                let activeIDs = activeQuotaWindowIDs(for: account, options: options)
+
+                ForEach(options) { option in
+                    let isOn = activeIDs.contains(option.id)
+                    let isLastActive = isOn && activeIDs.count == 1
+                    Toggle(isOn: Binding(
+                        get: { isOn },
+                        set: { newValue in
+                            guard !(isLastActive && !newValue) else { return }
+                            store.setQuotaWindowVisibility(
+                                accountID: account.id,
+                                windowID: option.id,
+                                isVisible: newValue
+                            )
+                        }
+                    )) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(option.title)
+                                .font(.body)
+                            if let subtitle = option.liveSummary {
+                                Text(subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                        }
+                    }
+                    .disabled(isLastActive)
+                    .help(isLastActive ? "At least one quota window stays visible" : "Show or hide \(option.title)")
+                }
+
+                if (account.subscriptionProvider?.supportsExtraSpend ?? false) || snapshot?.extraSpendText != nil {
+                    Toggle(isOn: Binding(
+                        get: { account.showExtraSpend },
+                        set: { store.setShowExtraSpend(accountID: account.id, show: $0) }
+                    )) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Extra usage spend")
+                                .font(.body)
+                            if let extra = snapshot?.extraSpendText, !extra.isEmpty {
+                                Text(extra)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                        }
+                    }
+                }
+
+                Toggle("Pin to Menu Bar", isOn: Binding(
+                    get: { account.isPinnedToMenuBar },
+                    set: { store.setPinned(accountID: account.id, isPinned: $0) }
+                ))
+            } else {
+                let pace = BalanceFormatter.paceSummary(
+                    dailyBurnRate: store.dailyBurnRate(for: account.id),
+                    daysRemaining: store.estimatedDaysRemaining(for: account.id),
+                    currency: snapshot?.currency ?? account.defaultCurrency
+                )
+
+                Toggle(isOn: Binding(
+                    get: { account.showBurnRate },
+                    set: { store.setShowBurnRate(accountID: account.id, show: $0) }
+                )) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Daily burn rate & runway")
+                            .font(.body)
+                        if let pace {
+                            Text(pace)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                    }
+                }
+
+                Toggle("Pin to Menu Bar", isOn: Binding(
+                    get: { account.isPinnedToMenuBar },
+                    set: { store.setPinned(accountID: account.id, isPinned: $0) }
+                ))
+            }
+        } header: {
+            HStack(spacing: 8) {
+                ProviderMarkView(
+                    account: account,
+                    size: 15,
+                    inset: 0.04,
+                    tint: CreditBarTheme.iconInk
+                )
+                .frame(width: 18, height: 18)
+
+                Text(account.displayName)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(account.isEnabled ? .primary : .secondary)
+
+                if let plan = snapshot?.planName, !plan.isEmpty {
+                    Text(plan)
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                }
+
+                if let detail = serviceHeaderDetail(for: account), !detail.isEmpty {
+                    Text("· \(detail)")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                Spacer(minLength: 8)
+
+                if account.isSubscription && !account.hiddenQuotaWindowIDs.isEmpty && account.isEnabled {
+                    Button("Show all") {
+                        store.resetQuotaWindowVisibility(accountID: account.id)
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                    .foregroundStyle(Color.accentColor)
+                }
+
+                Button("Edit") {
+                    store.prepareStandaloneEdit(account)
+                    WindowLauncher.openAddProvider(using: openWindow)
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+                Toggle("", isOn: Binding(
+                    get: { account.isEnabled },
+                    set: { store.setEnabled(accountID: account.id, isEnabled: $0) }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .help(account.isEnabled ? "Hide \(account.displayName) from Menu Bar & Widgets" : "Enable \(account.displayName)")
+            }
+            .textCase(nil)
+        }
+    }
+
+    private struct ServiceWindowOption: Identifiable {
+        let id: String
+        let title: String
+        let liveSummary: String?
+    }
+
+    private func quotaWindowOptions(for account: TrackedAccount, snapshot: BalanceSnapshot?) -> [ServiceWindowOption] {
+        if let live = snapshot?.quotaWindows, !live.isEmpty {
+            let metricStyle = store.preferences.quotaMetricStyle
+            return live.map { window in
+                let pct = BalanceFormatter.formatPercent(window.displayedPercent(style: metricStyle))
+                var summary = "\(pct) \(metricStyle.shortSuffix)"
+                if let reset = BalanceFormatter.compactResetCountdown(until: window.resetsAt) {
+                    summary += " · resets \(reset)"
+                } else if let detail = window.detailText, !detail.isEmpty {
+                    summary += " · \(detail)"
+                }
+                return ServiceWindowOption(id: window.id, title: window.displayTitle, liveSummary: summary)
+            }
+        }
+        if let provider = account.subscriptionProvider {
+            return provider.defaultQuotaWindowSpecs.map {
+                ServiceWindowOption(id: $0.id, title: $0.title, liveSummary: nil)
+            }
+        }
+        return [
+            ServiceWindowOption(id: "session", title: "5h Session", liveSummary: nil),
+            ServiceWindowOption(id: "weekly", title: "Weekly", liveSummary: nil)
+        ]
+    }
+
+    private func activeQuotaWindowIDs(for account: TrackedAccount, options: [ServiceWindowOption]) -> Set<String> {
+        let hidden = Set(account.hiddenQuotaWindowIDs)
+        let visible = options.filter { !hidden.contains($0.id) }
+        if visible.isEmpty, let first = options.first {
+            return [first.id]
+        }
+        return Set(visible.map(\.id))
+    }
+
+    private func serviceHeaderDetail(for account: TrackedAccount) -> String? {
+        if account.isSubscription {
+            if let email = account.accountEmail?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty {
+                return email
+            }
+            return nil
+        }
+        return account.hostDisplay
     }
 
     // MARK: - Appearance Tab
@@ -476,143 +655,6 @@ private struct SettingsHeaderTabButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-    }
-}
-
-// MARK: - Per-Provider Quota Fields Row (Info Tab)
-
-private struct ProviderQuotaFieldsRow: View {
-    let account: TrackedAccount
-    let snapshot: BalanceSnapshot?
-    let onToggleWindow: (String, Bool) -> Void
-    let onReset: () -> Void
-
-    private struct WindowOption: Identifiable {
-        let id: String
-        let title: String
-        let compactTag: String
-    }
-
-    private var options: [WindowOption] {
-        if let live = snapshot?.quotaWindows, !live.isEmpty {
-            return live.map { WindowOption(id: $0.id, title: $0.displayTitle, compactTag: $0.compactTag) }
-        }
-        if let provider = account.subscriptionProvider {
-            return provider.defaultQuotaWindowSpecs.map {
-                WindowOption(id: $0.id, title: $0.title, compactTag: $0.title)
-            }
-        }
-        return [
-            WindowOption(id: "session", title: "5h Session", compactTag: "5h"),
-            WindowOption(id: "weekly", title: "Weekly", compactTag: "7d")
-        ]
-    }
-
-    private var activeOptionIDs: Set<String> {
-        let hidden = Set(account.hiddenQuotaWindowIDs)
-        let visible = options.filter { !hidden.contains($0.id) }
-        if visible.isEmpty, let first = options.first {
-            return [first.id]
-        }
-        return Set(visible.map(\.id))
-    }
-
-    private var isCustomized: Bool {
-        !account.hiddenQuotaWindowIDs.isEmpty
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                ProviderMarkView(
-                    account: account,
-                    size: 16,
-                    inset: 0.04,
-                    tint: CreditBarTheme.iconInk
-                )
-                .frame(width: 20, height: 20)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 5) {
-                        Text(account.displayName)
-                            .font(.system(size: 13, weight: .medium))
-                        if let plan = snapshot?.planName, !plan.isEmpty {
-                            Text(plan)
-                                .font(.system(size: 9.5, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Capsule().fill(Color.primary.opacity(0.06)))
-                        }
-                    }
-                    if let email = account.accountEmail, !email.isEmpty {
-                        Text(email)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-
-                Spacer(minLength: 8)
-
-                if isCustomized {
-                    Button("Show all") {
-                        onReset()
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
-                    .foregroundStyle(Color.accentColor)
-                } else {
-                    Text("All shown")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-            }
-
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 122), spacing: 6, alignment: .leading)],
-                alignment: .leading,
-                spacing: 6
-            ) {
-                ForEach(options) { option in
-                    let isOn = activeOptionIDs.contains(option.id)
-                    let isLastActive = isOn && activeOptionIDs.count == 1
-                    Button {
-                        guard !isLastActive else { return }
-                        onToggleWindow(option.id, !isOn)
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(isOn ? Color.accentColor : .secondary)
-                            Text(option.title)
-                                .font(.system(size: 11.5, weight: isOn ? .medium : .regular))
-                                .foregroundStyle(isOn ? .primary : .secondary)
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isOn ? Color.accentColor.opacity(0.11) : Color.primary.opacity(0.035))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(
-                                    isOn ? Color.accentColor.opacity(0.45) : CreditBarTheme.hairline.opacity(0.65),
-                                    lineWidth: 0.75
-                                )
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .opacity(isLastActive ? 0.75 : 1.0)
-                    .help(isLastActive ? "At least one quota window stays visible" : "Toggle \(option.title)")
-                }
-            }
-            .padding(.leading, 28)
-        }
-        .padding(.vertical, 3)
     }
 }
 

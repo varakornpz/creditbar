@@ -25,6 +25,47 @@ struct WidgetAccountItem: Identifiable {
 
     let status: SnapshotStatus?
     let isPinned: Bool
+    let showBurnRate: Bool
+
+    init(
+        id: UUID,
+        kind: AccountKind,
+        presetID: String,
+        iconName: String?,
+        name: String,
+        iconSymbol: String,
+        accentHex: String,
+        remaining: Double?,
+        total: Double?,
+        referenceBudget: Double?,
+        dailyBurnRate: Double?,
+        daysRemaining: Int?,
+        currency: String,
+        planName: String?,
+        quotaWindows: [QuotaWindow],
+        status: SnapshotStatus?,
+        isPinned: Bool,
+        showBurnRate: Bool = true
+    ) {
+        self.id = id
+        self.kind = kind
+        self.presetID = presetID
+        self.iconName = iconName
+        self.name = name
+        self.iconSymbol = iconSymbol
+        self.accentHex = accentHex
+        self.remaining = remaining
+        self.total = total
+        self.referenceBudget = referenceBudget
+        self.dailyBurnRate = dailyBurnRate
+        self.daysRemaining = daysRemaining
+        self.currency = currency
+        self.planName = planName
+        self.quotaWindows = quotaWindows
+        self.status = status
+        self.isPinned = isPinned
+        self.showBurnRate = showBurnRate
+    }
 
     var isSubscription: Bool { kind == .subscription }
 
@@ -336,7 +377,8 @@ struct BalanceTimelineProvider: TimelineProvider {
                 planName: snap?.planName,
                 quotaWindows: account.visibleQuotaWindows(from: snap?.quotaWindows),
                 status: snap?.status,
-                isPinned: account.isPinnedToMenuBar
+                isPinned: account.isPinnedToMenuBar,
+                showBurnRate: account.showBurnRate
             )
         }
 
@@ -583,7 +625,7 @@ struct BalanceWidgetEntryView: View {
                 Spacer(minLength: 6)
 
                 if !showStackedMeters {
-                    if showSubline, let hint = item.inlineHintText(showReset: prefs.showResetCountdown, showBurnRate: prefs.showBurnRate) {
+                    if showSubline, let hint = item.inlineHintText(showReset: prefs.showResetCountdown, showBurnRate: prefs.showBurnRate && item.showBurnRate) {
                         Text(hint)
                             .font(.system(size: 10))
                             .foregroundStyle(Color(nsColor: .secondaryLabelColor))

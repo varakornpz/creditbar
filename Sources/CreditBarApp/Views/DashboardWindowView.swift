@@ -1030,7 +1030,7 @@ private struct DashboardSubscriptionCard: View {
                     .foregroundStyle(.secondary)
             }
 
-            if preferences.showExtraSpend, let extra = snapshot?.extraSpendText, !extra.isEmpty {
+            if account.showExtraSpend, preferences.showExtraSpend, let extra = snapshot?.extraSpendText, !extra.isEmpty {
                 Text(extra)
                     .font(.caption2)
                     .foregroundStyle(.secondary)

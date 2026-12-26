@@ -718,6 +718,8 @@ struct SubscriptionTests {
         // Guardrail: if all windows hidden, falls back to first window instead of blank
         account.hiddenQuotaWindowIDs = ["session", "weekly"]
         #expect(account.visibleQuotaWindows(from: snap.quotaWindows).map(\.id) == ["session"])
+        #expect(account.showExtraSpend == true)
+        #expect(account.showBurnRate == true)
 
         // Legacy AppPreferences JSON with only original 3 keys decodes with safe defaults
         let legacyJSON = #"{"refreshIntervalMinutes":30,"menuBarDisplayMode":"pinnedAccount","notifyOnLowBalance":false}"#

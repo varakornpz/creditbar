@@ -230,6 +230,16 @@ public enum SubscriptionProvider: String, Codable, CaseIterable, Hashable, Senda
         }
     }
 
+    /// Whether this subscription provider can report optional overage / extra spend alongside quota windows.
+    public var supportsExtraSpend: Bool {
+        switch self {
+        case .claude, .chatgpt, .cursor, .copilot, .grok, .amp, .devin, .ollama:
+            return true
+        case .antigravity, .gemini, .opencode, .kiro, .zai, .minimax, .kimi:
+            return false
+        }
+    }
+
     public var localSourceDescription: String {
         switch self {
         case .chatgpt: return "Codex CLI (~/.codex/auth.json)"
