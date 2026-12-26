@@ -334,6 +334,7 @@ struct BalanceWidgetEntryView: View {
     }
 
     private let dashboardURL = URL(string: "creditbar://dashboard")!
+    private let addProviderURL = URL(string: "creditbar://add")!
 
     var body: some View {
         Group {
@@ -346,7 +347,7 @@ struct BalanceWidgetEntryView: View {
                 largeLayout
             }
         }
-        .widgetURL(dashboardURL)
+        .widgetURL(entry.items.isEmpty ? addProviderURL : dashboardURL)
     }
 
     // MARK: - Small Widget (up to 5 providers, headerless)

@@ -49,6 +49,38 @@ struct MenuBarPopoverView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
+
+                if !store.detectedLocalSubscriptions.isEmpty {
+                    VStack(spacing: 5) {
+                        Text("Detected on this Mac")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.tertiary)
+                        HStack(spacing: 6) {
+                            ForEach(store.detectedLocalSubscriptions.prefix(3)) { detected in
+                                Button {
+                                    store.connectDetectedSubscription(detected)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        ProviderMarkView(
+                                            presetID: detected.provider.presetID,
+                                            iconName: detected.provider.iconName,
+                                            fallbackSymbol: detected.provider.iconSymbol,
+                                            size: 11,
+                                            inset: 0.04,
+                                            tint: CreditBarTheme.iconInk
+                                        )
+                                        Text(detected.provider.compactName)
+                                            .font(.caption2.weight(.medium))
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+
                 HStack(spacing: 8) {
                     Button("Add provider") {
                         openAddProvider()
@@ -65,6 +97,9 @@ struct MenuBarPopoverView: View {
             }
             .padding(20)
             .frame(maxWidth: .infinity)
+            .onAppear {
+                store.scanLocalSubscriptions()
+            }
         } else {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -84,6 +119,15 @@ struct MenuBarPopoverView: View {
                                 },
                                 onRefresh: {
                                     Task { await store.refreshAccount(id: account.id) }
+                                },
+                                onEdit: {
+                                    openEditProvider(account)
+                                },
+                                onTogglePin: {
+                                    store.togglePin(for: account.id)
+                                },
+                                onDelete: {
+                                    store.deleteAccount(id: account.id)
                                 }
                             )
                         }
@@ -108,6 +152,15 @@ struct MenuBarPopoverView: View {
                                 },
                                 onRefresh: {
                                     Task { await store.refreshAccount(id: account.id) }
+                                },
+                                onEdit: {
+                                    openEditProvider(account)
+                                },
+                                onTogglePin: {
+                                    store.togglePin(for: account.id)
+                                },
+                                onDelete: {
+                                    store.deleteAccount(id: account.id)
                                 }
                             )
                         }
@@ -217,8 +270,14 @@ struct MenuBarPopoverView: View {
     }
 
     private func openAddProvider() {
-        store.requestAddAccount()
-        WindowLauncher.openDashboard(using: openWindow)
+        store.prepareStandaloneAdd()
+        WindowLauncher.openAddProvider(using: openWindow)
+        dismiss()
+    }
+
+    private func openEditProvider(_ account: TrackedAccount) {
+        store.prepareStandaloneEdit(account)
+        WindowLauncher.openAddProvider(using: openWindow)
         dismiss()
     }
 
@@ -265,6 +324,9 @@ private struct MenuBarSubscriptionRow: View {
     let isRefreshing: Bool
     let onSelect: () -> Void
     let onRefresh: () -> Void
+    let onEdit: () -> Void
+    let onTogglePin: () -> Void
+    let onDelete: () -> Void
 
     @State private var isHovered = false
 
@@ -398,7 +460,12 @@ private struct MenuBarSubscriptionRow: View {
         .onHover { isHovered = $0 }
         .contextMenu {
             Button("Refresh now", action: onRefresh)
+            Button("Edit…", action: onEdit)
+            Button(account.isPinnedToMenuBar ? "Unpin from Menu Bar" : "Pin to Menu Bar", action: onTogglePin)
+            Divider()
             Button("Open in Dashboard", action: onSelect)
+            Divider()
+            Button("Delete", role: .destructive, action: onDelete)
         }
     }
 }
@@ -413,6 +480,9 @@ private struct MenuBarAPIRow: View {
     let isRefreshing: Bool
     let onSelect: () -> Void
     let onRefresh: () -> Void
+    let onEdit: () -> Void
+    let onTogglePin: () -> Void
+    let onDelete: () -> Void
 
     @State private var isHovered = false
 
@@ -521,7 +591,12 @@ private struct MenuBarAPIRow: View {
         .onHover { isHovered = $0 }
         .contextMenu {
             Button("Refresh now", action: onRefresh)
+            Button("Edit…", action: onEdit)
+            Button(account.isPinnedToMenuBar ? "Unpin from Menu Bar" : "Pin to Menu Bar", action: onTogglePin)
+            Divider()
             Button("Open in Dashboard", action: onSelect)
+            Divider()
+            Button("Delete", role: .destructive, action: onDelete)
         }
     }
 

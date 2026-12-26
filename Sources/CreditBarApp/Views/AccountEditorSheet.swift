@@ -5,9 +5,11 @@ import CreditBarCore
 struct AccountEditorSheet: View {
     @Environment(CreditBarStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dismissWindow) private var dismissWindow
 
     let existingAccount: TrackedAccount?
     let draftRequest: NewAccountDraftRequest?
+    let isStandaloneWindow: Bool
 
     // Common state
     @State private var accountKind: AccountKind = .subscription
@@ -59,9 +61,14 @@ struct AccountEditorSheet: View {
     // Duplicate confirmation state
     @State private var pendingDuplicateSave: (draft: TrackedAccount, secret: String, match: DuplicateAccountMatch)?
 
-    init(existingAccount: TrackedAccount?, draftRequest: NewAccountDraftRequest? = nil) {
+    init(
+        existingAccount: TrackedAccount?,
+        draftRequest: NewAccountDraftRequest? = nil,
+        isStandaloneWindow: Bool = false
+    ) {
         self.existingAccount = existingAccount
         self.draftRequest = draftRequest
+        self.isStandaloneWindow = isStandaloneWindow
     }
 
     var body: some View {
@@ -114,12 +121,12 @@ struct AccountEditorSheet: View {
                     updated.createdAt = payload.match.existing.createdAt
                     store.upsertAccount(updated, apiKey: payload.secret)
                     pendingDuplicateSave = nil
-                    dismiss()
+                    closeEditor()
                 }
                 Button("Add Duplicate") {
                     store.upsertAccount(payload.draft, apiKey: payload.secret)
                     pendingDuplicateSave = nil
-                    dismiss()
+                    closeEditor()
                 }
                 Button("Cancel", role: .cancel) {
                     pendingDuplicateSave = nil
@@ -128,7 +135,7 @@ struct AccountEditorSheet: View {
                 Button("Add Anyway") {
                     store.upsertAccount(payload.draft, apiKey: payload.secret)
                     pendingDuplicateSave = nil
-                    dismiss()
+                    closeEditor()
                 }
                 Button("Cancel", role: .cancel) {
                     pendingDuplicateSave = nil
@@ -157,8 +164,7 @@ struct AccountEditorSheet: View {
             }
             Spacer(minLength: 8)
             Button("Cancel") {
-                cancelActiveSignIn()
-                dismiss()
+                closeEditor()
             }
             .keyboardShortcut(.cancelAction)
         }
@@ -1084,7 +1090,16 @@ struct AccountEditorSheet: View {
             return
         }
         store.upsertAccount(account, apiKey: secret)
-        dismiss()
+        closeEditor()
+    }
+
+    private func closeEditor() {
+        cancelActiveSignIn()
+        if isStandaloneWindow {
+            dismissWindow(id: CreditBarWindowID.addProvider)
+        } else {
+            dismiss()
+        }
     }
 
     private var subscriptionFooterHint: String {
@@ -1277,6 +1292,7 @@ struct AccountEditorSheet: View {
                     }
                     self.isSigningIn = false
                     self.activeLoginPrompt = nil
+                    NSApplication.shared.activate(ignoringOtherApps: true)
                     self.runLiveTest()
                 }
             } catch is CancellationError {

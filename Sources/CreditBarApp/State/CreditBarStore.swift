@@ -29,9 +29,14 @@ final class CreditBarStore {
     var lastSyncDate: Date?
     var statusBannerMessage: String?
 
-    /// Cross-window coordination so Menu Bar `+` or deep links cleanly present the sheet inside Dashboard.
+    /// In-Dashboard sheet coordination.
     var shouldPresentAddSheet: Bool = false
     var pendingNewAccountRequest: NewAccountDraftRequest?
+
+    /// Standalone widget-first Add/Edit Provider window state (never opens Dashboard).
+    var standaloneEditorAccount: TrackedAccount?
+    var standaloneDraftRequest: NewAccountDraftRequest?
+    var standaloneEditorNonce: UUID = UUID()
 
     /// Subscriptions locally detected from Codex CLI, Claude Code, Cursor, or GitHub Copilot on this Mac.
     var detectedLocalSubscriptions: [DetectedSubscription] = []
@@ -180,6 +185,18 @@ final class CreditBarStore {
     func requestAddAccount(_ request: NewAccountDraftRequest = NewAccountDraftRequest()) {
         pendingNewAccountRequest = request
         shouldPresentAddSheet = true
+    }
+
+    func prepareStandaloneAdd(_ request: NewAccountDraftRequest = NewAccountDraftRequest()) {
+        standaloneEditorAccount = nil
+        standaloneDraftRequest = request
+        standaloneEditorNonce = UUID()
+    }
+
+    func prepareStandaloneEdit(_ account: TrackedAccount) {
+        standaloneEditorAccount = account
+        standaloneDraftRequest = nil
+        standaloneEditorNonce = UUID()
     }
 
     func selectAccountFromDeepLink(id: UUID) {

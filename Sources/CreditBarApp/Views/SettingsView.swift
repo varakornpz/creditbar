@@ -4,7 +4,6 @@ import CreditBarCore
 
 struct SettingsView: View {
     @Environment(CreditBarStore.self) private var store
-    @Environment(\.openWindow) private var openWindow
     @State private var copiedPath = false
 
     var body: some View {
@@ -80,7 +79,6 @@ struct SettingsView: View {
                             } else {
                                 Button("Connect") {
                                     store.connectDetectedSubscription(detected)
-                                    WindowLauncher.openDashboard(using: openWindow)
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)

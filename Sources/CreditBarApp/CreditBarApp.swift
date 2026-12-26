@@ -5,6 +5,7 @@ import CreditBarCore
 enum CreditBarWindowID {
     static let dashboard = "dashboard"
     static let settings = "settings"
+    static let addProvider = "add-provider"
 }
 
 @MainActor
@@ -25,12 +26,24 @@ enum WindowLauncher {
         )
     }
 
+    static func openAddProvider(using openWindow: OpenWindowAction) {
+        openWindow(id: CreditBarWindowID.addProvider)
+        activateAppAndFocusWindow(
+            identifierPrefix: CreditBarWindowID.addProvider,
+            fallbackTitles: ["Add Provider", "Edit Provider"]
+        )
+    }
+
     private static func activateAppAndFocusWindow(identifierPrefix prefix: String, fallbackTitle: String) {
+        activateAppAndFocusWindow(identifierPrefix: prefix, fallbackTitles: [fallbackTitle])
+    }
+
+    private static func activateAppAndFocusWindow(identifierPrefix prefix: String, fallbackTitles: [String]) {
         NSApplication.shared.activate(ignoringOtherApps: true)
         DispatchQueue.main.async {
             NSApplication.shared.activate(ignoringOtherApps: true)
             if let window = NSApplication.shared.windows.first(where: {
-                ($0.identifier?.rawValue.contains(prefix) ?? false) || $0.title == fallbackTitle
+                ($0.identifier?.rawValue.contains(prefix) ?? false) || fallbackTitles.contains($0.title)
             }) {
                 window.makeKeyAndOrderFront(nil)
                 window.orderFrontRegardless()
@@ -108,8 +121,8 @@ struct CreditBarApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Add Provider…") {
-                    store.requestAddAccount()
-                    WindowLauncher.openDashboard(using: openWindow)
+                    store.prepareStandaloneAdd()
+                    WindowLauncher.openAddProvider(using: openWindow)
                 }
                 .keyboardShortcut("n", modifiers: .command)
             }
@@ -120,6 +133,19 @@ struct CreditBarApp: App {
                 .keyboardShortcut(",", modifiers: .command)
             }
         }
+
+        Window("Add Provider", id: CreditBarWindowID.addProvider) {
+            AccountEditorSheet(
+                existingAccount: store.standaloneEditorAccount,
+                draftRequest: store.standaloneDraftRequest,
+                isStandaloneWindow: true
+            )
+            .id(store.standaloneEditorNonce)
+            .navigationTitle(store.standaloneEditorAccount == nil ? "Add Provider" : "Edit Provider")
+            .environment(store)
+        }
+        .windowResizability(.contentSize)
+        .defaultSize(width: 620, height: 760)
 
         Window("CreditBar Settings", id: CreditBarWindowID.settings) {
             SettingsView()
@@ -144,8 +170,8 @@ struct CreditBarApp: App {
         case "settings":
             WindowLauncher.openSettings(using: openWindow)
         case "add":
-            store.requestAddAccount()
-            WindowLauncher.openDashboard(using: openWindow)
+            store.prepareStandaloneAdd()
+            WindowLauncher.openAddProvider(using: openWindow)
         case "account":
             if let rawID = pathParts.first, let uuid = UUID(uuidString: rawID) {
                 store.selectAccountFromDeepLink(id: uuid)
