@@ -43,7 +43,7 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("No local CLI or desktop app sessions found")
                                 .font(.body)
-                            Text("You can still connect ChatGPT, Claude, Cursor, or GitHub Copilot directly via Browser Sign-In.")
+                            Text("You can connect Antigravity (agy), ChatGPT, Claude, Cursor, Copilot, Gemini, Grok, and more directly in Add Provider.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -105,7 +105,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(store.isDemoMode ? "Demo mode is active" : "Isolated demo mode")
                             .font(.body)
-                        Text("Preview ChatGPT, Claude, prepaid APIs, and Desktop Widgets offline without touching real keys.")
+                        Text("Preview ChatGPT, Claude, Antigravity, prepaid APIs, and Desktop Widgets offline without touching real keys.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

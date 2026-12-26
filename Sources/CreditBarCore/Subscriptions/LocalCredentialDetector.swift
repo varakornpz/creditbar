@@ -38,7 +38,7 @@ public enum LocalCredentialDetector {
         }
     }
 
-    /// Attempts to read local credentials for one subscription provider.
+    /// Attempts to read local credentials or CLI availability for one subscription provider.
     public static func detect(
         provider: SubscriptionProvider,
         homeDirectory: URL? = nil,
@@ -50,11 +50,66 @@ public enum LocalCredentialDetector {
             return detectChatGPTCodex(home: home, environment: environment)
         case .claude:
             return detectClaudeCode(home: home)
+        case .antigravity:
+            return detectAntigravityCLI(home: home, environment: environment)
         case .cursor:
             return detectCursorApp(home: home)
         case .copilot:
             return detectGitHubCopilot(home: home)
+        case .gemini:
+            return detectGeminiCLI(home: home)
+        case .kiro:
+            return detectKiroCLI(home: home, environment: environment)
+        case .grok, .opencode, .amp, .devin, .zai, .minimax, .kimi, .ollama:
+            return nil
         }
+    }
+
+    // MARK: - Antigravity CLI (`agy`)
+
+    /// Locates the official Antigravity CLI (`agy`) executable on macOS.
+    public static func findAntigravityExecutable(
+        homeDirectory: URL? = nil,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL? {
+        let home = homeDirectory ?? realHomeDirectoryURL()
+        let fm = FileManager.default
+        let miseBase = home.appendingPathComponent(".local/share/mise/installs/antigravity-cli", isDirectory: true)
+
+        var candidates: [URL] = [
+            home.appendingPathComponent(".local/bin/agy"),
+            URL(fileURLWithPath: "/opt/homebrew/bin/agy"),
+            URL(fileURLWithPath: "/usr/local/bin/agy"),
+            miseBase.appendingPathComponent("global/agy"),
+            miseBase.appendingPathComponent("latest/agy")
+        ]
+
+        if let pathEnv = environment["PATH"] {
+            for entry in pathEnv.split(separator: ":") {
+                let dir = String(entry).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !dir.isEmpty else { continue }
+                let expanded = (dir as NSString).expandingTildeInPath
+                candidates.append(URL(fileURLWithPath: expanded, isDirectory: true).appendingPathComponent("agy"))
+            }
+        }
+
+        return candidates.first { fm.isExecutableFile(atPath: $0.path) }
+    }
+
+    private static func detectAntigravityCLI(home: URL, environment: [String: String]) -> DetectedSubscription? {
+        guard let binary = findAntigravityExecutable(homeDirectory: home, environment: environment) else {
+            return nil
+        }
+        let compactPath = binary.path.replacingOccurrences(of: home.path, with: "~")
+        return DetectedSubscription(
+            provider: .antigravity,
+            sourceDescription: "Antigravity CLI (\(compactPath))",
+            accountLabel: nil,
+            tokenBundle: SubscriptionTokenBundle(
+                accessToken: "agy-cli",
+                accountID: binary.path
+            )
+        )
     }
 
     // MARK: - ChatGPT / Codex CLI (`~/.codex/auth.json`)
@@ -149,6 +204,53 @@ public enum LocalCredentialDetector {
         return nil
     }
 
+    // MARK: - Gemini CLI (`~/.gemini/oauth_creds.json`)
+
+    public static func parseGeminiOAuthData(_ data: Data) -> SubscriptionTokenBundle? {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let accessToken = firstNonEmptyString(root["access_token"], root["accessToken"]) else {
+            return nil
+        }
+        let refreshToken = firstNonEmptyString(root["refresh_token"], root["refreshToken"])
+        let idToken = firstNonEmptyString(root["id_token"], root["idToken"])
+        let expiresAt = SubscriptionUsageParser.parseFlexibleDate(root["expiry_date"] ?? root["expires_at"])
+        let claims = idToken.flatMap(decodeJWTPayload)
+        let email = firstNonEmptyString(claims?["email"])
+        let hostedDomain = firstNonEmptyString(claims?["hd"])
+
+        return SubscriptionTokenBundle(
+            accessToken: accessToken,
+            refreshToken: refreshToken,
+            expiresAt: expiresAt,
+            accountID: hostedDomain,
+            accountLabel: email
+        )
+    }
+
+    private static func detectGeminiCLI(home: URL) -> DetectedSubscription? {
+        let settingsURL = home.appendingPathComponent(".gemini/settings.json")
+        if let settingsData = try? Data(contentsOf: settingsURL),
+           let json = try? JSONSerialization.jsonObject(with: settingsData) as? [String: Any],
+           let security = json["security"] as? [String: Any],
+           let auth = security["auth"] as? [String: Any],
+           let selectedType = auth["selectedType"] as? String,
+           ["gemini-api-key", "api-key", "vertex-ai"].contains(selectedType.lowercased()) {
+            return nil
+        }
+
+        let credsURL = home.appendingPathComponent(".gemini/oauth_creds.json")
+        guard let data = try? Data(contentsOf: credsURL),
+              let bundle = parseGeminiOAuthData(data) else {
+            return nil
+        }
+        return DetectedSubscription(
+            provider: .gemini,
+            sourceDescription: "~/.gemini/oauth_creds.json",
+            accountLabel: bundle.accountLabel,
+            tokenBundle: bundle
+        )
+    }
+
     // MARK: - Cursor Desktop (`~/Library/Application Support/Cursor/User/globalStorage/state.vscdb`)
 
     private static func detectCursorApp(home: URL) -> DetectedSubscription? {
@@ -158,8 +260,9 @@ public enum LocalCredentialDetector {
         )
         guard FileManager.default.fileExists(atPath: dbURL.path) else { return nil }
 
-        let values = readCursorSQLiteKeys(
+        let values = readSQLiteValues(
             dbPath: dbURL.path,
+            table: "ItemTable",
             keys: ["cursorAuth/accessToken", "cursorAuth/refreshToken", "cursorAuth/cachedEmail"]
         )
         guard let accessToken = firstNonEmptyString(values["cursorAuth/accessToken"]) else {
@@ -184,40 +287,57 @@ public enum LocalCredentialDetector {
         )
     }
 
-    private static func readCursorSQLiteKeys(dbPath: String, keys: [String]) -> [String: String] {
-        var db: OpaquePointer?
-        let uri = "file:\(dbPath)?mode=ro&immutable=1"
-        var rc = sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil)
-        if rc != SQLITE_OK {
-            if db != nil { sqlite3_close(db); db = nil }
-            rc = sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY, nil)
-        }
-        guard rc == SQLITE_OK, let db else {
-            if db != nil { sqlite3_close(db) }
-            return [:]
-        }
-        defer { sqlite3_close(db) }
+    // MARK: - Kiro CLI (`~/Library/Application Support/kiro-cli/data.sqlite3`)
 
-        var result: [String: String] = [:]
-        for key in keys {
-            var stmt: OpaquePointer?
-            let sql = "SELECT value FROM ItemTable WHERE key = ? LIMIT 1"
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-                continue
-            }
-            defer { sqlite3_finalize(stmt) }
-
-            let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-            sqlite3_bind_text(stmt, 1, key, -1, SQLITE_TRANSIENT)
-
-            if sqlite3_step(stmt) == SQLITE_ROW, let cStr = sqlite3_column_text(stmt, 0) {
-                let val = String(cString: cStr).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !val.isEmpty {
-                    result[key] = val
-                }
-            }
+    private static func detectKiroCLI(home: URL, environment: [String: String]) -> DetectedSubscription? {
+        let dbURL: URL
+        if let customDir = environment["KIRO_DATA_DIR"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !customDir.isEmpty {
+            dbURL = URL(fileURLWithPath: (customDir as NSString).expandingTildeInPath, isDirectory: true)
+                .appendingPathComponent("data.sqlite3", isDirectory: false)
+        } else {
+            dbURL = home.appendingPathComponent(
+                "Library/Application Support/kiro-cli/data.sqlite3",
+                isDirectory: false
+            )
         }
-        return result
+        guard FileManager.default.isReadableFile(atPath: dbURL.path) else { return nil }
+
+        let authValues = readSQLiteValues(
+            dbPath: dbURL.path,
+            table: "auth_kv",
+            keys: ["kirocli:odic:token", "kirocli:social:token"]
+        )
+        guard let tokenJSON = authValues["kirocli:odic:token"] ?? authValues["kirocli:social:token"],
+              let tokenObj = (try? JSONSerialization.jsonObject(with: Data(tokenJSON.utf8))) as? [String: Any],
+              let accessToken = firstNonEmptyString(tokenObj["access_token"]) else {
+            return nil
+        }
+
+        let stateValues = readSQLiteValues(
+            dbPath: dbURL.path,
+            table: "state",
+            keys: ["api.codewhisperer.profile"]
+        )
+        var profileARN: String?
+        if let profileJSON = stateValues["api.codewhisperer.profile"],
+           let profileObj = (try? JSONSerialization.jsonObject(with: Data(profileJSON.utf8))) as? [String: Any] {
+            profileARN = firstNonEmptyString(profileObj["arn"])
+        }
+
+        let bundle = SubscriptionTokenBundle(
+            accessToken: accessToken,
+            refreshToken: firstNonEmptyString(tokenObj["refresh_token"]),
+            expiresAt: SubscriptionUsageParser.parseFlexibleDate(tokenObj["expires_at"]),
+            accountID: profileARN,
+            accountLabel: nil
+        )
+        return DetectedSubscription(
+            provider: .kiro,
+            sourceDescription: "Kiro CLI (kiro-cli/data.sqlite3)",
+            accountLabel: nil,
+            tokenBundle: bundle
+        )
     }
 
     // MARK: - GitHub Copilot (`~/.config/github-copilot/apps.json` or `hosts.json`)
@@ -263,7 +383,44 @@ public enum LocalCredentialDetector {
         return nil
     }
 
-    // MARK: - JWT & Path Helpers
+    // MARK: - SQLite, JWT & Path Helpers
+
+    private static func readSQLiteValues(dbPath: String, table: String, keys: [String]) -> [String: String] {
+        var db: OpaquePointer?
+        let uri = "file:\(dbPath)?mode=ro&immutable=1"
+        var rc = sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil)
+        if rc != SQLITE_OK {
+            if db != nil { sqlite3_close(db); db = nil }
+            rc = sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY, nil)
+        }
+        guard rc == SQLITE_OK, let db else {
+            if db != nil { sqlite3_close(db) }
+            return [:]
+        }
+        defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 250)
+
+        var result: [String: String] = [:]
+        let sql = "SELECT value FROM \(table) WHERE key = ? LIMIT 1"
+        for key in keys {
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+                continue
+            }
+            defer { sqlite3_finalize(stmt) }
+
+            let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            sqlite3_bind_text(stmt, 1, key, -1, SQLITE_TRANSIENT)
+
+            if sqlite3_step(stmt) == SQLITE_ROW, let cStr = sqlite3_column_text(stmt, 0) {
+                let val = String(cString: cStr).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !val.isEmpty {
+                    result[key] = val
+                }
+            }
+        }
+        return result
+    }
 
     public static func decodeJWTPayload(_ jwt: String) -> [String: Any]? {
         let parts = jwt.split(separator: ".")
@@ -306,7 +463,7 @@ public enum LocalCredentialDetector {
         return nil
     }
 
-    private static func realHomeDirectoryURL() -> URL {
+    public static func realHomeDirectoryURL() -> URL {
         if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir {
             return URL(fileURLWithPath: String(cString: dir), isDirectory: true)
         }

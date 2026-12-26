@@ -48,7 +48,7 @@ public enum SubscriptionLoginError: LocalizedError, Sendable {
 }
 
 /// Handles OAuth PKCE browser sign-in, device-code sign-in, and refresh-token renewal
-/// for ChatGPT, Claude, Cursor, and GitHub Copilot.
+/// for ChatGPT, Claude, Cursor, GitHub Copilot, Grok, OpenCode Go, Amp, and Devin.
 public final class SubscriptionOAuthClient: Sendable {
     private let session: URLSession
 
@@ -57,6 +57,9 @@ public final class SubscriptionOAuthClient: Sendable {
     public static let claudeClientID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
     public static let cursorClientID = "KbZUR41cY7W6zRSdpSUJ7I7mLYBKOCmB"
     public static let copilotClientID = "Iv1.b507a08c87ecfe98"
+    public static let grokClientID = "b1a00492-073a-47ea-816f-4c329264a828"
+    public static let ampClientID = "client_01JNSEYM3V0J5AXK4YXNXRXTGP"
+    public static let openCodeClientID = "opencode-cli"
 
     public init(session: URLSession = BalanceFetcher.makeDefaultSession()) {
         self.session = session
@@ -78,6 +81,16 @@ public final class SubscriptionOAuthClient: Sendable {
             return try await signInCursor(onPrompt: onPrompt)
         case .copilot:
             return try await signInCopilot(onPrompt: onPrompt)
+        case .grok:
+            return try await signInGrok(onPrompt: onPrompt)
+        case .opencode:
+            return try await signInOpenCode(onPrompt: onPrompt)
+        case .amp:
+            return try await signInAmp(onPrompt: onPrompt)
+        case .devin:
+            return try await signInDevin(onPrompt: onPrompt)
+        case .antigravity, .gemini, .kiro, .zai, .minimax, .kimi, .ollama:
+            throw SubscriptionLoginError.requestFailed("\(provider.displayName) uses local CLI detection or an API key rather than browser OAuth.")
         }
     }
 
@@ -174,8 +187,78 @@ public final class SubscriptionOAuthClient: Sendable {
                 accountLabel: bundle.accountLabel
             )
 
-        case .copilot:
-            throw SubscriptionLoginError.requestFailed("GitHub Copilot token expired. Sign in again.")
+        case .grok:
+            let form = formEncode([
+                "client_id": Self.grokClientID,
+                "grant_type": "refresh_token",
+                "refresh_token": refreshToken
+            ])
+            let (data, status) = try await postRaw(
+                url: URL(string: "https://auth.x.ai/oauth2/token")!,
+                contentType: "application/x-www-form-urlencoded",
+                body: Data(form.utf8)
+            )
+            guard (200...299).contains(status) else {
+                throw SubscriptionLoginError.requestFailed("Grok session expired (HTTP \(status)). Sign in again.")
+            }
+            let decoded = try JSONDecoder().decode(OAuthTokenPayload.self, from: data)
+            let expiry = decoded.expiresIn.map { Date().addingTimeInterval($0) }
+                ?? LocalCredentialDetector.jwtExpiry(decoded.accessToken)
+            return SubscriptionTokenBundle(
+                accessToken: decoded.accessToken,
+                refreshToken: decoded.refreshToken ?? refreshToken,
+                expiresAt: expiry,
+                accountID: bundle.accountID,
+                accountLabel: bundle.accountLabel
+            )
+
+        case .opencode:
+            let form = formEncode([
+                "client_id": Self.openCodeClientID,
+                "grant_type": "refresh_token",
+                "refresh_token": refreshToken
+            ])
+            let (data, status) = try await postRaw(
+                url: URL(string: "https://opencode.ai/console/auth/device/token")!,
+                contentType: "application/x-www-form-urlencoded",
+                body: Data(form.utf8)
+            )
+            guard (200...299).contains(status) else {
+                throw SubscriptionLoginError.requestFailed("OpenCode session expired (HTTP \(status)). Sign in again.")
+            }
+            let decoded = try JSONDecoder().decode(OAuthTokenPayload.self, from: data)
+            let expiry = decoded.expiresIn.map { Date().addingTimeInterval($0) }
+            return SubscriptionTokenBundle(
+                accessToken: decoded.accessToken,
+                refreshToken: decoded.refreshToken ?? refreshToken,
+                expiresAt: expiry,
+                accountID: decoded.orgID ?? bundle.accountID,
+                accountLabel: bundle.accountLabel
+            )
+
+        case .amp:
+            let (data, status) = try await postJSON(
+                url: URL(string: "https://authapi.ampcode.com/user_management/authenticate")!,
+                object: [
+                    "client_id": Self.ampClientID,
+                    "grant_type": "refresh_token",
+                    "refresh_token": refreshToken
+                ]
+            )
+            guard (200...299).contains(status) else {
+                throw SubscriptionLoginError.requestFailed("Amp session expired (HTTP \(status)). Sign in again.")
+            }
+            let decoded = try JSONDecoder().decode(OAuthTokenPayload.self, from: data)
+            return SubscriptionTokenBundle(
+                accessToken: decoded.accessToken,
+                refreshToken: decoded.refreshToken ?? refreshToken,
+                expiresAt: LocalCredentialDetector.jwtExpiry(decoded.accessToken),
+                accountID: bundle.accountID,
+                accountLabel: bundle.accountLabel
+            )
+
+        case .copilot, .devin, .antigravity, .gemini, .kiro, .zai, .minimax, .kimi, .ollama:
+            throw SubscriptionLoginError.requestFailed("\(provider.displayName) session expired. Please reconnect in Edit.")
         }
     }
 
@@ -275,13 +358,13 @@ public final class SubscriptionOAuthClient: Sendable {
         verifier: String,
         redirectURI: String
     ) async throws -> SubscriptionLoginResult {
-        let form = [
-            "grant_type=authorization_code",
-            "client_id=\(urlFormEncode(Self.chatGPTClientID))",
-            "code=\(urlFormEncode(code))",
-            "code_verifier=\(urlFormEncode(verifier))",
-            "redirect_uri=\(urlFormEncode(redirectURI))"
-        ].joined(separator: "&")
+        let form = formEncode([
+            "grant_type": "authorization_code",
+            "client_id": Self.chatGPTClientID,
+            "code": code,
+            "code_verifier": verifier,
+            "redirect_uri": redirectURI
+        ])
 
         let (data, status) = try await postRaw(
             url: URL(string: "https://auth.openai.com/oauth/token")!,
@@ -362,7 +445,6 @@ public final class SubscriptionOAuthClient: Sendable {
             throw SubscriptionLoginError.requestFailed("Claude token exchange failed (HTTP \(status)).")
         }
 
-        // Best-effort profile lookup for user email
         var email: String?
         if let profileURL = URL(string: "https://api.anthropic.com/api/oauth/profile") {
             var req = URLRequest(url: profileURL)
@@ -478,67 +560,28 @@ public final class SubscriptionOAuthClient: Sendable {
     private func signInCopilot(
         onPrompt: @escaping @Sendable (SubscriptionLoginPrompt) async -> Void
     ) async throws -> SubscriptionLoginResult {
-        let startBody = "client_id=\(urlFormEncode(Self.copilotClientID))&scope=\(urlFormEncode("read:user"))"
-        let (startData, startStatus) = try await postRaw(
-            url: URL(string: "https://github.com/login/device/code")!,
-            contentType: "application/x-www-form-urlencoded",
-            body: Data(startBody.utf8),
-            extraHeaders: ["Accept": "application/json", "User-Agent": "CreditBar"]
+        let token = try await runDeviceAuthorization(
+            providerName: "GitHub",
+            startURL: URL(string: "https://github.com/login/device/code")!,
+            tokenURL: URL(string: "https://github.com/login/oauth/access_token")!,
+            clientID: Self.copilotClientID,
+            scope: "read:user",
+            extraHeaders: ["User-Agent": "CreditBar"],
+            onPrompt: onPrompt
         )
-        guard (200...299).contains(startStatus),
-              let startJSON = try? JSONSerialization.jsonObject(with: startData) as? [String: Any],
-              let deviceCode = startJSON["device_code"] as? String,
-              let userCode = startJSON["user_code"] as? String,
-              let verifyStr = (startJSON["verification_uri_complete"] as? String) ?? (startJSON["verification_uri"] as? String),
-              let verifyURL = URL(string: verifyStr) else {
-            throw SubscriptionLoginError.requestFailed("Could not start GitHub device sign-in (HTTP \(startStatus)).")
-        }
-
-        let interval = SubscriptionUsageParser.parseNumber(startJSON["interval"]) ?? 5
-        let expiresIn = SubscriptionUsageParser.parseNumber(startJSON["expires_in"]) ?? 600
-        await onPrompt(.deviceCode(userCode: userCode, verificationURL: verifyURL))
-
-        let deadline = Date().addingTimeInterval(min(expiresIn, 600))
-        var pollSeconds = max(interval, 3)
-
-        while Date() < deadline {
-            try Task.checkCancellation()
-            try await Task.sleep(for: .seconds(pollSeconds))
-            let pollBody = [
-                "client_id=\(urlFormEncode(Self.copilotClientID))",
-                "device_code=\(urlFormEncode(deviceCode))",
-                "grant_type=\(urlFormEncode("urn:ietf:params:oauth:grant-type:device_code"))"
-            ].joined(separator: "&")
-
-            let (pollData, _) = try await postRaw(
-                url: URL(string: "https://github.com/login/oauth/access_token")!,
-                contentType: "application/x-www-form-urlencoded",
-                body: Data(pollBody.utf8),
-                extraHeaders: ["Accept": "application/json", "User-Agent": "CreditBar"]
-            )
-            if let token = try? JSONDecoder().decode(OAuthTokenPayload.self, from: pollData),
-               !token.accessToken.isEmpty {
-                let login = await fetchGitHubLogin(token: token.accessToken)
-                let bundle = SubscriptionTokenBundle(
-                    accessToken: token.accessToken,
-                    refreshToken: nil,
-                    expiresAt: nil,
-                    accountID: nil,
-                    accountLabel: login
-                )
-                return SubscriptionLoginResult(
-                    provider: .copilot,
-                    accountLabel: login ?? "GitHub Copilot",
-                    tokenBundle: bundle
-                )
-            }
-            let err = (try? JSONSerialization.jsonObject(with: pollData) as? [String: Any])?["error"] as? String ?? ""
-            if err == "authorization_pending" { continue }
-            if err == "slow_down" { pollSeconds += 3; continue }
-            if err == "expired_token" { throw SubscriptionLoginError.expired }
-            if err == "access_denied" { throw SubscriptionLoginError.cancelled }
-        }
-        throw SubscriptionLoginError.expired
+        let login = await fetchGitHubLogin(token: token.accessToken)
+        let bundle = SubscriptionTokenBundle(
+            accessToken: token.accessToken,
+            refreshToken: nil,
+            expiresAt: nil,
+            accountID: nil,
+            accountLabel: login
+        )
+        return SubscriptionLoginResult(
+            provider: .copilot,
+            accountLabel: login ?? "GitHub Copilot",
+            tokenBundle: bundle
+        )
     }
 
     private func fetchGitHubLogin(token: String) async -> String? {
@@ -554,6 +597,287 @@ public final class SubscriptionOAuthClient: Sendable {
             return nil
         }
         return json["login"] as? String
+    }
+
+    // MARK: - Grok / xAI Device Flow
+
+    private func signInGrok(
+        onPrompt: @escaping @Sendable (SubscriptionLoginPrompt) async -> Void
+    ) async throws -> SubscriptionLoginResult {
+        let token = try await runDeviceAuthorization(
+            providerName: "xAI",
+            startURL: URL(string: "https://auth.x.ai/oauth2/device/code")!,
+            tokenURL: URL(string: "https://auth.x.ai/oauth2/token")!,
+            clientID: Self.grokClientID,
+            scope: "openid email offline_access grok-cli:access",
+            onPrompt: onPrompt
+        )
+        let claims = LocalCredentialDetector.decodeJWTPayload(token.accessToken)
+        let email = claims?["email"] as? String
+        let sub = claims?["sub"] as? String
+        let expiry = token.expiresIn.map { Date().addingTimeInterval($0) }
+            ?? LocalCredentialDetector.jwtExpiry(token.accessToken)
+        let bundle = SubscriptionTokenBundle(
+            accessToken: token.accessToken,
+            refreshToken: token.refreshToken,
+            expiresAt: expiry,
+            accountID: sub,
+            accountLabel: email
+        )
+        return SubscriptionLoginResult(
+            provider: .grok,
+            accountLabel: email ?? "Grok",
+            tokenBundle: bundle
+        )
+    }
+
+    // MARK: - OpenCode Go Device Flow
+
+    private func signInOpenCode(
+        onPrompt: @escaping @Sendable (SubscriptionLoginPrompt) async -> Void
+    ) async throws -> SubscriptionLoginResult {
+        let token = try await runDeviceAuthorization(
+            providerName: "OpenCode",
+            startURL: URL(string: "https://opencode.ai/console/auth/device/code")!,
+            tokenURL: URL(string: "https://opencode.ai/console/auth/device/token")!,
+            clientID: Self.openCodeClientID,
+            scope: nil,
+            startExtraFields: ["supports_org_scope": "true"],
+            onPrompt: onPrompt
+        )
+        let orgID = token.orgID
+        var email: String?
+        if let userURL = URL(string: "https://opencode.ai/console/api/user") {
+            var req = URLRequest(url: userURL)
+            req.setValue("Bearer \(token.accessToken)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            if let orgID, !orgID.isEmpty {
+                req.setValue(orgID, forHTTPHeaderField: "x-org-id")
+            }
+            if let (data, resp) = try? await session.data(for: req),
+               let http = resp as? HTTPURLResponse,
+               (200...299).contains(http.statusCode),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                email = json["email"] as? String
+            }
+        }
+        let bundle = SubscriptionTokenBundle(
+            accessToken: token.accessToken,
+            refreshToken: token.refreshToken,
+            expiresAt: token.expiresIn.map { Date().addingTimeInterval($0) },
+            accountID: orgID,
+            accountLabel: email
+        )
+        return SubscriptionLoginResult(
+            provider: .opencode,
+            accountLabel: email ?? "OpenCode Go",
+            tokenBundle: bundle
+        )
+    }
+
+    // MARK: - Amp Device Flow
+
+    private func signInAmp(
+        onPrompt: @escaping @Sendable (SubscriptionLoginPrompt) async -> Void
+    ) async throws -> SubscriptionLoginResult {
+        let token = try await runDeviceAuthorization(
+            providerName: "Amp",
+            startURL: URL(string: "https://ampcode.com/api/auth/cli-device-authorization")!,
+            tokenURL: URL(string: "https://ampcode.com/api/auth/cli-device-token")!,
+            clientID: nil,
+            scope: nil,
+            onPrompt: onPrompt
+        )
+        var email: String?
+        if let balURL = URL(string: "https://ampcode.com/api/internal?userDisplayBalanceInfo") {
+            var req = URLRequest(url: balURL)
+            req.httpMethod = "POST"
+            req.httpBody = Data(#"{"method":"userDisplayBalanceInfo","params":{}}"#.utf8)
+            req.setValue("Bearer \(token.accessToken)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            if let (data, resp) = try? await session.data(for: req),
+               let http = resp as? HTTPURLResponse,
+               (200...299).contains(http.statusCode) {
+                email = SubscriptionUsageParser.extractAmpEmail(from: data)
+            }
+        }
+        let userID = LocalCredentialDetector.decodeJWTPayload(token.accessToken)?["sub"] as? String
+        let bundle = SubscriptionTokenBundle(
+            accessToken: token.accessToken,
+            refreshToken: token.refreshToken,
+            expiresAt: LocalCredentialDetector.jwtExpiry(token.accessToken),
+            accountID: userID,
+            accountLabel: email
+        )
+        return SubscriptionLoginResult(
+            provider: .amp,
+            accountLabel: email ?? "Amp",
+            tokenBundle: bundle
+        )
+    }
+
+    // MARK: - Devin Browser PKCE (127.0.0.1 loopback)
+
+    private func signInDevin(
+        onPrompt: @escaping @Sendable (SubscriptionLoginPrompt) async -> Void
+    ) async throws -> SubscriptionLoginResult {
+        let pkce = PKCEChallenge.generate()
+        let state = UUID().uuidString
+        let server = try await LoopbackOAuthServer.start(
+            expectedState: state,
+            port: 0,
+            path: "/callback",
+            redirectHost: "127.0.0.1"
+        )
+        defer { server.stop() }
+
+        var comps = URLComponents(string: "https://app.devin.ai/auth/cli/continue")!
+        comps.queryItems = [
+            URLQueryItem(name: "redirect_uri", value: server.redirectURI),
+            URLQueryItem(name: "state", value: state),
+            URLQueryItem(name: "prompt", value: "select_account"),
+            URLQueryItem(name: "code_challenge", value: pkce.challenge),
+            URLQueryItem(name: "code_challenge_method", value: "S256"),
+            URLQueryItem(name: "cli_pkce_marker", value: "1")
+        ]
+        guard let authURL = comps.url else {
+            throw SubscriptionLoginError.requestFailed("Could not build Devin sign-in URL.")
+        }
+
+        await onPrompt(.browser(
+            url: authURL,
+            acceptsPastedCode: false,
+            hint: "Complete Devin sign-in in your browser. CreditBar will capture the local callback automatically."
+        ))
+
+        let code = try await server.waitForCode()
+        let (data, status) = try await postJSON(
+            url: URL(string: "https://api.devin.ai/auth/cli/token")!,
+            object: ["code": code, "code_verifier": pkce.verifier]
+        )
+        guard (200...299).contains(status),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rawToken = json["token"] as? String, !rawToken.isEmpty else {
+            throw SubscriptionLoginError.requestFailed("Devin token exchange failed (HTTP \(status)).")
+        }
+
+        let prefix = "devin-session-token$"
+        let sessionToken = rawToken.hasPrefix(prefix) ? rawToken : prefix + rawToken
+
+        // Best-effort account email lookup via GetUserStatus
+        var email: String?
+        if let statusURL = URL(string: "https://server.codeium.com/exa.seat_management_pb.SeatManagementService/GetUserStatus") {
+            let bodyObj: [String: Any] = [
+                "metadata": [
+                    "apiKey": sessionToken,
+                    "ideName": "devin",
+                    "ideVersion": "1.108.2",
+                    "extensionName": "devin",
+                    "extensionVersion": "1.108.2",
+                    "locale": "en"
+                ]
+            ]
+            if let (sData, sCode) = try? await postJSON(
+                url: statusURL,
+                object: bodyObj,
+                extraHeaders: ["Connect-Protocol-Version": "1"]
+            ),
+               (200...299).contains(sCode),
+               let sJSON = try? JSONSerialization.jsonObject(with: sData) as? [String: Any],
+               let userStatus = sJSON["userStatus"] as? [String: Any] {
+                email = userStatus["email"] as? String
+            }
+        }
+
+        let bundle = SubscriptionTokenBundle(
+            accessToken: sessionToken,
+            refreshToken: nil,
+            expiresAt: nil,
+            accountID: nil,
+            accountLabel: email
+        )
+        return SubscriptionLoginResult(
+            provider: .devin,
+            accountLabel: email ?? "Devin",
+            tokenBundle: bundle
+        )
+    }
+
+    // MARK: - Shared RFC 8628 Device Authorization Flow
+
+    private func runDeviceAuthorization(
+        providerName: String,
+        startURL: URL,
+        tokenURL: URL,
+        clientID: String?,
+        scope: String?,
+        startExtraFields: [String: String] = [:],
+        extraHeaders: [String: String] = [:],
+        onPrompt: @escaping @Sendable (SubscriptionLoginPrompt) async -> Void
+    ) async throws -> OAuthTokenPayload {
+        var startFields = startExtraFields
+        if let clientID { startFields["client_id"] = clientID }
+        if let scope { startFields["scope"] = scope }
+
+        let (startData, startStatus) = try await postRaw(
+            url: startURL,
+            contentType: "application/x-www-form-urlencoded",
+            body: Data(formEncode(startFields).utf8),
+            extraHeaders: extraHeaders
+        )
+        guard (200...299).contains(startStatus),
+              let startJSON = try? JSONSerialization.jsonObject(with: startData) as? [String: Any],
+              let deviceCode = startJSON["device_code"] as? String,
+              let userCode = startJSON["user_code"] as? String else {
+            throw SubscriptionLoginError.requestFailed("Could not start \(providerName) device sign-in (HTTP \(startStatus)).")
+        }
+
+        let verifyStr = (startJSON["verification_uri_complete"] as? String)
+            ?? (startJSON["verification_uri"] as? String)
+        guard let verifyStr,
+              let verifyURL = URL(string: verifyStr, relativeTo: startURL)?.absoluteURL else {
+            throw SubscriptionLoginError.requestFailed("\(providerName) did not return a verification URL.")
+        }
+
+        let interval = SubscriptionUsageParser.parseNumber(startJSON["interval"]) ?? 5
+        let expiresIn = SubscriptionUsageParser.parseNumber(startJSON["expires_in"]) ?? 600
+        await onPrompt(.deviceCode(userCode: userCode, verificationURL: verifyURL))
+
+        let deadline = Date().addingTimeInterval(min(expiresIn, 600))
+        var pollSeconds = max(interval, 3)
+
+        while Date() < deadline {
+            try Task.checkCancellation()
+            try await Task.sleep(for: .seconds(pollSeconds))
+
+            var pollFields: [String: String] = [
+                "device_code": deviceCode,
+                "grant_type": "urn:ietf:params:oauth:grant-type:device_code"
+            ]
+            if let clientID { pollFields["client_id"] = clientID }
+
+            let (pollData, _) = try await postRaw(
+                url: tokenURL,
+                contentType: "application/x-www-form-urlencoded",
+                body: Data(formEncode(pollFields).utf8),
+                extraHeaders: extraHeaders
+            )
+            if let token = try? JSONDecoder().decode(OAuthTokenPayload.self, from: pollData),
+               !token.accessToken.isEmpty {
+                return token
+            }
+
+            let err = (try? JSONSerialization.jsonObject(with: pollData) as? [String: Any])?["error"] as? String ?? ""
+            if err == "authorization_pending" { continue }
+            if err == "slow_down" { pollSeconds += 3; continue }
+            if err == "expired_token" { throw SubscriptionLoginError.expired }
+            if err == "access_denied" { throw SubscriptionLoginError.cancelled }
+            if !err.isEmpty {
+                throw SubscriptionLoginError.requestFailed("\(providerName) device sign-in failed (\(err)).")
+            }
+        }
+        throw SubscriptionLoginError.expired
     }
 
     // MARK: - Helpers
@@ -576,7 +900,6 @@ public final class SubscriptionOAuthClient: Sendable {
                     }
                     throw SubscriptionLoginError.invalidCode
                 }
-                // Stream closed without pasted code; wait until cancelled by loopback task
                 try await Task.sleep(for: .seconds(3600))
                 throw SubscriptionLoginError.cancelled
             }
@@ -624,9 +947,18 @@ public final class SubscriptionOAuthClient: Sendable {
         return auth["chatgpt_account_id"] as? String
     }
 
-    private func postJSON(url: URL, object: [String: Any]) async throws -> (Data, Int) {
+    private func postJSON(
+        url: URL,
+        object: [String: Any],
+        extraHeaders: [String: String] = [:]
+    ) async throws -> (Data, Int) {
         let body = try JSONSerialization.data(withJSONObject: object)
-        return try await postRaw(url: url, contentType: "application/json", body: body)
+        return try await postRaw(
+            url: url,
+            contentType: "application/json",
+            body: body,
+            extraHeaders: extraHeaders
+        )
     }
 
     private func postRaw(
@@ -649,6 +981,13 @@ public final class SubscriptionOAuthClient: Sendable {
         return (data, code)
     }
 
+    private func formEncode(_ fields: [String: String]) -> String {
+        fields
+            .sorted { $0.key < $1.key }
+            .map { "\(urlFormEncode($0.key))=\(urlFormEncode($0.value))" }
+            .joined(separator: "&")
+    }
+
     private func urlFormEncode(_ string: String) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
@@ -661,12 +1000,14 @@ private struct OAuthTokenPayload: Decodable {
     let refreshToken: String?
     let expiresIn: Double?
     let idToken: String?
+    let orgID: String?
 
     enum CodingKeys: String, CodingKey {
         case accessToken = "access_token"
         case refreshToken = "refresh_token"
         case expiresIn = "expires_in"
         case idToken = "id_token"
+        case orgID = "org_id"
     }
 }
 
@@ -691,12 +1032,13 @@ private struct PKCEChallenge: Sendable {
     }
 }
 
-/// Tiny localhost HTTP callback server built on `Network.framework` (`NWListener`) for OAuth PKCE redirects.
+/// Tiny localhost / 127.0.0.1 HTTP callback server built on `Network.framework` (`NWListener`) for OAuth PKCE redirects.
 private final class LoopbackOAuthServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "com.creditbar.oauth.loopback")
     private let expectedState: String
     private let callbackPath: String
+    private let redirectHost: String
     private let lock = NSLock()
     private var continuation: CheckedContinuation<String, Error>?
     private var resolvedResult: Result<String, Error>?
@@ -704,17 +1046,23 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
     public let port: UInt16
 
     var redirectURI: String {
-        "http://localhost:\(port)\(callbackPath)"
+        "http://\(redirectHost):\(port)\(callbackPath)"
     }
 
-    private init(listener: NWListener, port: UInt16, expectedState: String, path: String) {
+    private init(listener: NWListener, port: UInt16, expectedState: String, path: String, redirectHost: String) {
         self.listener = listener
         self.port = port
         self.expectedState = expectedState
         self.callbackPath = path
+        self.redirectHost = redirectHost
     }
 
-    static func start(expectedState: String, port: UInt16, path: String) async throws -> LoopbackOAuthServer {
+    static func start(
+        expectedState: String,
+        port: UInt16,
+        path: String,
+        redirectHost: String = "localhost"
+    ) async throws -> LoopbackOAuthServer {
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
         let nwPort: NWEndpoint.Port = port == 0 ? .any : (NWEndpoint.Port(rawValue: port) ?? .any)
@@ -745,7 +1093,13 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
             listener.start(queue: queue)
         }
 
-        let server = LoopbackOAuthServer(listener: listener, port: boundPort, expectedState: expectedState, path: path)
+        let server = LoopbackOAuthServer(
+            listener: listener,
+            port: boundPort,
+            expectedState: expectedState,
+            path: path,
+            redirectHost: redirectHost
+        )
         server.beginAccepting()
         return server
     }
@@ -794,7 +1148,7 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
             let parts = firstLine.split(separator: " ")
             guard parts.count >= 2 else { return }
             let target = String(parts[1])
-            guard let comps = URLComponents(string: "http://localhost\(target)"),
+            guard let comps = URLComponents(string: "http://\(self.redirectHost)\(target)"),
                   comps.path == self.callbackPath else {
                 self.sendResponse(connection: connection, status: "404 Not Found", body: "Not found")
                 return
@@ -802,47 +1156,36 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
 
             let items = comps.queryItems ?? []
             if let errorMsg = items.first(where: { $0.name == "error_description" || $0.name == "error" })?.value {
-                self.sendResponse(
-                    connection: connection,
-                    status: "400 Bad Request",
-                    body: "Sign-in failed: \(errorMsg). You can close this window."
-                )
-                self.finish(with: .failure(SubscriptionLoginError.requestFailed("Authorization failed: \(errorMsg)")))
+                self.sendResponse(connection: connection, status: "400 Bad Request", body: "Sign-in failed: \(errorMsg). You can close this tab.")
+                self.finish(with: .failure(SubscriptionLoginError.requestFailed(errorMsg)))
                 return
             }
 
             let state = items.first(where: { $0.name == "state" })?.value
             let code = items.first(where: { $0.name == "code" })?.value
-
             guard state == self.expectedState else {
-                self.sendResponse(
-                    connection: connection,
-                    status: "400 Bad Request",
-                    body: "Invalid state parameter. You can close this window."
-                )
+                self.sendResponse(connection: connection, status: "400 Bad Request", body: "State mismatch. Please retry from CreditBar.")
                 self.finish(with: .failure(SubscriptionLoginError.invalidState))
                 return
             }
-
             guard let code, !code.isEmpty else {
-                self.sendResponse(
-                    connection: connection,
-                    status: "400 Bad Request",
-                    body: "Missing authorization code. You can close this window."
-                )
+                self.sendResponse(connection: connection, status: "400 Bad Request", body: "Missing authorization code.")
                 self.finish(with: .failure(SubscriptionLoginError.invalidCode))
                 return
             }
 
-            let html = """
-            <!doctype html>
-            <html><head><meta charset="utf-8"><title>CreditBar</title>
-            <style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f5f5f7;color:#1d1d1f;}
-            .card{background:#fff;padding:28px 36px;border-radius:14px;box-shadow:0 4px 20px rgba(0,0,0,0.06);text-align:center;}
-            h1{font-size:18px;margin:0 0 6px;}p{font-size:13px;color:#6e6e73;margin:0;}</style></head>
-            <body><div class="card"><h1>Connected to CreditBar</h1><p>You can close this tab and return to CreditBar.</p></div></body></html>
-            """
-            self.sendResponse(connection: connection, status: "200 OK", body: html, contentType: "text/html; charset=utf-8")
+            self.sendResponse(
+                connection: connection,
+                status: "200 OK",
+                body: """
+                <!doctype html><html><body style="font-family:-apple-system,system-ui,sans-serif;text-align:center;padding:64px;color:#111;">
+                <h2>Signed in to CreditBar</h2>
+                <p style="color:#666;">You can close this tab and return to CreditBar.</p>
+                <script>setTimeout(()=>window.close(), 1200);</script>
+                </body></html>
+                """,
+                contentType: "text/html; charset=utf-8"
+            )
             self.finish(with: .success(code))
         }
     }
@@ -854,10 +1197,10 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
         contentType: String = "text/plain; charset=utf-8"
     ) {
         let bodyData = Data(body.utf8)
-        let headers = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(bodyData.count)\r\nConnection: close\r\n\r\n"
-        var responseData = Data(headers.utf8)
-        responseData.append(bodyData)
-        connection.send(content: responseData, completion: .idempotent)
+        let header = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(bodyData.count)\r\nConnection: close\r\n\r\n"
+        var full = Data(header.utf8)
+        full.append(bodyData)
+        connection.send(content: full, completion: .idempotent)
     }
 
     private func finish(with result: Result<String, Error>) {
@@ -876,13 +1219,13 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
 
 private final class LockedFlag: @unchecked Sendable {
     private let lock = NSLock()
-    private var marked = false
+    private var done = false
 
     func markOnce() -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        if marked { return false }
-        marked = true
+        if done { return false }
+        done = true
         return true
     }
 }

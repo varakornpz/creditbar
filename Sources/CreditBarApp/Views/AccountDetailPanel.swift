@@ -86,7 +86,13 @@ struct AccountDetailPanel: View {
                         .foregroundStyle(.secondary)
                     Text("·")
                         .foregroundStyle(.tertiary)
-                    Text(account.isSubscription ? (account.subscriptionAuthMode?.label ?? "Subscription") : account.category)
+                    Text(
+                        account.isSubscription
+                            ? (account.subscriptionProvider?.authModeLabel(for: account.subscriptionAuthMode ?? .oauth)
+                                ?? account.subscriptionAuthMode?.label
+                                ?? "Subscription")
+                            : account.category
+                    )
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -206,7 +212,12 @@ struct AccountDetailPanel: View {
                 if let email = account.accountEmail, !email.isEmpty {
                     detailRow("Account", email)
                 }
-                detailRow("Auth mode", account.subscriptionAuthMode?.label ?? "Browser OAuth")
+                detailRow(
+                    "Auth mode",
+                    account.subscriptionProvider?.authModeLabel(for: account.subscriptionAuthMode ?? .oauth)
+                        ?? account.subscriptionAuthMode?.label
+                        ?? "Browser OAuth"
+                )
                 detailRow("Last synced", BalanceFormatter.relativeTime(from: snapshot?.fetchedAt))
                 if let threshold = account.lowBalanceThreshold {
                     detailRow("Low alert", "Below \(Int(threshold.rounded()))% remaining")

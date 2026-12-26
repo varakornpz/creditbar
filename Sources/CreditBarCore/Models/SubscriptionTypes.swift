@@ -20,8 +20,19 @@ public enum AccountKind: String, Codable, CaseIterable, Hashable, Sendable, Iden
 public enum SubscriptionProvider: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
     case chatgpt = "chatgpt"
     case claude = "claude"
+    case antigravity = "antigravity"
     case cursor = "cursor"
     case copilot = "copilot"
+    case gemini = "gemini"
+    case grok = "grok"
+    case opencode = "opencode"
+    case amp = "amp"
+    case devin = "devin"
+    case kiro = "kiro"
+    case zai = "zai"
+    case minimax = "minimax"
+    case kimi = "kimi"
+    case ollama = "ollama"
 
     public var id: String { rawValue }
 
@@ -29,8 +40,28 @@ public enum SubscriptionProvider: String, Codable, CaseIterable, Hashable, Senda
         switch self {
         case .chatgpt: return "ChatGPT"
         case .claude: return "Claude"
+        case .antigravity: return "Antigravity"
         case .cursor: return "Cursor"
         case .copilot: return "GitHub Copilot"
+        case .gemini: return "Gemini CLI"
+        case .grok: return "Grok"
+        case .opencode: return "OpenCode Go"
+        case .amp: return "Amp"
+        case .devin: return "Devin"
+        case .kiro: return "Kiro"
+        case .zai: return "Z.AI"
+        case .minimax: return "MiniMax"
+        case .kimi: return "Kimi Code"
+        case .ollama: return "Ollama Cloud"
+        }
+    }
+
+    /// Shorter label for compact picker tiles where space is tight.
+    public var compactName: String {
+        switch self {
+        case .copilot: return "Copilot"
+        case .ollama: return "Ollama"
+        default: return displayName
         }
     }
 
@@ -46,8 +77,19 @@ public enum SubscriptionProvider: String, Codable, CaseIterable, Hashable, Senda
         switch self {
         case .chatgpt: return "bubble.left.and.text.bubble.right"
         case .claude: return "sun.max"
+        case .antigravity: return "arrow.up.forward.circle"
         case .cursor: return "cursorarrow.rays"
         case .copilot: return "chevron.left.forwardslash.chevron.right"
+        case .gemini: return "sparkles"
+        case .grok: return "bolt.circle"
+        case .opencode: return "terminal"
+        case .amp: return "waveform.path.ecg"
+        case .devin: return "hexagon"
+        case .kiro: return "cpu"
+        case .zai: return "z.square"
+        case .minimax: return "waveform"
+        case .kimi: return "moon.stars"
+        case .ollama: return "cloud"
         }
     }
 
@@ -55,8 +97,65 @@ public enum SubscriptionProvider: String, Codable, CaseIterable, Hashable, Senda
         switch self {
         case .chatgpt: return "Plus · Pro · Team"
         case .claude: return "Pro · Max · Team"
+        case .antigravity: return "Gemini · Claude · 3P"
         case .cursor: return "Pro · Ultra · Teams"
         case .copilot: return "Pro · Pro+ · Business"
+        case .gemini: return "Pro · Flash · Lite"
+        case .grok: return "SuperGrok · xAI"
+        case .opencode: return "Go · Go+ · Teams"
+        case .amp: return "Free · Megawatt"
+        case .devin: return "Core · Team"
+        case .kiro: return "AWS · Pro · Pro+"
+        case .zai: return "GLM Coding Plan"
+        case .minimax: return "Coding · Token Plan"
+        case .kimi: return "Coding Membership"
+        case .ollama: return "Pro · Max · Credits"
+        }
+    }
+
+    /// Authentication modes supported by this provider, in preferred display order.
+    public var supportedAuthModes: [SubscriptionAuthMode] {
+        switch self {
+        case .chatgpt, .claude, .cursor, .copilot:
+            return [.oauth, .localApp, .manualToken]
+        case .antigravity:
+            return [.localApp]
+        case .gemini, .kiro:
+            return [.localApp, .manualToken]
+        case .grok, .opencode, .amp, .devin:
+            return [.oauth, .manualToken]
+        case .zai, .minimax, .kimi, .ollama:
+            return [.manualToken]
+        }
+    }
+
+    public var defaultAuthMode: SubscriptionAuthMode {
+        supportedAuthModes.first ?? .oauth
+    }
+
+    /// True when this provider's `.manualToken` input is an official API key rather than a session JWT.
+    public var usesAPIKeyForManualAuth: Bool {
+        switch self {
+        case .opencode, .zai, .minimax, .kimi, .ollama:
+            return true
+        default:
+            return false
+        }
+    }
+
+    public func authModeLabel(for mode: SubscriptionAuthMode) -> String {
+        switch mode {
+        case .oauth:
+            return "Browser Sign-In"
+        case .localApp:
+            switch self {
+            case .antigravity: return "Antigravity CLI (agy)"
+            case .gemini: return "Gemini CLI"
+            case .kiro: return "Kiro CLI"
+            default: return "Local App / CLI"
+            }
+        case .manualToken:
+            return usesAPIKeyForManualAuth ? "API Key" : "Paste Token"
         }
     }
 
@@ -64,8 +163,19 @@ public enum SubscriptionProvider: String, Codable, CaseIterable, Hashable, Senda
         switch self {
         case .chatgpt: return "https://chatgpt.com/backend-api/wham/usage"
         case .claude: return "https://api.anthropic.com/api/oauth/usage"
+        case .antigravity: return "agy usage --json"
         case .cursor: return "https://cursor.com/api/usage-summary"
         case .copilot: return "https://api.github.com/copilot_internal/user"
+        case .gemini: return "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota"
+        case .grok: return "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
+        case .opencode: return "https://opencode.ai/zen/go/v1/usage"
+        case .amp: return "https://ampcode.com/api/internal?userDisplayBalanceInfo"
+        case .devin: return "https://server.codeium.com/exa.seat_management_pb.SeatManagementService/GetUserStatus"
+        case .kiro: return "https://codewhisperer.us-east-1.amazonaws.com/"
+        case .zai: return "https://api.z.ai/api/monitor/usage/quota/limit"
+        case .minimax: return "https://api.minimax.io/v1/token_plan/remains"
+        case .kimi: return "https://api.kimi.ai/coding/v1/usages"
+        case .ollama: return "https://ollama.com/api/balance"
         }
     }
 
@@ -73,8 +183,19 @@ public enum SubscriptionProvider: String, Codable, CaseIterable, Hashable, Senda
         switch self {
         case .chatgpt: return "https://chatgpt.com/#settings"
         case .claude: return "https://claude.ai/settings/usage"
+        case .antigravity: return "https://antigravity.google"
         case .cursor: return "https://cursor.com/dashboard?tab=usage"
         case .copilot: return "https://github.com/settings/copilot"
+        case .gemini: return "https://github.com/google-gemini/gemini-cli"
+        case .grok: return "https://accounts.x.ai"
+        case .opencode: return "https://opencode.ai/console"
+        case .amp: return "https://ampcode.com/settings"
+        case .devin: return "https://app.devin.ai/settings"
+        case .kiro: return "https://kiro.dev"
+        case .zai: return "https://z.ai/manage-apikey/apikey-list"
+        case .minimax: return "https://platform.minimax.io/user-center/payment/coding-plan"
+        case .kimi: return "https://www.kimi.com/code/console"
+        case .ollama: return "https://ollama.com/settings/keys"
         }
     }
 
@@ -82,8 +203,25 @@ public enum SubscriptionProvider: String, Codable, CaseIterable, Hashable, Senda
         switch self {
         case .chatgpt: return "Codex CLI (~/.codex/auth.json)"
         case .claude: return "Claude Code (~/.claude/.credentials.json)"
+        case .antigravity: return "Antigravity CLI (agy)"
         case .cursor: return "Cursor Desktop app (local state)"
         case .copilot: return "GitHub Copilot (~/.config/github-copilot)"
+        case .gemini: return "Gemini CLI (~/.gemini/oauth_creds.json)"
+        case .kiro: return "Kiro CLI (kiro-cli/data.sqlite3)"
+        default: return "\(displayName) local session"
+        }
+    }
+
+    public var localSetupHint: String {
+        switch self {
+        case .antigravity:
+            return "Install Antigravity CLI (agy) and sign in via Terminal, then click Rescan."
+        case .gemini:
+            return "Run 'gemini' in Terminal to sign in with Google, or switch to Paste Token."
+        case .kiro:
+            return "Sign in with Kiro CLI in Terminal, then click Rescan."
+        default:
+            return "Sign in to that app/CLI first, or switch to Browser Sign-In above."
         }
     }
 
@@ -91,8 +229,19 @@ public enum SubscriptionProvider: String, Codable, CaseIterable, Hashable, Senda
         switch self {
         case .chatgpt: return "ChatGPT / Codex OAuth access token (eyJ…)"
         case .claude: return "Claude OAuth access token (sk-ant-oat01-…)"
+        case .antigravity: return "Antigravity CLI (uses local agy binary)"
         case .cursor: return "Cursor session JWT (eyJ…)"
         case .copilot: return "GitHub OAuth token (ghu_… or gho_…)"
+        case .gemini: return "Google OAuth access token (ya29.…)"
+        case .grok: return "xAI OAuth access token"
+        case .opencode: return "OpenCode API key or Console token"
+        case .amp: return "Amp session token"
+        case .devin: return "Devin session token (devin-session-token$…)"
+        case .kiro: return "Kiro / AWS CodeWhisperer access token"
+        case .zai: return "Z.AI GLM Coding Plan API key"
+        case .minimax: return "MiniMax Coding Plan API key (sk-cp-…)"
+        case .kimi: return "Kimi Code API key (sk-kimi-…)"
+        case .ollama: return "Ollama Cloud API key"
         }
     }
 
@@ -100,8 +249,40 @@ public enum SubscriptionProvider: String, Codable, CaseIterable, Hashable, Senda
         switch self {
         case .chatgpt: return "Sign in with ChatGPT"
         case .claude: return "Sign in with Claude"
+        case .antigravity: return "Use Antigravity CLI"
         case .cursor: return "Sign in with Cursor"
         case .copilot: return "Sign in with GitHub"
+        case .gemini: return "Use Gemini CLI"
+        case .grok: return "Sign in with xAI"
+        case .opencode: return "Sign in with OpenCode"
+        case .amp: return "Sign in with Amp"
+        case .devin: return "Sign in with Devin"
+        case .kiro: return "Use Kiro CLI"
+        case .zai: return "Save Z.AI Key"
+        case .minimax: return "Save MiniMax Key"
+        case .kimi: return "Save Kimi Key"
+        case .ollama: return "Save Ollama Key"
+        }
+    }
+
+    /// Keywords matched when filtering providers in the Add Provider sheet.
+    public var searchKeywords: String {
+        switch self {
+        case .chatgpt: return "chatgpt openai codex plus pro team"
+        case .claude: return "claude anthropic pro max sonnet opus code"
+        case .antigravity: return "antigravity agy google gemini claude argon"
+        case .cursor: return "cursor ide pro ultra"
+        case .copilot: return "github copilot pro business"
+        case .gemini: return "gemini google cli flash pro code assist"
+        case .grok: return "grok xai supergrok x.ai"
+        case .opencode: return "opencode zen go"
+        case .amp: return "amp ampcode sourcegraph megawatt"
+        case .devin: return "devin cognition windsurf codeium"
+        case .kiro: return "kiro aws amazon codewhisperer q"
+        case .zai: return "zai z.ai zhipu glm coding plan"
+        case .minimax: return "minimax coding plan token plan"
+        case .kimi: return "kimi moonshot code coding"
+        case .ollama: return "ollama cloud pro max"
         }
     }
 }
@@ -112,7 +293,7 @@ public enum SubscriptionAuthMode: String, Codable, CaseIterable, Hashable, Senda
     case oauth = "oauth"
     /// Automatically reads credentials written locally by the official CLI or desktop app.
     case localApp = "localApp"
-    /// Manually pasted access token stored in CreditBar's Keychain.
+    /// Manually pasted access token or API key stored in CreditBar's Keychain.
     case manualToken = "manualToken"
 
     public var id: String { rawValue }
@@ -121,7 +302,7 @@ public enum SubscriptionAuthMode: String, Codable, CaseIterable, Hashable, Senda
         switch self {
         case .oauth: return "Sign in with Browser"
         case .localApp: return "Local App / CLI"
-        case .manualToken: return "Paste Token"
+        case .manualToken: return "Token / API Key"
         }
     }
 }
@@ -131,7 +312,7 @@ public struct SubscriptionTokenBundle: Codable, Hashable, Sendable {
     public var accessToken: String
     public var refreshToken: String?
     public var expiresAt: Date?
-    /// Provider-specific account / workspace identifier (e.g. ChatGPT-Account-Id).
+    /// Provider-specific account / workspace / org / profile ARN identifier.
     public var accountID: String?
     /// Optional email or handle discovered during sign-in.
     public var accountLabel: String?
@@ -183,7 +364,7 @@ public struct SubscriptionTokenBundle: Codable, Hashable, Sendable {
 }
 
 /// A single rate-limit or monthly quota meter for a subscription provider
-/// (for example: ChatGPT 5-hour Session window, 7-day Weekly window, or Copilot Monthly Premium).
+/// (for example: ChatGPT 5-hour Session window, 7-day Weekly window, or Antigravity Gemini 5h).
 public struct QuotaWindow: Codable, Identifiable, Hashable, Sendable {
     public var id: String
     public var label: String

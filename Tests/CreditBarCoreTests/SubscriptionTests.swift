@@ -273,4 +273,298 @@ struct SubscriptionTests {
         #expect(BalanceFormatter.resetCountdown(until: now.addingTimeInterval(3 * 86_400 + 4 * 3600), now: now) == "Resets in 3d 4h")
         #expect(BalanceFormatter.formatPercent(76.4) == "76%")
     }
+
+    @Test("Parses Antigravity CLI (`agy usage --json`) buckets, skips disabled, and clears epoch reset")
+    func parsesAntigravityUsage() {
+        let json = """
+        {
+            "status": "SUCCESS",
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [
+                        {
+                            "buckets": [
+                                {"id": "3p-5h", "disabled": false, "window": "5h", "remaining_fraction": 0.65, "reset_time": "2026-12-27T04:00:00Z"},
+                                {"id": "gemini-5h", "disabled": false, "window": "5h", "remaining_fraction": 0.85, "reset_time": "2026-12-27T02:00:00Z"},
+                                {"id": "gemini-weekly", "disabled": false, "window": "weekly", "remaining_fraction": 1.0, "reset_time": "1970-01-01T00:00:00Z"},
+                                {"id": "gemini-argon-wtu-weekly", "disabled": true, "window": "weekly", "remaining_fraction": 0.5, "reset_time": "2026-12-30T00:00:00Z"}
+                            ]
+                        }
+                    ]
+                }
+            }
+        }
+        """
+        let account = TrackedAccount.subscription(provider: .antigravity, authMode: .localApp)
+        let snap = SubscriptionUsageParser.parseAntigravityUsage(data: Data(json.utf8), account: account)
+
+        #expect(snap.status == .ok)
+        #expect(snap.quotaWindows?.count == 3)
+        // Canonical ordering: gemini-5h -> gemini-weekly -> 3p-5h
+        #expect(snap.quotaWindows?[0].label == "Gemini 5h")
+        #expect(abs((snap.quotaWindows?[0].remainingPercent ?? 0) - 85.0) < 0.01)
+        #expect(snap.quotaWindows?[0].resetsAt != nil)
+        #expect(snap.quotaWindows?[1].label == "Gemini Weekly")
+        #expect(snap.quotaWindows?[1].resetsAt == nil) // 1970 epoch treated as untouched
+        #expect(snap.quotaWindows?[2].label == "Claude / 3P 5h")
+        #expect(abs((snap.quotaWindows?[2].remainingPercent ?? 0) - 65.0) < 0.01)
+    }
+
+    @Test("Parses Gemini CLI quotas and local oauth_creds.json")
+    func parsesGeminiCLIUsageAndCreds() {
+        let json = """
+        {
+            "buckets": [
+                {"modelId": "gemini-2.5-pro", "remainingFraction": 0.72, "resetTime": "2026-12-27T00:00:00Z"},
+                {"modelId": "gemini-2.5-flash", "remainingFraction": 0.90, "resetTime": "2026-12-27T00:00:00Z"},
+                {"modelId": "gemini-2.5-flash-lite", "remainingFraction": 0.98, "resetTime": "2026-12-27T00:00:00Z"}
+            ]
+        }
+        """
+        let account = TrackedAccount.subscription(provider: .gemini, authMode: .localApp)
+        let snap = SubscriptionUsageParser.parseGeminiUsage(data: Data(json.utf8), planName: "Standard", account: account)
+
+        #expect(snap.status == .ok)
+        #expect(snap.planName == "Standard")
+        #expect(snap.quotaWindows?.count == 3)
+        #expect(snap.quotaWindows?[0].label == "Gemini Pro")
+        #expect(abs((snap.quotaWindows?[0].remainingPercent ?? 0) - 72.0) < 0.01)
+        #expect(snap.quotaWindows?[1].label == "Gemini Flash")
+        #expect(snap.quotaWindows?[2].label == "Flash Lite")
+
+        let credsJSON = """
+        {
+            "access_token": "ya29.test-token",
+            "refresh_token": "1//refresh",
+            "expiry_date": 1760000000000,
+            "id_token": "eyJhbGciOiJub25lIn0.eyJlbWFpbCI6ImRldkBleGFtcGxlLmNvbSIsImhkIjoiZXhhbXBsZS5jb20ifQ.sig"
+        }
+        """
+        let creds = LocalCredentialDetector.parseGeminiOAuthData(Data(credsJSON.utf8))
+        #expect(creds?.accessToken == "ya29.test-token")
+        #expect(creds?.accountLabel == "dev@example.com")
+        #expect(creds?.accountID == "example.com")
+    }
+
+    @Test("Parses Grok, OpenCode Go, Amp, and Devin subscription responses")
+    func parsesGrokOpenCodeAmpDevin() {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+
+        // Grok (omitted creditUsagePercent = 0% used, with pay-as-you-go cap)
+        let grokJSON = """
+        {
+            "config": {
+                "currentPeriod": {
+                    "type": "USAGE_PERIOD_TYPE_WEEKLY",
+                    "start": "2025-10-06T00:00:00Z",
+                    "end": "2025-10-13T00:00:00Z"
+                },
+                "onDemandCap": {"val": 5000}
+            }
+        }
+        """
+        let grokSnap = SubscriptionUsageParser.parseGrokUsage(
+            data: Data(grokJSON.utf8),
+            planName: "SuperGrok",
+            account: TrackedAccount.subscription(provider: .grok),
+            now: now
+        )
+        #expect(grokSnap.status == .ok)
+        #expect(grokSnap.planName == "SuperGrok")
+        #expect(grokSnap.primaryQuotaWindow?.remainingPercent == 100)
+        #expect(grokSnap.extraSpendText?.contains("$50.00") == true)
+
+        // OpenCode Go (drops untouched rolling placeholder reset at now + 5h)
+        let iso = ISO8601DateFormatter()
+        let placeholderReset = iso.string(from: now.addingTimeInterval(18_000))
+        let weeklyReset = iso.string(from: now.addingTimeInterval(3 * 86_400))
+        let opencodeJSON = """
+        {
+            "usage": {
+                "rolling": {"percent": 0, "resetsAt": "\(placeholderReset)"},
+                "weekly": {"percent": 42, "resetsAt": "\(weeklyReset)"},
+                "monthly": {"percent": 15, "resetsAt": "\(weeklyReset)"}
+            }
+        }
+        """
+        let ocPlan = SubscriptionUsageParser.parseOpenCodePlan(from: Data(#"{"product":"go-plus"}"#.utf8))
+        #expect(ocPlan == "Go Plus")
+        let ocSnap = SubscriptionUsageParser.parseOpenCodeUsage(
+            data: Data(opencodeJSON.utf8),
+            planName: ocPlan,
+            account: TrackedAccount.subscription(provider: .opencode),
+            now: now
+        )
+        #expect(ocSnap.quotaWindows?.count == 3)
+        #expect(ocSnap.primaryQuotaWindow?.resetsAt == nil)
+        #expect(ocSnap.secondaryQuotaWindow?.remainingPercent == 58)
+
+        // Amp
+        let ampJSON = """
+        {
+            "result": {
+                "displayText": "Signed in as dev@amp.test (ws)\\nAmp Megawatt Tier: agent usage $15.00 of $20.00 remaining (75%), orb usage 600h of 750h - period 2026-11-09 to 2026-12-09\\nIndividual credits: $42.50 remaining"
+            }
+        }
+        """
+        #expect(SubscriptionUsageParser.extractAmpEmail(from: Data(ampJSON.utf8)) == "dev@amp.test")
+        let ampSnap = SubscriptionUsageParser.parseAmpUsage(
+            data: Data(ampJSON.utf8),
+            account: TrackedAccount.subscription(provider: .amp),
+            now: now
+        )
+        #expect(ampSnap.planName == "Megawatt")
+        #expect(ampSnap.quotaWindows?.count == 2)
+        #expect(abs((ampSnap.primaryQuotaWindow?.remainingPercent ?? 0) - 75.0) < 0.01)
+        #expect(ampSnap.extraSpendText?.contains("$42.50") == true)
+
+        // Devin
+        let devinJSON = """
+        {
+            "userStatus": {
+                "planStatus": {
+                    "dailyQuotaRemainingPercent": 80,
+                    "dailyQuotaResetAtUnix": 1760086400,
+                    "weeklyQuotaRemainingPercent": 62,
+                    "weeklyQuotaResetAtUnix": 1760518400,
+                    "overageBalanceMicros": 12500000,
+                    "planInfo": {"planName": "Core", "hideDailyQuota": false}
+                }
+            }
+        }
+        """
+        let devinSnap = SubscriptionUsageParser.parseDevinUsage(
+            data: Data(devinJSON.utf8),
+            account: TrackedAccount.subscription(provider: .devin),
+            now: now
+        )
+        #expect(devinSnap.planName == "Core")
+        #expect(devinSnap.quotaWindows?.count == 2)
+        #expect(devinSnap.primaryQuotaWindow?.remainingPercent == 80)
+        #expect(devinSnap.secondaryQuotaWindow?.remainingPercent == 62)
+        #expect(devinSnap.extraSpendText?.contains("$12.50") == true)
+    }
+
+    @Test("Parses Kiro, Z.AI, MiniMax, Kimi Code, and Ollama Cloud subscription responses")
+    func parsesKiroZAIMiniMaxKimiOllama() {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+
+        // Kiro
+        let kiroJSON = """
+        {
+            "nextDateReset": 1762000000,
+            "usageBreakdownList": [
+                {
+                    "resourceType": "CREDIT",
+                    "usageLimitWithPrecision": 500,
+                    "currentUsageWithPrecision": 150,
+                    "currentOveragesWithPrecision": 0,
+                    "currency": "USD"
+                }
+            ]
+        }
+        """
+        let kiroSnap = SubscriptionUsageParser.parseKiroUsage(
+            data: Data(kiroJSON.utf8),
+            account: TrackedAccount.subscription(provider: .kiro, authMode: .localApp),
+            now: now
+        )
+        #expect(kiroSnap.status == .ok)
+        #expect(kiroSnap.primaryQuotaWindow?.remainingPercent == 70)
+        #expect(kiroSnap.primaryQuotaWindow?.detailText == "350 / 500 credits left")
+
+        // Z.AI
+        let zaiJSON = """
+        {
+            "success": true,
+            "data": {
+                "limits": [
+                    {"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 28, "nextResetTime": 1760018000000},
+                    {"type": "TOKENS_LIMIT", "unit": 6, "number": 1, "percentage": 14, "nextResetTime": 1760500000000},
+                    {"type": "TIME_LIMIT", "currentValue": 20, "usage": 100}
+                ]
+            }
+        }
+        """
+        let zaiPlan = SubscriptionUsageParser.parseZAIPlan(from: Data(#"{"data":[{"productName":"GLM Pro"}]}"#.utf8))
+        #expect(zaiPlan == "GLM Pro")
+        let zaiSnap = SubscriptionUsageParser.parseZAIUsage(
+            data: Data(zaiJSON.utf8),
+            planName: zaiPlan,
+            account: TrackedAccount.subscription(provider: .zai, authMode: .manualToken),
+            now: now
+        )
+        #expect(zaiSnap.quotaWindows?.count == 3)
+        #expect(zaiSnap.primaryQuotaWindow?.label == "Session")
+        #expect(zaiSnap.primaryQuotaWindow?.remainingPercent == 72)
+
+        // MiniMax (current_*_usage_count reports remaining count)
+        let miniMaxJSON = """
+        {
+            "base_resp": {"status_code": 0, "status_msg": "success"},
+            "model_remains": [
+                {
+                    "model_name": "MiniMax-M2.5",
+                    "current_interval_total_count": 300,
+                    "current_interval_usage_count": 210,
+                    "end_time": 1760018000000,
+                    "current_weekly_total_count": 3000,
+                    "current_weekly_usage_count": 2400,
+                    "weekly_end_time": 1760500000000
+                }
+            ]
+        }
+        """
+        let mmSnap = SubscriptionUsageParser.parseMiniMaxUsage(
+            data: Data(miniMaxJSON.utf8),
+            account: TrackedAccount.subscription(provider: .minimax, authMode: .manualToken),
+            now: now
+        )
+        #expect(mmSnap.status == .ok)
+        #expect(mmSnap.quotaWindows?.count == 2)
+        #expect(mmSnap.primaryQuotaWindow?.remainingPercent == 70)
+        #expect(mmSnap.secondaryQuotaWindow?.remainingPercent == 80)
+
+        // Kimi Code
+        let kimiJSON = """
+        {
+            "user": {"membership": {"level": "LEVEL_ADVANCED"}},
+            "usages": {
+                "limit_5h": {"used_ratio": 0.25, "reset_time": "2025-10-09T14:00:00Z"},
+                "limit_7d": {"used_ratio": 0.40, "reset_time": "2025-10-14T00:00:00Z"}
+            }
+        }
+        """
+        let kimiSnap = SubscriptionUsageParser.parseKimiCodeUsage(
+            data: Data(kimiJSON.utf8),
+            account: TrackedAccount.subscription(provider: .kimi, authMode: .manualToken),
+            now: now
+        )
+        #expect(kimiSnap.planName == "Allegro")
+        #expect(kimiSnap.primaryQuotaWindow?.remainingPercent == 75)
+        #expect(kimiSnap.secondaryQuotaWindow?.remainingPercent == 60)
+
+        // Ollama Cloud
+        let ollamaJSON = """
+        {
+            "included": {
+                "session": {"remaining_percent": 82, "resets_at": "2025-10-09T15:00:00Z"},
+                "weekly": {"remaining_percent": 68, "resets_at": "2025-10-14T00:00:00Z"}
+            },
+            "purchased": {"balance_usd": 14.50}
+        }
+        """
+        let ollamaPlan = SubscriptionUsageParser.parseOllamaPlan(from: Data(#"{"Plan":"pro"}"#.utf8))
+        #expect(ollamaPlan == "Pro")
+        let ollamaSnap = SubscriptionUsageParser.parseOllamaUsage(
+            data: Data(ollamaJSON.utf8),
+            planName: ollamaPlan,
+            account: TrackedAccount.subscription(provider: .ollama, authMode: .manualToken),
+            now: now
+        )
+        #expect(ollamaSnap.planName == "Pro")
+        #expect(ollamaSnap.primaryQuotaWindow?.remainingPercent == 82)
+        #expect(ollamaSnap.extraSpendText?.contains("$14.50") == true)
+    }
 }

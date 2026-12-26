@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/varakornpz/creditbar/actions/workflows/ci.yml/badge.svg)](https://github.com/varakornpz/creditbar/actions/workflows/ci.yml)
 
-CreditBar keeps both your **AI subscriptions** (**ChatGPT Plus/Pro**, **Claude Pro/Max**, **Cursor**, **GitHub Copilot**) and your **prepaid AI API credits** (**OpenUncensored**, **OpenRouter**, **DeepSeek**, **SiliconFlow**, **Moonshot / Kimi**, **NanoGPT**, **OneAPI / NewAPI**, and **any custom JSON REST endpoint**) visible at a glance — designed to blend seamlessly into native macOS.
+CreditBar keeps both your **15+ AI subscriptions** (**ChatGPT Plus/Pro**, **Claude Pro/Max**, **Antigravity**, **Cursor**, **GitHub Copilot**, **Gemini CLI**, **Grok**, **OpenCode Go**, **Amp**, **Devin**, **Kiro**, **Z.AI**, **MiniMax**, **Kimi Code**, **Ollama Cloud**) and your **prepaid AI API credits** (**OpenUncensored**, **OpenRouter**, **DeepSeek**, **SiliconFlow**, **Moonshot**, **NanoGPT**, **OneAPI / NewAPI**, and **any custom JSON REST endpoint**) visible at a glance — designed to blend seamlessly into native macOS.
 
 ---
 
@@ -15,26 +15,37 @@ CreditBar keeps both your **AI subscriptions** (**ChatGPT Plus/Pro**, **Claude P
 
 Most AI trackers handle either consumer subscriptions *or* one specific API provider. CreditBar unifies both in one quiet, native SwiftUI app:
 
-- **Subscriptions + Prepaid APIs Together:** Track 5-hour Session and 7-day Weekly quota windows with live reset countdowns for **ChatGPT**, **Claude**, **Cursor**, and **GitHub Copilot** (via 1-click Browser Sign-In or automatic local CLI/app detection) right alongside pay-as-you-go API wallets.
+- **15 AI Subscriptions + Prepaid APIs Together:** Track 5-hour Session, 24-hour Daily, 7-day Weekly, and Monthly quota windows with live reset countdowns across **ChatGPT**, **Claude**, **Antigravity**, **Cursor**, **GitHub Copilot**, **Gemini CLI**, **Grok**, **OpenCode Go**, **Amp**, **Devin**, **Kiro**, **Z.AI**, **MiniMax**, **Kimi Code**, and **Ollama Cloud** right alongside pay-as-you-go API wallets.
 - **Headerless Menu Bar Popover:** Opens directly into your quotas and balances with hidden scrollbars, dynamic screen-aware height (expanding cleanly up to your display's visible height), and a compact footer with working Dashboard, Add, Refresh, Demo, and Settings actions.
 - **Interactive macOS Desktop Widgets (`WidgetKit`):** Small, Medium, and Large headerless widgets with monochrome brand marks, reset countdowns, burn rate, and `creditbar://` deep links that jump directly to the clicked provider in CreditBar.
 - **Native macOS Dashboard + Collapsible Inspector:** 2-column `NavigationSplitView` paired with macOS 14's native `.inspector`, proportional summary cards, responsive subscription cards, clean API credit ledger, 7-day balance trends, daily burn rate, and estimated runway.
 - **Prepaid Wallets vs. Capped Limits:** Open-ended prepaid wallets (like OpenUncensored, DeepSeek, or NanoGPT) display remaining balance, burn rate, and estimated days remaining — never a fake percentage bar — with an optional user-defined **Reference Budget** if you want a gauge.
 - **Config-Driven JSON Presets + Live JSON Inspector:** Paste any endpoint and API key, click **Test Connection**, inspect the live JSON response, and click any discovered numeric field to map its JSONPath automatically.
-- **Isolated Offline Demo Mode:** Preview ChatGPT, Claude, prepaid APIs, Refresh, Test Connection, simulated top-ups, and Desktop Widgets offline without touching your real accounts or Keychain.
+- **Isolated Offline Demo Mode:** Preview ChatGPT, Claude, Antigravity, prepaid APIs, Refresh, Test Connection, simulated top-ups, and Desktop Widgets offline without touching your real accounts or Keychain.
 
 ---
 
 ## Supported Providers
 
-### AI Subscriptions (Quotas & Reset Countdowns)
+### AI Subscriptions (15 Built-In Providers — Quotas & Reset Countdowns)
 
-| Provider | Sign-In Options | Metrics Tracked |
+| Provider | Sign-In / Auth Options | Metrics Tracked |
 | :--- | :--- | :--- |
-| **ChatGPT (Plus / Pro / Team)** | Browser OAuth PKCE, Device Flow, Codex CLI (`~/.codex/auth.json`), or Manual Token | 5h Session `%`, 7d Weekly `%`, reset countdowns, plan tier, extra credits |
-| **Claude (Pro / Max / Team)** | Browser OAuth PKCE, Claude Code (`~/.claude/.credentials.json`), or Manual Token | 5h Session `%`, 7d Weekly `%`, Sonnet window, extra usage spend |
-| **Cursor (Pro / Ultra / Teams)** | Browser Login, local Cursor Desktop app, or Manual Token | Plan usage `%`, model pools, on-demand spend, billing cycle reset |
-| **GitHub Copilot (Pro / Business)** | GitHub Device Flow, local `~/.config/github-copilot`, or Manual Token | Monthly Premium / Chat / Completions `%`, remaining requests, reset date |
+| **ChatGPT (Plus / Pro / Team)** | Browser OAuth PKCE, Device Flow, Codex CLI (`~/.codex/auth.json`), or Token | 5h Session `%`, 7d Weekly `%`, reset countdowns, plan tier, extra credits |
+| **Claude (Pro / Max / Team)** | Browser OAuth PKCE, Claude Code (`~/.claude/.credentials.json`), or Token | 5h Session `%`, 7d Weekly `%`, Sonnet window, extra usage spend |
+| **Antigravity** | Local Antigravity CLI (`agy usage --json`) auto-detection | Gemini 5h `%`, Gemini Weekly `%`, Argon Weekly `%`, Claude / 3P 5h & Weekly `%` |
+| **Cursor (Pro / Ultra / Teams)** | Browser Login, local Cursor Desktop app, or Token | Plan usage `%`, model pools, on-demand spend, billing cycle reset |
+| **GitHub Copilot (Pro / Business)** | GitHub Device Flow, local `~/.config/github-copilot`, or Token | Monthly Premium / Chat / Completions `%`, remaining requests, reset date |
+| **Gemini CLI** | Local Gemini CLI (`~/.gemini/oauth_creds.json`) or OAuth Token | Gemini Pro, Gemini Flash, and Flash Lite daily `%` quotas + resets |
+| **Grok (SuperGrok / xAI)** | xAI OAuth Device Flow or Token | Weekly quota `%`, reset countdown, plan tier, pay-as-you-go cap |
+| **OpenCode Go** | OpenCode Device Flow (with workspace `org_id`) or API Key | 5h Session `%`, 7d Weekly `%`, Monthly `%`, plan tier |
+| **Amp** | Amp Device Flow (WorkOS refresh) or Token | Agent usage `$`, Orb hours, Amp Free daily `%`, individual credits |
+| **Devin** | Browser OAuth PKCE (`127.0.0.1` loopback) or Session Token | Daily `%`, Weekly `%`, plan name, extra usage balance |
+| **Kiro (AWS)** | Local Kiro CLI (`kiro-cli/data.sqlite3`) or Access Token | Monthly credits `%`, bonus grants, overage charges, reset date |
+| **Z.AI (GLM Coding Plan)** | API Key | 5h Session `%`, Weekly `%`, Web Searches quota, plan name |
+| **MiniMax (Coding / Token Plan)** | API Key (Global & China mainland auto-fallback) | 5h Session `%`, Weekly `%`, remaining counts, reset countdowns |
+| **Kimi Code** | API Key (`kimi.ai` & `kimi.com` auto-fallback) | 5h Session `%`, 7d Weekly `%`, Monthly `%`, membership tier |
+| **Ollama Cloud** | API Key | 5h Session `%`, Weekly `%`, Monthly `$` allowance, purchased credits |
 
 ### Prepaid & Pay-As-You-Go API Credits
 

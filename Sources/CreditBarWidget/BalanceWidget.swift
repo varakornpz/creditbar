@@ -138,6 +138,28 @@ struct BalanceWidgetEntry: TimelineEntry {
             ),
             WidgetAccountItem(
                 id: UUID(),
+                kind: .subscription,
+                presetID: "antigravity-subscription",
+                iconName: "antigravity",
+                name: "Antigravity",
+                iconSymbol: "arrow.up.forward.circle",
+                accentHex: "#64748B",
+                remaining: nil,
+                total: nil,
+                referenceBudget: nil,
+                dailyBurnRate: nil,
+                daysRemaining: nil,
+                currency: "USD",
+                planName: "AI Pro",
+                primaryWindowLabel: "Gemini 5h",
+                primaryRemainingPercent: 84,
+                primaryResetsAt: Date().addingTimeInterval(2 * 3600 + 50 * 60),
+                secondaryRemainingPercent: 68,
+                status: .ok,
+                isPinned: true
+            ),
+            WidgetAccountItem(
+                id: UUID(),
                 kind: .apiCredit,
                 presetID: "openuncensored",
                 iconName: "openuncensored",
@@ -297,7 +319,7 @@ struct BalanceWidget: Widget {
                 .containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName("AI Credits & Quotas")
-        .description("Track ChatGPT, Claude, Cursor, and Copilot quotas alongside prepaid API balances like OpenUncensored and OpenRouter.")
+        .description("Track ChatGPT, Claude, Antigravity, Cursor, Copilot, and 10+ more AI subscriptions alongside prepaid API balances.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }

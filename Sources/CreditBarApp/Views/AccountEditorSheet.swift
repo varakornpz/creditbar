@@ -17,6 +17,7 @@ struct AccountEditorSheet: View {
     // Subscription state
     @State private var subscriptionProvider: SubscriptionProvider = .chatgpt
     @State private var subscriptionAuthMode: SubscriptionAuthMode = .oauth
+    @State private var providerFilterText: String = ""
     @State private var accountEmail: String = ""
     @State private var lowQuotaThresholdText: String = "15"
     @State private var tokenBundle: SubscriptionTokenBundle?
@@ -65,7 +66,7 @@ struct AccountEditorSheet: View {
             sheetHeader
             Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
                     if existingAccount == nil {
                         accountKindSwitcher
                     }
@@ -85,12 +86,12 @@ struct AccountEditorSheet: View {
                     }
                 }
                 .padding(.horizontal, 18)
-                .padding(.vertical, 16)
+                .padding(.vertical, 14)
             }
             Divider()
             sheetFooter
         }
-        .frame(width: 600, height: 706)
+        .frame(width: 620, height: 760)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear(perform: populateInitialValues)
         .onDisappear(perform: cancelActiveSignIn)
@@ -127,7 +128,7 @@ struct AccountEditorSheet: View {
         EqualWidthSegmentedControl(
             selection: $accountKind,
             items: [
-                (.subscription, "Subscription", "ChatGPT, Claude, Cursor, Copilot"),
+                (.subscription, "Subscription", "\(SubscriptionProvider.allCases.count) AI plans · ChatGPT, Claude, Antigravity…"),
                 (.apiCredit, "API Credits", "Prepaid wallets & custom JSON")
             ]
         )
@@ -144,88 +145,206 @@ struct AccountEditorSheet: View {
 
     // MARK: - Subscription Configuration
 
+    private var filteredSubscriptionProviders: [SubscriptionProvider] {
+        let query = providerFilterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return SubscriptionProvider.allCases }
+        return SubscriptionProvider.allCases.filter { provider in
+            provider.displayName.localizedCaseInsensitiveContains(query)
+                || provider.defaultSubtitle.localizedCaseInsensitiveContains(query)
+                || provider.searchKeywords.localizedCaseInsensitiveContains(query)
+        }
+    }
+
     private var subscriptionProviderPicker: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Subscription Service")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+            if existingAccount != nil {
+                Text("Subscription Service")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
 
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                ForEach(SubscriptionProvider.allCases) { provider in
-                    let isSelected = subscriptionProvider == provider
-                    Button {
-                        guard existingAccount == nil else { return }
-                        subscriptionProvider = provider
-                        applySubscriptionProvider(provider)
-                    } label: {
-                        HStack(spacing: 10) {
-                            ProviderMarkView(
-                                presetID: provider.presetID,
-                                iconName: provider.iconName,
-                                fallbackSymbol: provider.iconSymbol,
-                                size: 17,
-                                inset: 0.04,
-                                tint: isSelected ? .primary : CreditBarTheme.iconInk
-                            )
-                            .frame(width: 20, height: 20)
+                HStack(spacing: 10) {
+                    ProviderMarkView(
+                        presetID: subscriptionProvider.presetID,
+                        iconName: subscriptionProvider.iconName,
+                        fallbackSymbol: subscriptionProvider.iconSymbol,
+                        size: 18,
+                        inset: 0.04,
+                        tint: .primary
+                    )
+                    .frame(width: 22, height: 22)
 
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(provider.displayName)
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(.primary)
-                                Text(provider.defaultSubtitle)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 4)
-                            if isSelected {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(Color.accentColor)
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(isSelected ? Color.accentColor.opacity(0.10) : Color(nsColor: .controlBackgroundColor))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(
-                                    isSelected ? Color.accentColor.opacity(0.50) : CreditBarTheme.hairline.opacity(0.75),
-                                    lineWidth: isSelected ? 1 : 0.5
-                                )
-                        )
-                        .contentShape(Rectangle())
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(subscriptionProvider.displayName)
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(subscriptionProvider.defaultSubtitle)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(existingAccount != nil && !isSelected)
+                    Spacer()
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .hairlineSurface(cornerRadius: 8)
+            } else {
+                HStack(alignment: .center, spacing: 8) {
+                    Text("Subscription Service")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text("· \(SubscriptionProvider.allCases.count) supported")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                    Spacer(minLength: 8)
+                    HStack(spacing: 5) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.tertiary)
+                        TextField("Filter…", text: $providerFilterText)
+                            .textFieldStyle(.plain)
+                            .font(.caption)
+                            .frame(width: 126)
+                        if !providerFilterText.isEmpty {
+                            Button {
+                                providerFilterText = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color(nsColor: .controlBackgroundColor))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(CreditBarTheme.hairline.opacity(0.8), lineWidth: 0.5)
+                    )
+                }
+
+                let columns = [
+                    GridItem(.flexible(), spacing: 7),
+                    GridItem(.flexible(), spacing: 7),
+                    GridItem(.flexible(), spacing: 7)
+                ]
+
+                ScrollViewReader { scrollProxy in
+                    ScrollView(.vertical) {
+                        if filteredSubscriptionProviders.isEmpty {
+                            Text("No matching subscription provider")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 28)
+                        } else {
+                            LazyVGrid(columns: columns, spacing: 7) {
+                                ForEach(filteredSubscriptionProviders) { provider in
+                                    let isSelected = subscriptionProvider == provider
+                                    Button {
+                                        subscriptionProvider = provider
+                                        applySubscriptionProvider(provider)
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            ProviderMarkView(
+                                                presetID: provider.presetID,
+                                                iconName: provider.iconName,
+                                                fallbackSymbol: provider.iconSymbol,
+                                                size: 15,
+                                                inset: 0.04,
+                                                tint: isSelected ? .primary : CreditBarTheme.iconInk
+                                            )
+                                            .frame(width: 18, height: 18)
+
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(provider.compactName)
+                                                    .font(.system(size: 12, weight: .semibold))
+                                                    .foregroundStyle(.primary)
+                                                    .lineLimit(1)
+                                                Text(provider.defaultSubtitle)
+                                                    .font(.system(size: 9.5))
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer(minLength: 2)
+                                            if isSelected {
+                                                Image(systemName: "checkmark.circle.fill")
+                                                    .font(.system(size: 12))
+                                                    .foregroundStyle(Color.accentColor)
+                                            }
+                                        }
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 7)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                                                .fill(isSelected ? Color.accentColor.opacity(0.10) : Color(nsColor: .controlBackgroundColor))
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                                                .strokeBorder(
+                                                    isSelected ? Color.accentColor.opacity(0.50) : CreditBarTheme.hairline.opacity(0.75),
+                                                    lineWidth: isSelected ? 1 : 0.5
+                                                )
+                                        )
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .id(provider)
+                                }
+                            }
+                            .padding(8)
+                        }
+                    }
+                    .frame(height: 170)
+                    .onAppear {
+                        DispatchQueue.main.async {
+                            scrollProxy.scrollTo(subscriptionProvider, anchor: .center)
+                        }
+                    }
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(0.025))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(CreditBarTheme.hairline.opacity(0.7), lineWidth: 0.5)
+                )
             }
         }
     }
 
     private var subscriptionAuthSection: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            Text("Authentication")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+        let supportedModes = subscriptionProvider.supportedAuthModes
+        return VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 8) {
+                Text("Authentication")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                if supportedModes.count == 1, let onlyMode = supportedModes.first {
+                    Text("· \(subscriptionProvider.authModeLabel(for: onlyMode))")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer()
+            }
 
-            EqualWidthSegmentedControl(
-                selection: $subscriptionAuthMode,
-                items: [
-                    (.oauth, "Browser Sign-In", nil),
-                    (.localApp, "Local App / CLI", nil),
-                    (.manualToken, "Paste Token", nil)
-                ],
-                compact: true
-            )
-            .onChange(of: subscriptionAuthMode) { _, _ in
-                cancelActiveSignIn()
-                loginErrorMessage = nil
-                refreshLocalDetection()
+            if supportedModes.count > 1 {
+                EqualWidthSegmentedControl(
+                    selection: $subscriptionAuthMode,
+                    items: supportedModes.map { mode in
+                        (mode, subscriptionProvider.authModeLabel(for: mode), nil)
+                    },
+                    compact: true
+                )
+                .onChange(of: subscriptionAuthMode) { _, _ in
+                    cancelActiveSignIn()
+                    loginErrorMessage = nil
+                    refreshLocalDetection()
+                }
             }
 
             switch subscriptionAuthMode {
@@ -396,7 +515,7 @@ struct AccountEditorSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Not detected in \(subscriptionProvider.localSourceDescription)")
                         .font(.callout)
-                    Text("Sign in to that app/CLI first, or switch to Browser Sign-In above.")
+                    Text(subscriptionProvider.localSetupHint)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -431,9 +550,13 @@ struct AccountEditorSheet: View {
                 }
                 .buttonStyle(.bordered)
             }
-            Text("Stored securely in macOS Keychain. Accepts an access token or raw JSON token bundle.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            Text(
+                subscriptionProvider.usesAPIKeyForManualAuth
+                    ? "Stored securely in macOS Keychain. Paste your \(subscriptionProvider.displayName) API key."
+                    : "Stored securely in macOS Keychain. Accepts an access token or raw JSON token bundle."
+            )
+            .font(.caption2)
+            .foregroundStyle(.secondary)
         }
     }
 
@@ -856,7 +979,7 @@ struct AccountEditorSheet: View {
     private var sheetFooter: some View {
         HStack {
             if accountKind == .subscription && !canSave && !isSigningIn {
-                Text("Sign in, detect a local session, or paste a token to continue.")
+                Text(subscriptionFooterHint)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -872,6 +995,21 @@ struct AccountEditorSheet: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
+    }
+
+    private var subscriptionFooterHint: String {
+        switch subscriptionAuthMode {
+        case .oauth:
+            return "Sign in with \(subscriptionProvider.displayName) or switch auth mode to continue."
+        case .localApp:
+            return subscriptionProvider == .antigravity
+                ? "Install and sign in to Antigravity CLI (agy), then click Rescan."
+                : "Sign in locally or switch auth mode to continue."
+        case .manualToken:
+            return subscriptionProvider.usesAPIKeyForManualAuth
+                ? "Paste your \(subscriptionProvider.displayName) API key to continue."
+                : "Paste an access token to continue."
+        }
     }
 
     // MARK: - Validation & Helpers
@@ -973,11 +1111,15 @@ struct AccountEditorSheet: View {
         loginErrorMessage = nil
         testResult = nil
         refreshLocalDetection()
-        if detectedLocal != nil && draftRequest?.subscriptionAuthMode == nil {
+
+        let supported = provider.supportedAuthModes
+        if let requested = draftRequest?.subscriptionAuthMode, supported.contains(requested) {
+            subscriptionAuthMode = requested
+        } else if supported.contains(.localApp) && detectedLocal != nil {
             subscriptionAuthMode = .localApp
             accountEmail = detectedLocal?.accountLabel ?? ""
-        } else if draftRequest?.subscriptionAuthMode == nil {
-            subscriptionAuthMode = .oauth
+        } else {
+            subscriptionAuthMode = provider.defaultAuthMode
         }
     }
 

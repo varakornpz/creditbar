@@ -6,8 +6,19 @@ public enum ProviderMarkCatalog {
     public static let bundledMarkIDs: [String] = [
         "chatgpt",
         "claude",
+        "antigravity",
         "cursor",
         "copilot",
+        "gemini",
+        "grok",
+        "opencode",
+        "amp",
+        "devin",
+        "kiro",
+        "zai",
+        "minimax",
+        "kimi",
+        "ollama",
         "openuncensored",
         "openrouter",
         "deepseek",
@@ -28,13 +39,24 @@ public enum ProviderMarkCatalog {
         let lower = presetID.lowercased()
         if lower.contains("chatgpt") || lower.contains("codex") || lower.contains("openai") { return "chatgpt" }
         if lower.contains("claude") || lower.contains("anthropic") { return "claude" }
+        if lower.contains("antigravity") || lower.contains("agy") { return "antigravity" }
         if lower.contains("cursor") { return "cursor" }
         if lower.contains("copilot") || lower.contains("github") { return "copilot" }
+        if lower.contains("gemini") { return "gemini" }
+        if lower.contains("grok") || lower.contains("xai") { return "grok" }
+        if lower.contains("opencode") { return "opencode" }
+        if lower.contains("amp") { return "amp" }
+        if lower.contains("devin") { return "devin" }
+        if lower.contains("kiro") { return "kiro" }
+        if lower.contains("zai") || lower.contains("z.ai") || lower.contains("glm") { return "zai" }
+        if lower.contains("minimax") { return "minimax" }
+        if lower.contains("kimi") { return "kimi" }
+        if lower.contains("ollama") { return "ollama" }
         if lower.contains("openuncensored") { return "openuncensored" }
         if lower.contains("openrouter") { return "openrouter" }
         if lower.contains("deepseek") { return "deepseek" }
         if lower.contains("siliconflow") || lower.contains("siliconcloud") { return "siliconflow" }
-        if lower.contains("moonshot") || lower.contains("kimi") { return "moonshot" }
+        if lower.contains("moonshot") { return "moonshot" }
         if lower.contains("nanogpt") { return "nanogpt" }
         if lower.contains("oneapi") || lower.contains("newapi") || lower.contains("proxy") { return "oneapi" }
         return "custom"

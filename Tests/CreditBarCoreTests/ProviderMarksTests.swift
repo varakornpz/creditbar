@@ -22,13 +22,18 @@ struct ProviderMarksTests {
         }
     }
 
-    @Test("Every built-in preset resolves to an existing monochrome mark")
+    @Test("Every built-in preset and subscription provider resolves to an existing monochrome mark")
     func everyPresetResolvesToBundledMark() {
         let presets = PresetCatalog.loadBuiltInPresets()
         #expect(!presets.isEmpty)
         for preset in presets {
             let resolvedID = ProviderMarkCatalog.markID(forPresetID: preset.id, iconName: preset.iconName)
             #expect(ProviderMarks.mark(for: resolvedID) != nil, "Missing SVG for preset \(preset.id) -> \(resolvedID)")
+        }
+        for provider in SubscriptionProvider.allCases {
+            let resolvedID = ProviderMarkCatalog.markID(forPresetID: provider.presetID, iconName: provider.iconName)
+            #expect(resolvedID == provider.iconName, "Expected dedicated SVG mark for \(provider.rawValue), got \(resolvedID)")
+            #expect(ProviderMarks.mark(for: resolvedID) != nil, "Missing SVG for subscription \(provider.rawValue)")
         }
     }
 }

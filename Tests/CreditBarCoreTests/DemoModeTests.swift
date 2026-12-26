@@ -47,6 +47,14 @@ struct DemoModeTests {
         #expect(toppedUpDS.status == .ok)
         #expect((toppedUpDS.remaining ?? 0) > 10.0)
 
+        // Every subscription provider produces valid simulated demo windows offline
+        for provider in SubscriptionProvider.allCases {
+            let subAccount = TrackedAccount.subscription(provider: provider, authMode: provider.defaultAuthMode)
+            let res = await fetcher.testConnection(for: subAccount, apiKey: "")
+            #expect(res.snapshot.status == .ok, "Demo test failed for \(provider.rawValue)")
+            #expect(res.snapshot.hasQuotaWindows == true, "Missing demo windows for \(provider.rawValue)")
+        }
+
         // Test Connection returns inspectable pretty JSON + discovered numeric fields without deducting
         let testResult = await fetcher.testConnection(for: openUncensored, apiKey: "")
         #expect(testResult.snapshot.status == .ok)
@@ -83,8 +91,8 @@ struct DemoModeTests {
         #expect(store.isDemoStateActive == true)
         let effectiveDuringDemo = store.loadEffectiveState()
         #expect(effectiveDuringDemo.isDemo == true)
-        #expect(effectiveDuringDemo.state.accounts.count == 6)
-        #expect(effectiveDuringDemo.state.accounts.filter(\.isSubscription).count == 2)
+        #expect(effectiveDuringDemo.state.accounts.count == 7)
+        #expect(effectiveDuringDemo.state.accounts.filter(\.isSubscription).count == 3)
 
         // Real file remains completely untouched even while Demo Mode is active
         let liveDuringDemo = store.loadState()

@@ -38,30 +38,52 @@
 		2BF974C4B6865E619D7F3B19 /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = 8E4EDA9ABEDC346674B08E77 /* AppIcon.icns */; };
 		73336F07AF2F9E7FF4CB61F5 /* MenuBarIcon.svg in Resources */ = {isa = PBXBuildFile; fileRef = F529AD19030307C600191DFB /* MenuBarIcon.svg */; };
 		A7529778E5411261DE1753A5 /* default-presets.json in Resources */ = {isa = PBXBuildFile; fileRef = 265CCA755B52AEDEE6D91014 /* default-presets.json */; };
+		0EA04E8AC2EF1B204B2D0B14 /* amp.svg in Resources */ = {isa = PBXBuildFile; fileRef = 383516FA867EDC7339B843DC /* amp.svg */; };
+		75D0714AE89F7CC04C03C56C /* antigravity.svg in Resources */ = {isa = PBXBuildFile; fileRef = 51DEFC01488A21A30945D9D7 /* antigravity.svg */; };
 		EA639763F630F7A1571AD53C /* chatgpt.svg in Resources */ = {isa = PBXBuildFile; fileRef = E2B22189FCDA9BC3C06C41DD /* chatgpt.svg */; };
 		27412BF8491ED56A0BC17705 /* claude.svg in Resources */ = {isa = PBXBuildFile; fileRef = D56F53D1E9C95D5E4DFFD64C /* claude.svg */; };
 		340E7A97A27AA5F236F28E07 /* copilot.svg in Resources */ = {isa = PBXBuildFile; fileRef = B79C35E5E7898AE6035B141F /* copilot.svg */; };
 		BDE9A740CD1584BFBA42AADF /* cursor.svg in Resources */ = {isa = PBXBuildFile; fileRef = 09B56B56596D561669490481 /* cursor.svg */; };
 		29B83CC31733D421E68E2C88 /* custom.svg in Resources */ = {isa = PBXBuildFile; fileRef = BC24FD34D08DA4B50AF2314D /* custom.svg */; };
 		33B02E21D58442A660C9B0B3 /* deepseek.svg in Resources */ = {isa = PBXBuildFile; fileRef = 300785F053CB272C9637A94E /* deepseek.svg */; };
+		1EB71BDD4F2A3A0FF21D6C2A /* devin.svg in Resources */ = {isa = PBXBuildFile; fileRef = 715B385A5B45226B94BC007C /* devin.svg */; };
+		09E916D9BA985F8628CFFBB6 /* gemini.svg in Resources */ = {isa = PBXBuildFile; fileRef = A82DA349699541A7000B7D5C /* gemini.svg */; };
+		0029040D7291CA3676303B20 /* grok.svg in Resources */ = {isa = PBXBuildFile; fileRef = FBF6798E8326A65A7C1244FF /* grok.svg */; };
+		160B508644D24849BA3E3AE5 /* kimi.svg in Resources */ = {isa = PBXBuildFile; fileRef = 61DE77B12B9F1D79414039B6 /* kimi.svg */; };
+		B4F47E7D54C26930068391E5 /* kiro.svg in Resources */ = {isa = PBXBuildFile; fileRef = E17DD00027BF107FFDC7181C /* kiro.svg */; };
+		6B4913704936F63B50D3AA93 /* minimax.svg in Resources */ = {isa = PBXBuildFile; fileRef = 5F8F2956FEAEECD8441DE1D5 /* minimax.svg */; };
 		ADFD6FBDD70DF272C71566CF /* moonshot.svg in Resources */ = {isa = PBXBuildFile; fileRef = 03744C4CB8F7D81FE989253A /* moonshot.svg */; };
 		1A1A7E40424DFE2F24113884 /* nanogpt.svg in Resources */ = {isa = PBXBuildFile; fileRef = 65061FA0921330178B6BEE4A /* nanogpt.svg */; };
+		81623A1B30E901061242D4B4 /* ollama.svg in Resources */ = {isa = PBXBuildFile; fileRef = FA8D48D625D0CE035BCF59B5 /* ollama.svg */; };
 		5B0B44BA1D8657C8307B8D9E /* oneapi.svg in Resources */ = {isa = PBXBuildFile; fileRef = 9005D940AA208BD4B70A265F /* oneapi.svg */; };
+		2FF0E819B764E348883170D7 /* opencode.svg in Resources */ = {isa = PBXBuildFile; fileRef = A11C5C63356FD7C566B39A08 /* opencode.svg */; };
 		7DFD10F9E4049761132B51FB /* openrouter.svg in Resources */ = {isa = PBXBuildFile; fileRef = B85AF6803C9CBF4B202ACAE7 /* openrouter.svg */; };
 		19F63A7481898EAC3C31C586 /* openuncensored.svg in Resources */ = {isa = PBXBuildFile; fileRef = 6D7B092B036835D50CEF4A7C /* openuncensored.svg */; };
 		38897B792F73A19D412255D6 /* siliconflow.svg in Resources */ = {isa = PBXBuildFile; fileRef = A1061BF21A2FF68B79DBFE26 /* siliconflow.svg */; };
+		6BA0BE88F7F58CDE9EC48D8D /* zai.svg in Resources */ = {isa = PBXBuildFile; fileRef = 88B53F28E47075A85DD65262 /* zai.svg */; };
+		9155026D654073788B2F6816 /* amp.svg in Resources */ = {isa = PBXBuildFile; fileRef = 383516FA867EDC7339B843DC /* amp.svg */; };
+		5A09B2F66CA165F3D835C75B /* antigravity.svg in Resources */ = {isa = PBXBuildFile; fileRef = 51DEFC01488A21A30945D9D7 /* antigravity.svg */; };
 		800C173F0324655CCDD2D1DB /* chatgpt.svg in Resources */ = {isa = PBXBuildFile; fileRef = E2B22189FCDA9BC3C06C41DD /* chatgpt.svg */; };
 		FA8C4B42002548A442D56C13 /* claude.svg in Resources */ = {isa = PBXBuildFile; fileRef = D56F53D1E9C95D5E4DFFD64C /* claude.svg */; };
 		F54C88D999E7D0CB1147AF53 /* copilot.svg in Resources */ = {isa = PBXBuildFile; fileRef = B79C35E5E7898AE6035B141F /* copilot.svg */; };
 		BD5A3C5D4B328CFD3EDA92D7 /* cursor.svg in Resources */ = {isa = PBXBuildFile; fileRef = 09B56B56596D561669490481 /* cursor.svg */; };
 		F7391CE054C5CB2BE12E15F8 /* custom.svg in Resources */ = {isa = PBXBuildFile; fileRef = BC24FD34D08DA4B50AF2314D /* custom.svg */; };
 		1F211C7EDE38332A9797365D /* deepseek.svg in Resources */ = {isa = PBXBuildFile; fileRef = 300785F053CB272C9637A94E /* deepseek.svg */; };
+		9E77090C61621AECF379C11E /* devin.svg in Resources */ = {isa = PBXBuildFile; fileRef = 715B385A5B45226B94BC007C /* devin.svg */; };
+		B0061B2196D5CC5F177B8E7F /* gemini.svg in Resources */ = {isa = PBXBuildFile; fileRef = A82DA349699541A7000B7D5C /* gemini.svg */; };
+		BCDAB9BDE20DCDCC93B38682 /* grok.svg in Resources */ = {isa = PBXBuildFile; fileRef = FBF6798E8326A65A7C1244FF /* grok.svg */; };
+		4BBC51C49FA127ABCDABCDAB /* kimi.svg in Resources */ = {isa = PBXBuildFile; fileRef = 61DE77B12B9F1D79414039B6 /* kimi.svg */; };
+		3752BA1910A1EA6B1A7C5B71 /* kiro.svg in Resources */ = {isa = PBXBuildFile; fileRef = E17DD00027BF107FFDC7181C /* kiro.svg */; };
+		D74A5EF2832379C9D9D266A7 /* minimax.svg in Resources */ = {isa = PBXBuildFile; fileRef = 5F8F2956FEAEECD8441DE1D5 /* minimax.svg */; };
 		5B8E652326D8B76D418CC770 /* moonshot.svg in Resources */ = {isa = PBXBuildFile; fileRef = 03744C4CB8F7D81FE989253A /* moonshot.svg */; };
 		7E1E1E5A67546D012B20CFFB /* nanogpt.svg in Resources */ = {isa = PBXBuildFile; fileRef = 65061FA0921330178B6BEE4A /* nanogpt.svg */; };
+		037A10848069B97DA8313325 /* ollama.svg in Resources */ = {isa = PBXBuildFile; fileRef = FA8D48D625D0CE035BCF59B5 /* ollama.svg */; };
 		D60894AAA540FFF84B72F64D /* oneapi.svg in Resources */ = {isa = PBXBuildFile; fileRef = 9005D940AA208BD4B70A265F /* oneapi.svg */; };
+		15F0A57E56114C9530C600F7 /* opencode.svg in Resources */ = {isa = PBXBuildFile; fileRef = A11C5C63356FD7C566B39A08 /* opencode.svg */; };
 		8AAAD7C87587D2E9C89B27C5 /* openrouter.svg in Resources */ = {isa = PBXBuildFile; fileRef = B85AF6803C9CBF4B202ACAE7 /* openrouter.svg */; };
 		DD708385A99799E2A72E1A3F /* openuncensored.svg in Resources */ = {isa = PBXBuildFile; fileRef = 6D7B092B036835D50CEF4A7C /* openuncensored.svg */; };
 		19D67C90E10A55DB9BBB53BE /* siliconflow.svg in Resources */ = {isa = PBXBuildFile; fileRef = A1061BF21A2FF68B79DBFE26 /* siliconflow.svg */; };
+		D5E546988EDBF37BD2FE67FA /* zai.svg in Resources */ = {isa = PBXBuildFile; fileRef = 88B53F28E47075A85DD65262 /* zai.svg */; };
 		00665220A0A9796237032B9C /* libCreditBarCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = F9B6CF315677AB7645D597F3 /* libCreditBarCore.a */; };
 		E92602EC00DA93624B9336C7 /* libCreditBarCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = F9B6CF315677AB7645D597F3 /* libCreditBarCore.a */; };
 		A1BC012635B129A9FF43E448 /* CreditBarWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 5769D72F4204C02DB4C13C6D /* CreditBarWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -134,18 +156,29 @@
 		54C51DF9EDA787AB0CB36C8F /* BalanceWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BalanceWidget.swift"; path = "Sources/CreditBarWidget/BalanceWidget.swift"; sourceTree = SOURCE_ROOT; };
 		6C6E2BB832BBFE313D82C389 /* CreditBarWidgetBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CreditBarWidgetBundle.swift"; path = "Sources/CreditBarWidget/CreditBarWidgetBundle.swift"; sourceTree = SOURCE_ROOT; };
 		265CCA755B52AEDEE6D91014 /* default-presets.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "default-presets.json"; path = "Sources/CreditBarCore/Resources/default-presets.json"; sourceTree = SOURCE_ROOT; };
+		383516FA867EDC7339B843DC /* amp.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "amp.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/amp.svg"; sourceTree = SOURCE_ROOT; };
+		51DEFC01488A21A30945D9D7 /* antigravity.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "antigravity.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/antigravity.svg"; sourceTree = SOURCE_ROOT; };
 		E2B22189FCDA9BC3C06C41DD /* chatgpt.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "chatgpt.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/chatgpt.svg"; sourceTree = SOURCE_ROOT; };
 		D56F53D1E9C95D5E4DFFD64C /* claude.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "claude.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/claude.svg"; sourceTree = SOURCE_ROOT; };
 		B79C35E5E7898AE6035B141F /* copilot.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "copilot.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/copilot.svg"; sourceTree = SOURCE_ROOT; };
 		09B56B56596D561669490481 /* cursor.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "cursor.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/cursor.svg"; sourceTree = SOURCE_ROOT; };
 		BC24FD34D08DA4B50AF2314D /* custom.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "custom.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/custom.svg"; sourceTree = SOURCE_ROOT; };
 		300785F053CB272C9637A94E /* deepseek.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "deepseek.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/deepseek.svg"; sourceTree = SOURCE_ROOT; };
+		715B385A5B45226B94BC007C /* devin.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "devin.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/devin.svg"; sourceTree = SOURCE_ROOT; };
+		A82DA349699541A7000B7D5C /* gemini.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "gemini.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/gemini.svg"; sourceTree = SOURCE_ROOT; };
+		FBF6798E8326A65A7C1244FF /* grok.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "grok.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/grok.svg"; sourceTree = SOURCE_ROOT; };
+		61DE77B12B9F1D79414039B6 /* kimi.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "kimi.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/kimi.svg"; sourceTree = SOURCE_ROOT; };
+		E17DD00027BF107FFDC7181C /* kiro.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "kiro.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/kiro.svg"; sourceTree = SOURCE_ROOT; };
+		5F8F2956FEAEECD8441DE1D5 /* minimax.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "minimax.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/minimax.svg"; sourceTree = SOURCE_ROOT; };
 		03744C4CB8F7D81FE989253A /* moonshot.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "moonshot.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/moonshot.svg"; sourceTree = SOURCE_ROOT; };
 		65061FA0921330178B6BEE4A /* nanogpt.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "nanogpt.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/nanogpt.svg"; sourceTree = SOURCE_ROOT; };
+		FA8D48D625D0CE035BCF59B5 /* ollama.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "ollama.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/ollama.svg"; sourceTree = SOURCE_ROOT; };
 		9005D940AA208BD4B70A265F /* oneapi.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "oneapi.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/oneapi.svg"; sourceTree = SOURCE_ROOT; };
+		A11C5C63356FD7C566B39A08 /* opencode.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "opencode.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/opencode.svg"; sourceTree = SOURCE_ROOT; };
 		B85AF6803C9CBF4B202ACAE7 /* openrouter.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "openrouter.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/openrouter.svg"; sourceTree = SOURCE_ROOT; };
 		6D7B092B036835D50CEF4A7C /* openuncensored.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "openuncensored.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/openuncensored.svg"; sourceTree = SOURCE_ROOT; };
 		A1061BF21A2FF68B79DBFE26 /* siliconflow.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "siliconflow.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/siliconflow.svg"; sourceTree = SOURCE_ROOT; };
+		88B53F28E47075A85DD65262 /* zai.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "zai.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/zai.svg"; sourceTree = SOURCE_ROOT; };
 		8E4EDA9ABEDC346674B08E77 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; name = "AppIcon.icns"; path = "Sources/CreditBarApp/Resources/AppIcon.icns"; sourceTree = SOURCE_ROOT; };
 		F529AD19030307C600191DFB /* MenuBarIcon.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "MenuBarIcon.svg"; path = "Sources/CreditBarApp/Resources/MenuBarIcon.svg"; sourceTree = SOURCE_ROOT; };
 		CB9485BA4A8A34365810B407 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Info.plist"; path = "Sources/CreditBarApp/Resources/Info.plist"; sourceTree = SOURCE_ROOT; };
@@ -222,18 +255,29 @@
 				6B14A61A009B99F6721FE5C0 /* SubscriptionOAuthLogin.swift */,
 				1642D7E70E9D992FDC5AE99A /* SubscriptionUsageParser.swift */,
 				265CCA755B52AEDEE6D91014 /* default-presets.json */,
+				383516FA867EDC7339B843DC /* amp.svg */,
+				51DEFC01488A21A30945D9D7 /* antigravity.svg */,
 				E2B22189FCDA9BC3C06C41DD /* chatgpt.svg */,
 				D56F53D1E9C95D5E4DFFD64C /* claude.svg */,
 				B79C35E5E7898AE6035B141F /* copilot.svg */,
 				09B56B56596D561669490481 /* cursor.svg */,
 				BC24FD34D08DA4B50AF2314D /* custom.svg */,
 				300785F053CB272C9637A94E /* deepseek.svg */,
+				715B385A5B45226B94BC007C /* devin.svg */,
+				A82DA349699541A7000B7D5C /* gemini.svg */,
+				FBF6798E8326A65A7C1244FF /* grok.svg */,
+				61DE77B12B9F1D79414039B6 /* kimi.svg */,
+				E17DD00027BF107FFDC7181C /* kiro.svg */,
+				5F8F2956FEAEECD8441DE1D5 /* minimax.svg */,
 				03744C4CB8F7D81FE989253A /* moonshot.svg */,
 				65061FA0921330178B6BEE4A /* nanogpt.svg */,
+				FA8D48D625D0CE035BCF59B5 /* ollama.svg */,
 				9005D940AA208BD4B70A265F /* oneapi.svg */,
+				A11C5C63356FD7C566B39A08 /* opencode.svg */,
 				B85AF6803C9CBF4B202ACAE7 /* openrouter.svg */,
 				6D7B092B036835D50CEF4A7C /* openuncensored.svg */,
 				A1061BF21A2FF68B79DBFE26 /* siliconflow.svg */,
+				88B53F28E47075A85DD65262 /* zai.svg */,
 			);
 			name = CreditBarCore;
 			sourceTree = "<group>";
@@ -374,18 +418,29 @@
 				5DD50DCA5DC2BDCB8C3600AD /* default-presets.json in Resources */,
 				2BF974C4B6865E619D7F3B19 /* AppIcon.icns in Resources */,
 				73336F07AF2F9E7FF4CB61F5 /* MenuBarIcon.svg in Resources */,
+				0EA04E8AC2EF1B204B2D0B14 /* amp.svg */,
+				75D0714AE89F7CC04C03C56C /* antigravity.svg */,
 				EA639763F630F7A1571AD53C /* chatgpt.svg */,
 				27412BF8491ED56A0BC17705 /* claude.svg */,
 				340E7A97A27AA5F236F28E07 /* copilot.svg */,
 				BDE9A740CD1584BFBA42AADF /* cursor.svg */,
 				29B83CC31733D421E68E2C88 /* custom.svg */,
 				33B02E21D58442A660C9B0B3 /* deepseek.svg */,
+				1EB71BDD4F2A3A0FF21D6C2A /* devin.svg */,
+				09E916D9BA985F8628CFFBB6 /* gemini.svg */,
+				0029040D7291CA3676303B20 /* grok.svg */,
+				160B508644D24849BA3E3AE5 /* kimi.svg */,
+				B4F47E7D54C26930068391E5 /* kiro.svg */,
+				6B4913704936F63B50D3AA93 /* minimax.svg */,
 				ADFD6FBDD70DF272C71566CF /* moonshot.svg */,
 				1A1A7E40424DFE2F24113884 /* nanogpt.svg */,
+				81623A1B30E901061242D4B4 /* ollama.svg */,
 				5B0B44BA1D8657C8307B8D9E /* oneapi.svg */,
+				2FF0E819B764E348883170D7 /* opencode.svg */,
 				7DFD10F9E4049761132B51FB /* openrouter.svg */,
 				19F63A7481898EAC3C31C586 /* openuncensored.svg */,
 				38897B792F73A19D412255D6 /* siliconflow.svg */,
+				6BA0BE88F7F58CDE9EC48D8D /* zai.svg */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -394,18 +449,29 @@
 			buildActionMask = 2147483647;
 			files = (
 				A7529778E5411261DE1753A5 /* default-presets.json in Resources */,
+				9155026D654073788B2F6816 /* amp.svg */,
+				5A09B2F66CA165F3D835C75B /* antigravity.svg */,
 				800C173F0324655CCDD2D1DB /* chatgpt.svg */,
 				FA8C4B42002548A442D56C13 /* claude.svg */,
 				F54C88D999E7D0CB1147AF53 /* copilot.svg */,
 				BD5A3C5D4B328CFD3EDA92D7 /* cursor.svg */,
 				F7391CE054C5CB2BE12E15F8 /* custom.svg */,
 				1F211C7EDE38332A9797365D /* deepseek.svg */,
+				9E77090C61621AECF379C11E /* devin.svg */,
+				B0061B2196D5CC5F177B8E7F /* gemini.svg */,
+				BCDAB9BDE20DCDCC93B38682 /* grok.svg */,
+				4BBC51C49FA127ABCDABCDAB /* kimi.svg */,
+				3752BA1910A1EA6B1A7C5B71 /* kiro.svg */,
+				D74A5EF2832379C9D9D266A7 /* minimax.svg */,
 				5B8E652326D8B76D418CC770 /* moonshot.svg */,
 				7E1E1E5A67546D012B20CFFB /* nanogpt.svg */,
+				037A10848069B97DA8313325 /* ollama.svg */,
 				D60894AAA540FFF84B72F64D /* oneapi.svg */,
+				15F0A57E56114C9530C600F7 /* opencode.svg */,
 				8AAAD7C87587D2E9C89B27C5 /* openrouter.svg */,
 				DD708385A99799E2A72E1A3F /* openuncensored.svg */,
 				19D67C90E10A55DB9BBB53BE /* siliconflow.svg */,
+				D5E546988EDBF37BD2FE67FA /* zai.svg */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

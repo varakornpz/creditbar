@@ -9,7 +9,7 @@ public enum DemoFixtures {
             presets.first { $0.id == id } ?? presets[0]
         }
 
-        // Subscriptions (ChatGPT Plus & Claude Pro)
+        // Subscriptions (ChatGPT Plus, Claude Pro, Antigravity)
         let chatGPT = TrackedAccount.subscription(
             provider: .chatgpt,
             displayName: "ChatGPT",
@@ -30,39 +30,51 @@ public enum DemoFixtures {
             sortOrder: 1
         )
 
+        let antigravity = TrackedAccount.subscription(
+            provider: .antigravity,
+            displayName: "Antigravity",
+            authMode: .localApp,
+            accountEmail: "demo@example.com",
+            isPinnedToMenuBar: true,
+            lowQuotaThresholdPercent: 15.0,
+            sortOrder: 2
+        )
+
         // Prepaid & Capped API Credits
         let openUncensored = TrackedAccount.from(
             preset: preset("openuncensored"),
             displayName: "OpenUncensored",
-            sortOrder: 2
+            sortOrder: 3
         )
 
         var openRouter = TrackedAccount.from(
             preset: preset("openrouter-credits"),
             displayName: "OpenRouter Main",
-            sortOrder: 3
+            sortOrder: 4
         )
         openRouter.isPinnedToMenuBar = true
 
         let deepSeek = TrackedAccount.from(
             preset: preset("deepseek"),
             displayName: "DeepSeek API",
-            sortOrder: 4
+            sortOrder: 5
         )
 
         var nanoGPT = TrackedAccount.from(
             preset: preset("nanogpt"),
             displayName: "NanoGPT Prepaid",
-            sortOrder: 5
+            sortOrder: 6
         )
         nanoGPT.referenceBudget = 20.0
 
-        let accounts = [chatGPT, claude, openUncensored, openRouter, deepSeek, nanoGPT]
+        let accounts = [chatGPT, claude, antigravity, openUncensored, openRouter, deepSeek, nanoGPT]
 
         let chatGPTSessionReset = now.addingTimeInterval(3 * 3600 + 18 * 60)
         let chatGPTWeeklyReset = now.addingTimeInterval(4 * 86_400 + 6 * 3600)
         let claudeSessionReset = now.addingTimeInterval(1 * 3600 + 42 * 60)
         let claudeWeeklyReset = now.addingTimeInterval(5 * 86_400 + 2 * 3600)
+        let agySessionReset = now.addingTimeInterval(2 * 3600 + 50 * 60)
+        let agyWeeklyReset = now.addingTimeInterval(6 * 86_400)
 
         let snapshots: [UUID: BalanceSnapshot] = [
             chatGPT.id: BalanceSnapshot(
@@ -115,6 +127,38 @@ public enum DemoFixtures {
                     )
                 ],
                 extraSpendText: "Extra usage $2.40 / $20.00"
+            ),
+            antigravity.id: BalanceSnapshot(
+                accountID: antigravity.id,
+                status: .ok,
+                httpStatusCode: nil,
+                matchedRemainingPath: "command.data.groups[].buckets[].remaining_fraction",
+                rawResponsePreview: #"{"status": "SUCCESS", "command": {"name": "usage", "data": {"groups": [{"buckets": [{"id": "gemini-5h", "window": "5h", "remaining_fraction": 0.84}, {"id": "3p-5h", "window": "5h", "remaining_fraction": 0.68}, {"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.74}]}]}}}"#,
+                fetchedAt: now,
+                planName: "AI Pro",
+                quotaWindows: [
+                    QuotaWindow(
+                        id: "gemini-5h",
+                        label: "Gemini 5h",
+                        usedPercent: 16,
+                        resetsAt: agySessionReset,
+                        periodSeconds: 18_000
+                    ),
+                    QuotaWindow(
+                        id: "3p-5h",
+                        label: "Claude / 3P 5h",
+                        usedPercent: 32,
+                        resetsAt: agySessionReset,
+                        periodSeconds: 18_000
+                    ),
+                    QuotaWindow(
+                        id: "gemini-weekly",
+                        label: "Gemini Weekly",
+                        usedPercent: 26,
+                        resetsAt: agyWeeklyReset,
+                        periodSeconds: 604_800
+                    )
+                ]
             ),
             openUncensored.id: BalanceSnapshot(
                 accountID: openUncensored.id,
@@ -225,7 +269,7 @@ public enum DemoFixtures {
 }
 
 /// Offline simulated `BalanceFetching` implementation used exclusively while Demo Mode is active.
-/// Handles both prepaid API JSON endpoints (via `JSONPathExtractor`) and subscriptions (ChatGPT, Claude, Cursor, Copilot).
+/// Handles prepaid API JSON endpoints (via `JSONPathExtractor`) and all 15 subscription providers.
 public final class DemoBalanceFetcher: BalanceFetching, @unchecked Sendable {
     private let lock = NSLock()
     private var simulatedBalances: [UUID: Double]
@@ -460,6 +504,12 @@ public final class DemoBalanceFetcher: BalanceFetching, @unchecked Sendable {
                 QuotaWindow(id: "session", label: "Session", usedPercent: 46, resetsAt: now.addingTimeInterval(2 * 3600 + 10 * 60), periodSeconds: 18_000),
                 QuotaWindow(id: "weekly", label: "Weekly", usedPercent: 28, resetsAt: now.addingTimeInterval(5 * 86_400), periodSeconds: 604_800)
             ]
+        case .antigravity:
+            return [
+                QuotaWindow(id: "gemini-5h", label: "Gemini 5h", usedPercent: 16, resetsAt: now.addingTimeInterval(2 * 3600 + 50 * 60), periodSeconds: 18_000),
+                QuotaWindow(id: "3p-5h", label: "Claude / 3P 5h", usedPercent: 32, resetsAt: now.addingTimeInterval(2 * 3600 + 50 * 60), periodSeconds: 18_000),
+                QuotaWindow(id: "gemini-weekly", label: "Gemini Weekly", usedPercent: 26, resetsAt: now.addingTimeInterval(6 * 86_400), periodSeconds: 604_800)
+            ]
         case .cursor:
             return [
                 QuotaWindow(id: "plan", label: "Plan usage", usedPercent: 34, resetsAt: now.addingTimeInterval(14 * 86_400), periodSeconds: 2_592_000)
@@ -468,6 +518,53 @@ public final class DemoBalanceFetcher: BalanceFetching, @unchecked Sendable {
             return [
                 QuotaWindow(id: "premium", label: "Premium", usedPercent: 29, resetsAt: now.addingTimeInterval(19 * 86_400), periodSeconds: 2_592_000, detailText: "213 / 300 left")
             ]
+        case .gemini:
+            return [
+                QuotaWindow(id: "pro", label: "Gemini Pro", usedPercent: 22, resetsAt: now.addingTimeInterval(11 * 3600), periodSeconds: 86_400),
+                QuotaWindow(id: "flash", label: "Gemini Flash", usedPercent: 10, resetsAt: now.addingTimeInterval(11 * 3600), periodSeconds: 86_400)
+            ]
+        case .grok:
+            return [
+                QuotaWindow(id: "weekly", label: "Weekly", usedPercent: 31, resetsAt: now.addingTimeInterval(4 * 86_400), periodSeconds: 604_800)
+            ]
+        case .opencode:
+            return [
+                QuotaWindow(id: "session", label: "Session", usedPercent: 18, resetsAt: now.addingTimeInterval(4 * 3600), periodSeconds: 18_000),
+                QuotaWindow(id: "weekly", label: "Weekly", usedPercent: 27, resetsAt: now.addingTimeInterval(5 * 86_400), periodSeconds: 604_800)
+            ]
+        case .amp:
+            return [
+                QuotaWindow(id: "agent", label: "Agent usage", usedPercent: 25, resetsAt: now.addingTimeInterval(21 * 86_400), periodSeconds: 2_592_000, detailText: "$15.00 / $20.00 left")
+            ]
+        case .devin:
+            return [
+                QuotaWindow(id: "daily", label: "Daily", usedPercent: 20, resetsAt: now.addingTimeInterval(9 * 3600), periodSeconds: 86_400),
+                QuotaWindow(id: "weekly", label: "Weekly", usedPercent: 35, resetsAt: now.addingTimeInterval(4 * 86_400), periodSeconds: 604_800)
+            ]
+        case .kiro:
+            return [
+                QuotaWindow(id: "monthly", label: "Monthly", usedPercent: 36, resetsAt: now.addingTimeInterval(16 * 86_400), periodSeconds: 2_592_000, detailText: "320 / 500 credits left")
+            ]
+        case .zai:
+            return [
+                QuotaWindow(id: "session-18000", label: "Session", usedPercent: 28, resetsAt: now.addingTimeInterval(3 * 3600), periodSeconds: 18_000),
+                QuotaWindow(id: "weekly-604800", label: "Weekly", usedPercent: 19, resetsAt: now.addingTimeInterval(5 * 86_400), periodSeconds: 604_800)
+            ]
+        case .minimax:
+            return [
+                QuotaWindow(id: "session", label: "Session", usedPercent: 24, resetsAt: now.addingTimeInterval(3 * 3600 + 20 * 60), periodSeconds: 18_000),
+                QuotaWindow(id: "weekly", label: "Weekly", usedPercent: 15, resetsAt: now.addingTimeInterval(5 * 86_400), periodSeconds: 604_800)
+            ]
+        case .kimi:
+            return [
+                QuotaWindow(id: "session", label: "Session", usedPercent: 30, resetsAt: now.addingTimeInterval(2 * 3600 + 40 * 60), periodSeconds: 18_000),
+                QuotaWindow(id: "weekly", label: "Weekly", usedPercent: 21, resetsAt: now.addingTimeInterval(4 * 86_400), periodSeconds: 604_800)
+            ]
+        case .ollama:
+            return [
+                QuotaWindow(id: "session", label: "Session", usedPercent: 19, resetsAt: now.addingTimeInterval(3 * 3600), periodSeconds: 18_000),
+                QuotaWindow(id: "weekly", label: "Weekly", usedPercent: 26, resetsAt: now.addingTimeInterval(4 * 86_400), periodSeconds: 604_800)
+            ]
         }
     }
 
@@ -475,8 +572,19 @@ public final class DemoBalanceFetcher: BalanceFetching, @unchecked Sendable {
         switch provider {
         case .chatgpt: return "Plus"
         case .claude: return "Pro"
+        case .antigravity: return "AI Pro"
         case .cursor: return "Pro"
         case .copilot: return "Pro"
+        case .gemini: return "Standard"
+        case .grok: return "SuperGrok"
+        case .opencode: return "Go"
+        case .amp: return "Megawatt"
+        case .devin: return "Core"
+        case .kiro: return "Pro"
+        case .zai: return "GLM Pro"
+        case .minimax: return "Coding Plan"
+        case .kimi: return "Allegro"
+        case .ollama: return "Pro"
         }
     }
 

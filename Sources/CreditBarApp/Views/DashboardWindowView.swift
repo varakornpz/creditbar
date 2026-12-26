@@ -389,7 +389,7 @@ struct DashboardWindowView: View {
                 Button {
                     store.requestAddAccount(NewAccountDraftRequest(kind: .subscription, subscriptionProvider: .chatgpt))
                 } label: {
-                    Label("Connect ChatGPT, Claude, or Cursor", systemImage: "plus")
+                    Label("Connect ChatGPT, Claude, or Antigravity", systemImage: "plus")
                         .font(.caption.weight(.medium))
                 }
                 .buttonStyle(.link)
@@ -513,26 +513,28 @@ struct DashboardWindowView: View {
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 6) {
-                ForEach(store.unconnectedDetectedSubscriptions) { detected in
-                    Button {
-                        store.connectDetectedSubscription(detected)
-                    } label: {
-                        HStack(spacing: 5) {
-                            ProviderMarkView(
-                                presetID: detected.provider.presetID,
-                                iconName: detected.provider.iconName,
-                                fallbackSymbol: detected.provider.iconSymbol,
-                                size: 12,
-                                inset: 0.04,
-                                tint: CreditBarTheme.iconInk
-                            )
-                            Text("Connect \(detected.provider.displayName)")
-                                .font(.caption.weight(.medium))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(store.unconnectedDetectedSubscriptions) { detected in
+                        Button {
+                            store.connectDetectedSubscription(detected)
+                        } label: {
+                            HStack(spacing: 5) {
+                                ProviderMarkView(
+                                    presetID: detected.provider.presetID,
+                                    iconName: detected.provider.iconName,
+                                    fallbackSymbol: detected.provider.iconSymbol,
+                                    size: 12,
+                                    inset: 0.04,
+                                    tint: CreditBarTheme.iconInk
+                                )
+                                Text("Connect \(detected.provider.compactName)")
+                                    .font(.caption.weight(.medium))
+                            }
                         }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
                 }
             }
         }
@@ -657,11 +659,11 @@ struct DashboardWindowView: View {
             VStack(spacing: 6) {
                 Text("Track AI Subscriptions & API Credits")
                     .font(.title2.weight(.semibold))
-                Text("Connect ChatGPT, Claude, Cursor, or GitHub Copilot alongside prepaid APIs like OpenUncensored, OpenRouter, and DeepSeek.")
+                Text("Connect ChatGPT, Claude, Antigravity, Cursor, Copilot, Gemini, Grok, and 8 more AI subscriptions alongside prepaid APIs.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                    .frame(maxWidth: 460)
+                    .frame(maxWidth: 480)
             }
 
             if !store.detectedLocalSubscriptions.isEmpty {
@@ -699,6 +701,7 @@ struct DashboardWindowView: View {
                 HStack(spacing: 8) {
                     quickStartSubscriptionChip(.chatgpt)
                     quickStartSubscriptionChip(.claude)
+                    quickStartSubscriptionChip(.antigravity)
                     quickStartSubscriptionChip(.cursor)
                     quickStartSubscriptionChip(.copilot)
                 }
@@ -1022,6 +1025,11 @@ private struct DashboardSubscriptionCard: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                    .lineLimit(1)
+            } else if let count = snapshot?.quotaWindows?.count, count > 2 {
+                Text("+\(count - 2) more quota window\(count - 2 == 1 ? "" : "s")")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
                     .lineLimit(1)
             }
 

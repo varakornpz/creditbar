@@ -45,7 +45,7 @@ struct MenuBarPopoverView: View {
                     .foregroundStyle(.secondary)
                 Text("No providers yet")
                     .font(.subheadline.weight(.medium))
-                Text("Connect ChatGPT, Claude, Cursor, Copilot, or prepaid APIs like OpenUncensored and OpenRouter.")
+                Text("Connect ChatGPT, Claude, Antigravity, Cursor, and 11+ more subscriptions — or prepaid APIs like OpenUncensored and OpenRouter.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -291,9 +291,16 @@ private struct MenuBarSubscriptionRow: View {
 
     private func shortWindowTag(_ window: QuotaWindow) -> String {
         switch window.label.lowercased() {
-        case "weekly": return "7d"
-        case "session": return "5h"
+        case "weekly", "gemini weekly", "claude / 3p weekly", "argon weekly": return "7d"
+        case "session", "gemini 5h": return "5h"
+        case "claude / 3p 5h": return "3P"
+        case "daily": return "24h"
         case "monthly", "plan usage": return "Mo"
+        case "gemini flash": return "Flash"
+        case "flash lite": return "Lite"
+        case "agent usage": return "Agent"
+        case "orb hours": return "Orb"
+        case "web searches": return "Web"
         default: return window.label
         }
     }
