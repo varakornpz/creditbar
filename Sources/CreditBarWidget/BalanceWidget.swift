@@ -21,15 +21,29 @@ struct WidgetAccountItem: Identifiable {
 
     // Subscription metrics
     let planName: String?
-    let primaryWindowLabel: String?
-    let primaryRemainingPercent: Double?
-    let primaryResetsAt: Date?
-    let secondaryRemainingPercent: Double?
+    let quotaWindows: [QuotaWindow]
 
     let status: SnapshotStatus?
     let isPinned: Bool
 
     var isSubscription: Bool { kind == .subscription }
+
+    var primaryQuotaWindow: QuotaWindow? { quotaWindows.first }
+
+    var secondaryQuotaWindow: QuotaWindow? {
+        guard quotaWindows.count >= 2 else { return nil }
+        return quotaWindows.dropFirst().first(where: {
+            $0.periodSeconds == 604_800 || $0.label.localizedCaseInsensitiveContains("weekly")
+        }) ?? quotaWindows[1]
+    }
+
+    var displayQuotaWindows: [QuotaWindow] {
+        guard let first = primaryQuotaWindow else { return [] }
+        if let second = secondaryQuotaWindow {
+            return [first, second]
+        }
+        return [first]
+    }
 
     var deepLinkURL: URL {
         URL(string: "creditbar://account/\(id.uuidString)") ?? URL(string: "creditbar://dashboard")!
@@ -43,7 +57,7 @@ struct WidgetAccountItem: Identifiable {
 
     var gaugeFraction: Double? {
         if isSubscription {
-            guard let pct = primaryRemainingPercent else { return nil }
+            guard let pct = primaryQuotaWindow?.remainingPercent else { return nil }
             return min(max(pct / 100.0, 0), 1)
         }
         guard let remaining, let ceiling = ceilingAmount, ceiling > 0 else { return nil }
@@ -52,21 +66,32 @@ struct WidgetAccountItem: Identifiable {
 
     var compactValueText: String {
         if isSubscription {
-            return BalanceFormatter.formatPercent(primaryRemainingPercent)
+            if let first = primaryQuotaWindow, let second = secondaryQuotaWindow {
+                return "\(BalanceFormatter.formatPercent(first.remainingPercent))·\(BalanceFormatter.formatPercent(second.remainingPercent))"
+            }
+            return BalanceFormatter.formatPercent(primaryQuotaWindow?.remainingPercent)
         }
         return BalanceFormatter.format(remaining, currency: currency, compact: true)
     }
 
     var fullValueText: String {
         if isSubscription {
-            return BalanceFormatter.formatPercent(primaryRemainingPercent)
+            if let first = primaryQuotaWindow, let second = secondaryQuotaWindow {
+                let firstTag = first.compactTag
+                let secondTag = second.compactTag == firstTag ? second.label : second.compactTag
+                return "\(firstTag) \(BalanceFormatter.formatPercent(first.remainingPercent)) · \(secondTag) \(BalanceFormatter.formatPercent(second.remainingPercent))"
+            }
+            return BalanceFormatter.formatPercent(primaryQuotaWindow?.remainingPercent)
         }
         return BalanceFormatter.format(remaining, currency: currency)
     }
 
     var inlineHintText: String? {
         if isSubscription {
-            if let reset = BalanceFormatter.compactResetCountdown(until: primaryResetsAt) {
+            if secondaryQuotaWindow != nil {
+                return nil
+            }
+            if let reset = BalanceFormatter.compactResetCountdown(until: primaryQuotaWindow?.resetsAt) {
                 return "resets \(reset)"
             }
             return planName
@@ -107,10 +132,10 @@ struct BalanceWidgetEntry: TimelineEntry {
                 daysRemaining: nil,
                 currency: "USD",
                 planName: "Plus",
-                primaryWindowLabel: "Session",
-                primaryRemainingPercent: 76,
-                primaryResetsAt: Date().addingTimeInterval(3 * 3600 + 18 * 60),
-                secondaryRemainingPercent: 62,
+                quotaWindows: [
+                    QuotaWindow(id: "session", label: "Session", usedPercent: 24, resetsAt: Date().addingTimeInterval(3 * 3600 + 18 * 60), periodSeconds: 18_000),
+                    QuotaWindow(id: "weekly", label: "Weekly", usedPercent: 38, resetsAt: Date().addingTimeInterval(5 * 86_400), periodSeconds: 604_800)
+                ],
                 status: .ok,
                 isPinned: true
             ),
@@ -129,10 +154,10 @@ struct BalanceWidgetEntry: TimelineEntry {
                 daysRemaining: nil,
                 currency: "USD",
                 planName: "Pro",
-                primaryWindowLabel: "Session",
-                primaryRemainingPercent: 42,
-                primaryResetsAt: Date().addingTimeInterval(1 * 3600 + 42 * 60),
-                secondaryRemainingPercent: 78,
+                quotaWindows: [
+                    QuotaWindow(id: "session", label: "Session", usedPercent: 58, resetsAt: Date().addingTimeInterval(1 * 3600 + 42 * 60), periodSeconds: 18_000),
+                    QuotaWindow(id: "weekly", label: "Weekly", usedPercent: 22, resetsAt: Date().addingTimeInterval(4 * 86_400), periodSeconds: 604_800)
+                ],
                 status: .ok,
                 isPinned: true
             ),
@@ -151,10 +176,10 @@ struct BalanceWidgetEntry: TimelineEntry {
                 daysRemaining: nil,
                 currency: "USD",
                 planName: "AI Pro",
-                primaryWindowLabel: "Gemini 5h",
-                primaryRemainingPercent: 84,
-                primaryResetsAt: Date().addingTimeInterval(2 * 3600 + 50 * 60),
-                secondaryRemainingPercent: 68,
+                quotaWindows: [
+                    QuotaWindow(id: "gemini-5h", label: "Gemini 5h", usedPercent: 16, resetsAt: Date().addingTimeInterval(2 * 3600 + 50 * 60), periodSeconds: 18_000),
+                    QuotaWindow(id: "gemini-weekly", label: "Gemini Weekly", usedPercent: 32, resetsAt: Date().addingTimeInterval(5 * 86_400), periodSeconds: 604_800)
+                ],
                 status: .ok,
                 isPinned: true
             ),
@@ -173,10 +198,7 @@ struct BalanceWidgetEntry: TimelineEntry {
                 daysRemaining: 32,
                 currency: "USD",
                 planName: nil,
-                primaryWindowLabel: nil,
-                primaryRemainingPercent: nil,
-                primaryResetsAt: nil,
-                secondaryRemainingPercent: nil,
+                quotaWindows: [],
                 status: .ok,
                 isPinned: false
             ),
@@ -195,10 +217,7 @@ struct BalanceWidgetEntry: TimelineEntry {
                 daysRemaining: 13,
                 currency: "USD",
                 planName: nil,
-                primaryWindowLabel: nil,
-                primaryRemainingPercent: nil,
-                primaryResetsAt: nil,
-                secondaryRemainingPercent: nil,
+                quotaWindows: [],
                 status: .ok,
                 isPinned: true
             ),
@@ -217,10 +236,7 @@ struct BalanceWidgetEntry: TimelineEntry {
                 daysRemaining: 2,
                 currency: "USD",
                 planName: nil,
-                primaryWindowLabel: nil,
-                primaryRemainingPercent: nil,
-                primaryResetsAt: nil,
-                secondaryRemainingPercent: nil,
+                quotaWindows: [],
                 status: .lowBalance,
                 isPinned: false
             )
@@ -289,10 +305,7 @@ struct BalanceTimelineProvider: TimelineProvider {
                 daysRemaining: runway,
                 currency: snap?.currency ?? account.defaultCurrency,
                 planName: snap?.planName,
-                primaryWindowLabel: snap?.primaryQuotaWindow?.label,
-                primaryRemainingPercent: snap?.primaryQuotaWindow?.remainingPercent,
-                primaryResetsAt: snap?.primaryQuotaWindow?.resetsAt,
-                secondaryRemainingPercent: snap?.secondaryQuotaWindow?.remainingPercent,
+                quotaWindows: snap?.quotaWindows ?? [],
                 status: snap?.status,
                 isPinned: account.isPinnedToMenuBar
             )
@@ -389,10 +402,11 @@ struct BalanceWidgetEntryView: View {
                 }
                 Spacer()
             } else if entry.items.count <= 5 {
-                VStack(spacing: 8) {
+                let expandedMeters = entry.items.count <= 2
+                VStack(spacing: expandedMeters ? 10 : 8) {
                     ForEach(entry.items.prefix(5)) { item in
                         Link(destination: item.deepLinkURL) {
-                            widgetAccountRow(item, showSubline: true)
+                            widgetAccountRow(item, showSubline: true, expandedMeters: expandedMeters)
                         }
                         .tint(Color(nsColor: .labelColor))
                         .foregroundStyle(Color(nsColor: .labelColor))
@@ -437,10 +451,14 @@ struct BalanceWidgetEntryView: View {
                 .frame(maxWidth: .infinity)
                 Spacer()
             } else {
-                VStack(spacing: 9) {
-                    ForEach(entry.items.prefix(10)) { item in
+                let visible = Array(entry.items.prefix(10))
+                let subCount = visible.filter { $0.isSubscription && $0.displayQuotaWindows.count >= 2 }.count
+                let compactCount = visible.count - subCount
+                let expandedMeters = visible.count <= 6 && (subCount * 56 + compactCount * 30 + max(0, visible.count - 1) * 9) <= 322
+                VStack(spacing: expandedMeters ? 9 : 9) {
+                    ForEach(visible) { item in
                         Link(destination: item.deepLinkURL) {
-                            widgetAccountRow(item, showSubline: true)
+                            widgetAccountRow(item, showSubline: true, expandedMeters: expandedMeters)
                         }
                         .tint(Color(nsColor: .labelColor))
                         .foregroundStyle(Color(nsColor: .labelColor))
@@ -499,11 +517,16 @@ struct BalanceWidgetEntryView: View {
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(Color(nsColor: .labelColor))
                 .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
     }
 
-    private func widgetAccountRow(_ item: WidgetAccountItem, showSubline: Bool) -> some View {
-        VStack(spacing: 4) {
+    private func widgetAccountRow(_ item: WidgetAccountItem, showSubline: Bool, expandedMeters: Bool = false) -> some View {
+        let windows = item.displayQuotaWindows
+        let showStackedMeters = showSubline && expandedMeters && item.isSubscription && windows.count >= 2
+
+        return VStack(spacing: showStackedMeters ? 5 : 4) {
             HStack(spacing: 7) {
                 ProviderMarkView(
                     presetID: item.presetID,
@@ -528,38 +551,91 @@ struct BalanceWidgetEntryView: View {
 
                 Spacer(minLength: 6)
 
-                if showSubline, let hint = item.inlineHintText {
-                    Text(hint)
-                        .font(.system(size: 10))
-                        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                if !showStackedMeters {
+                    if showSubline, let hint = item.inlineHintText {
+                        Text(hint)
+                            .font(.system(size: 10))
+                            .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+
+                    if item.status != .ok {
+                        Circle()
+                            .fill(statusColor(item.status))
+                            .frame(width: 5, height: 5)
+                    }
+
+                    Text(item.fullValueText)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color(nsColor: .labelColor))
                         .monospacedDigit()
                         .lineLimit(1)
-                }
-
-                if item.status != .ok {
+                } else if item.status != .ok {
                     Circle()
                         .fill(statusColor(item.status))
                         .frame(width: 5, height: 5)
                 }
-
-                Text(item.fullValueText)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color(nsColor: .labelColor))
-                    .monospacedDigit()
             }
 
-            if showSubline, let fraction = item.gaugeFraction {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(0.08))
-                        Capsule()
-                            .fill(gaugeColor(item.status))
-                            .frame(width: max(3, geo.size.width * fraction))
+            if showStackedMeters {
+                VStack(spacing: 4) {
+                    ForEach(windows) { window in
+                        VStack(spacing: 2.5) {
+                            HStack(spacing: 4) {
+                                Text(window.displayTitle)
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                                    .lineLimit(1)
+                                if let reset = BalanceFormatter.compactResetCountdown(until: window.resetsAt) {
+                                    Text("· \(reset)")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(Color(nsColor: .tertiaryLabelColor))
+                                        .monospacedDigit()
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                                Text(BalanceFormatter.formatPercent(window.remainingPercent))
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(Color(nsColor: .labelColor))
+                                    .monospacedDigit()
+                            }
+                            widgetProgressBar(fraction: window.remainingFraction, color: quotaGaugeColor(window.remainingPercent))
+                        }
                     }
                 }
-                .frame(height: 2.5)
+            } else if showSubline && item.isSubscription && windows.count >= 2 {
+                HStack(spacing: 5) {
+                    ForEach(windows) { window in
+                        widgetProgressBar(fraction: window.remainingFraction, color: quotaGaugeColor(window.remainingPercent))
+                    }
+                }
+            } else if showSubline, let fraction = item.gaugeFraction {
+                widgetProgressBar(fraction: fraction, color: gaugeColor(item.status))
             }
         }
+    }
+
+    private func widgetProgressBar(fraction: Double, color: Color) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.08))
+                Capsule()
+                    .fill(color)
+                    .frame(width: max(3, geo.size.width * fraction))
+            }
+        }
+        .frame(height: 2.5)
+    }
+
+    private func quotaGaugeColor(_ remainingPercent: Double) -> Color {
+        if remainingPercent <= 0.5 {
+            return Color(nsColor: .systemRed)
+        }
+        if remainingPercent <= 15.0 {
+            return Color(nsColor: .systemOrange)
+        }
+        return Color.primary.opacity(0.42)
     }
 
     private func gaugeColor(_ status: SnapshotStatus?) -> Color {

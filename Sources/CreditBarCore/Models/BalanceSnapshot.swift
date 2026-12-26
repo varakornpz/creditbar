@@ -125,6 +125,21 @@ public struct BalanceSnapshot: Codable, Identifiable, Hashable, Sendable {
         quotaWindows?.map(\.remainingPercent).min()
     }
 
+    /// Compact readout for the macOS top Menu Bar showing both primary (e.g. 5h) and secondary (e.g. 7d) windows.
+    public func compactMenuBarQuotaSummary() -> String? {
+        guard let windows = quotaWindows, !windows.isEmpty else { return nil }
+        guard windows.count >= 2 else {
+            return BalanceFormatter.formatPercent(windows[0].remainingPercent)
+        }
+        let first = windows[0]
+        let second = windows.dropFirst().first(where: {
+            $0.periodSeconds == 604_800 || $0.label.localizedCaseInsensitiveContains("weekly")
+        }) ?? windows[1]
+        let firstTag = first.compactTag
+        let secondTag = second.compactTag == firstTag ? second.label : second.compactTag
+        return "\(firstTag) \(BalanceFormatter.formatPercent(first.remainingPercent)) · \(secondTag) \(BalanceFormatter.formatPercent(second.remainingPercent))"
+    }
+
     public var isHealthy: Bool {
         status == .ok
     }

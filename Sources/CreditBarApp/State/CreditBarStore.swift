@@ -142,15 +142,16 @@ final class CreditBarStore {
             if let primary = totalsByCurrency.first {
                 return BalanceFormatter.format(primary.total, currency: primary.currency, compact: true)
             }
-            if let tight = tightestSubscription {
-                return BalanceFormatter.formatPercent(tight.window.remainingPercent)
+            if let tight = tightestSubscription,
+               let summary = snapshots[tight.account.id]?.compactMenuBarQuotaSummary() {
+                return summary
             }
             return ""
         case .pinnedAccount:
             if let pinned = sortedAccounts.first(where: { $0.isPinnedToMenuBar && $0.isEnabled }),
                let snap = snapshots[pinned.id] {
-                if pinned.isSubscription, let primaryWin = snap.primaryQuotaWindow {
-                    return BalanceFormatter.formatPercent(primaryWin.remainingPercent)
+                if pinned.isSubscription, let summary = snap.compactMenuBarQuotaSummary() {
+                    return summary
                 }
                 if let rem = snap.remaining {
                     return BalanceFormatter.format(rem, currency: snap.currency, compact: true)
@@ -158,6 +159,10 @@ final class CreditBarStore {
             }
             if let primary = totalsByCurrency.first {
                 return BalanceFormatter.format(primary.total, currency: primary.currency, compact: true)
+            }
+            if let firstSub = subscriptionAccounts.first(where: \.isEnabled),
+               let summary = snapshots[firstSub.id]?.compactMenuBarQuotaSummary() {
+                return summary
             }
             return ""
         case .lowestBalance:
@@ -169,8 +174,9 @@ final class CreditBarStore {
             if let lowest {
                 return BalanceFormatter.format(lowest.remaining, currency: lowest.currency, compact: true)
             }
-            if let tight = tightestSubscription {
-                return BalanceFormatter.formatPercent(tight.window.remainingPercent)
+            if let tight = tightestSubscription,
+               let summary = snapshots[tight.account.id]?.compactMenuBarQuotaSummary() {
+                return summary
             }
             return ""
         }

@@ -979,7 +979,7 @@ private struct DashboardSubscriptionCard: View {
                     ForEach(windows.prefix(2)) { window in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(alignment: .firstTextBaseline) {
-                                Text(window.label)
+                                Text(window.displayTitle)
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(.secondary)
                                 if let reset = BalanceFormatter.compactResetCountdown(until: window.resetsAt) {

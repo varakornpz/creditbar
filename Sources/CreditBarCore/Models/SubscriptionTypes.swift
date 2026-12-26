@@ -404,4 +404,69 @@ public struct QuotaWindow: Codable, Identifiable, Hashable, Sendable {
     public var usedFraction: Double {
         min(max(usedPercent / 100.0, 0.0), 1.0)
     }
+
+    /// Clear window label for meters and popovers, always calling out 5h vs Weekly explicitly.
+    public var displayTitle: String {
+        let lower = label.lowercased()
+        if lower == "session" {
+            if let seconds = periodSeconds, seconds >= 3600, seconds < 86_400 {
+                let hours = max(1, Int((Double(seconds) / 3600.0).rounded()))
+                return "\(hours)h Session"
+            }
+            return "5h Session"
+        }
+        if lower == "weekly" {
+            return "Weekly"
+        }
+        return label
+    }
+
+    /// Ultra-compact badge for the macOS top Menu Bar and dense widget rows (e.g. "5h", "7d").
+    public var compactTag: String {
+        switch label.lowercased() {
+        case "session":
+            if let seconds = periodSeconds, seconds >= 3600, seconds < 86_400 {
+                let hours = max(1, Int((Double(seconds) / 3600.0).rounded()))
+                return "\(hours)h"
+            }
+            return "5h"
+        case "weekly", "gemini weekly", "argon weekly":
+            return "7d"
+        case "gemini 5h":
+            return "5h"
+        case "claude / 3p 5h":
+            return "3P 5h"
+        case "claude / 3p weekly":
+            return "3P 7d"
+        case "daily":
+            return "24h"
+        case "monthly", "plan usage":
+            return "Mo"
+        case "gemini pro":
+            return "Pro"
+        case "gemini flash":
+            return "Flash"
+        case "flash lite":
+            return "Lite"
+        case "agent usage":
+            return "Agent"
+        case "orb hours":
+            return "Orb"
+        case "web searches":
+            return "Web"
+        case "premium":
+            return "Prem"
+        case "sonnet":
+            return "Sonnet"
+        default:
+            if let seconds = periodSeconds {
+                if seconds == 604_800 { return "7d" }
+                if seconds == 86_400 { return "24h" }
+                if seconds >= 3600, seconds < 86_400 {
+                    return "\(max(1, seconds / 3600))h"
+                }
+            }
+            return label
+        }
+    }
 }

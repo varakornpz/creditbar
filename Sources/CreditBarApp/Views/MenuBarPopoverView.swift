@@ -15,7 +15,9 @@ struct MenuBarPopoverView: View {
 
     private var resolvedListHeight: CGFloat {
         guard listContentHeight > 0 else {
-            return min(CGFloat(store.sortedAccounts.count) * 56 + 24, maxListHeight)
+            let estimatedSubHeight = CGFloat(store.subscriptionAccounts.count) * 92
+            let estimatedAPIHeight = CGFloat(store.apiCreditAccounts.count) * 58
+            return min(estimatedSubHeight + estimatedAPIHeight + 24, maxListHeight)
         }
         return min(listContentHeight, maxListHeight)
     }
@@ -107,7 +109,7 @@ struct MenuBarPopoverView: View {
                         if hasBothKinds {
                             sectionMicroLabel("Subscriptions")
                         }
-                        ForEach(store.subscriptionAccounts) { account in
+                        ForEach(Array(store.subscriptionAccounts.enumerated()), id: \.element.id) { index, account in
                             MenuBarSubscriptionRow(
                                 account: account,
                                 snapshot: store.snapshots[account.id],
@@ -130,6 +132,12 @@ struct MenuBarPopoverView: View {
                                     store.deleteAccount(id: account.id)
                                 }
                             )
+                            if index < store.subscriptionAccounts.count - 1 {
+                                Divider()
+                                    .opacity(0.45)
+                                    .padding(.leading, 38)
+                                    .padding(.trailing, 10)
+                            }
                         }
                     }
 
@@ -330,126 +338,162 @@ private struct MenuBarSubscriptionRow: View {
 
     @State private var isHovered = false
 
-    private var primaryWindow: QuotaWindow? {
-        snapshot?.primaryQuotaWindow
+    private var lowThreshold: Double {
+        account.lowBalanceThreshold ?? 15.0
     }
 
-    private var secondaryWindow: QuotaWindow? {
-        snapshot?.secondaryQuotaWindow
+    private var visibleWindows: [QuotaWindow] {
+        Array((snapshot?.quotaWindows ?? []).prefix(4))
     }
 
-    private var subtitleText: String {
-        if let error = snapshot?.errorMessage, snapshot?.isError == true {
-            return error
-        }
-        if let primary = primaryWindow {
-            if let reset = BalanceFormatter.compactResetCountdown(until: primary.resetsAt) {
-                return "\(primary.label) · resets \(reset)"
-            }
-            return primary.label
-        }
-        return account.hostDisplay
+    private var hiddenWindowCount: Int {
+        max(0, (snapshot?.quotaWindows?.count ?? 0) - visibleWindows.count)
     }
 
-    private func shortWindowTag(_ window: QuotaWindow) -> String {
-        switch window.label.lowercased() {
-        case "weekly", "gemini weekly", "claude / 3p weekly", "argon weekly": return "7d"
-        case "session", "gemini 5h": return "5h"
-        case "claude / 3p 5h": return "3P"
-        case "daily": return "24h"
-        case "monthly", "plan usage": return "Mo"
-        case "gemini flash": return "Flash"
-        case "flash lite": return "Lite"
-        case "agent usage": return "Agent"
-        case "orb hours": return "Orb"
-        case "web searches": return "Web"
-        default: return window.label
+    private func percentInk(for window: QuotaWindow) -> Color {
+        if window.remainingPercent <= 0.5 {
+            return CreditBarTheme.danger
         }
+        if window.remainingPercent <= lowThreshold {
+            return CreditBarTheme.warning
+        }
+        return .primary
     }
 
     var body: some View {
         Button(action: onSelect) {
-            VStack(spacing: 6) {
-                HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 8) {
                     ProviderMarkView(
                         account: account,
-                        size: 17,
+                        size: 16,
                         inset: 0.04,
                         tint: CreditBarTheme.iconInk
                     )
-                    .frame(width: 22, height: 22)
+                    .frame(width: 20, height: 20)
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 5) {
-                            Text(account.displayName)
-                                .font(.system(size: 13, weight: .medium))
-                                .lineLimit(1)
-                            if let plan = snapshot?.planName, !plan.isEmpty {
-                                Text(plan)
-                                    .font(.system(size: 9.5, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(Capsule().fill(Color.primary.opacity(0.06)))
-                            }
-                            if account.isPinnedToMenuBar {
-                                Image(systemName: "pin.fill")
-                                    .font(.system(size: 8))
-                                    .foregroundStyle(.secondary)
-                            }
+                    HStack(spacing: 5) {
+                        Text(account.displayName)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                        if let plan = snapshot?.planName, !plan.isEmpty {
+                            Text(plan)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.primary.opacity(0.06)))
                         }
-
-                        HStack(spacing: 5) {
-                            StatusDot(status: snapshot?.status, size: 6)
-                            Text(subtitleText)
-                                .font(.caption2)
-                                .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .secondary)
-                                .lineLimit(1)
+                        if account.isPinnedToMenuBar {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 8))
+                                .foregroundStyle(.secondary)
                         }
                     }
 
-                    Spacer(minLength: 8)
+                    Spacer(minLength: 6)
 
                     if isRefreshing {
                         ProgressView()
                             .controlSize(.small)
-                    } else if let primary = primaryWindow {
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(BalanceFormatter.formatPercent(primary.remainingPercent))
-                                .font(.system(size: 13, weight: .semibold))
-                                .monospacedDigit()
-                            if let secondary = secondaryWindow {
-                                Text("\(shortWindowTag(secondary)) \(BalanceFormatter.formatPercent(secondary.remainingPercent))")
+                    } else {
+                        HStack(spacing: 5) {
+                            StatusDot(status: snapshot?.status, size: 6)
+                            if snapshot?.isError == true {
+                                Text("Error")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(CreditBarTheme.danger)
+                            } else if let email = account.accountEmail, !email.isEmpty {
+                                Text(email)
                                     .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .layoutPriority(-1)
                             }
                         }
-                    } else {
-                        Text(snapshot?.isError == true ? "!" : "—")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .secondary)
                     }
                 }
 
-                if let primary = primaryWindow {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(Color.primary.opacity(0.08))
-                            Capsule()
-                                .fill(CreditBarTheme.quotaGaugeColor(
-                                    remainingPercent: primary.remainingPercent,
-                                    lowThreshold: account.lowBalanceThreshold ?? 15.0
-                                ))
-                                .frame(width: max(3, geo.size.width * primary.remainingFraction))
+                if !visibleWindows.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(visibleWindows) { window in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                    Text(window.displayTitle)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+
+                                    if let reset = BalanceFormatter.compactResetCountdown(until: window.resetsAt) {
+                                        Text("· resets \(reset)")
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(.tertiary)
+                                            .monospacedDigit()
+                                            .lineLimit(1)
+                                    } else if let detail = window.detailText, !detail.isEmpty {
+                                        Text("· \(detail)")
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(.tertiary)
+                                            .monospacedDigit()
+                                            .lineLimit(1)
+                                    }
+
+                                    Spacer(minLength: 6)
+
+                                    Text(BalanceFormatter.formatPercent(window.remainingPercent))
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(percentInk(for: window))
+                                        .monospacedDigit()
+                                }
+
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule()
+                                            .fill(Color.primary.opacity(0.08))
+                                        Capsule()
+                                            .fill(CreditBarTheme.quotaGaugeColor(
+                                                remainingPercent: window.remainingPercent,
+                                                lowThreshold: lowThreshold
+                                            ))
+                                            .frame(width: max(3, geo.size.width * window.remainingFraction))
+                                    }
+                                }
+                                .frame(height: 3.5)
+                            }
+                        }
+
+                        if hiddenWindowCount > 0 {
+                            Text("+\(hiddenWindowCount) more in Dashboard")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.tertiary)
                         }
                     }
-                    .frame(height: 2.5)
+                    .padding(.leading, 28)
+                } else if snapshot?.isError == true {
+                    Text(snapshot?.errorMessage ?? "Unable to fetch quota")
+                        .font(.caption2)
+                        .foregroundStyle(CreditBarTheme.danger)
+                        .lineLimit(2)
+                        .padding(.leading, 28)
+                } else {
+                    Text("Waiting for first sync…")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 28)
+                }
+
+                if let extra = snapshot?.extraSpendText, !extra.isEmpty {
+                    Text(extra)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .padding(.leading, 28)
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.vertical, 8)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(isHovered ? Color.primary.opacity(0.055) : Color.clear)

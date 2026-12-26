@@ -662,4 +662,43 @@ struct SubscriptionTests {
         )
         #expect(secondAPIKey?.severity == .sameProvider)
     }
+
+    @Test("Formats 5h and Weekly quota labels and dual menu bar summary")
+    func formatsQuotaDisplayAndMenuBarSummary() {
+        let now = Date()
+        let session = QuotaWindow(id: "session", label: "Session", usedPercent: 9, resetsAt: now.addingTimeInterval(3600), periodSeconds: 18_000)
+        let weekly = QuotaWindow(id: "weekly", label: "Weekly", usedPercent: 15, resetsAt: now.addingTimeInterval(5 * 86_400), periodSeconds: 604_800)
+
+        #expect(session.displayTitle == "5h Session")
+        #expect(session.compactTag == "5h")
+        #expect(weekly.displayTitle == "Weekly")
+        #expect(weekly.compactTag == "7d")
+
+        let dualSnap = BalanceSnapshot(
+            accountID: UUID(),
+            status: .ok,
+            planName: "Plus",
+            quotaWindows: [session, weekly]
+        )
+        #expect(dualSnap.compactMenuBarQuotaSummary() == "5h 91% · 7d 85%")
+
+        let singleSnap = BalanceSnapshot(
+            accountID: UUID(),
+            status: .ok,
+            planName: "Pro",
+            quotaWindows: [QuotaWindow(id: "monthly", label: "Monthly", usedPercent: 36, periodSeconds: 2_592_000)]
+        )
+        #expect(singleSnap.compactMenuBarQuotaSummary() == "64%")
+
+        let agySnap = BalanceSnapshot(
+            accountID: UUID(),
+            status: .ok,
+            quotaWindows: [
+                QuotaWindow(id: "gemini-5h", label: "Gemini 5h", usedPercent: 0, periodSeconds: 18_000),
+                QuotaWindow(id: "gemini-weekly", label: "Gemini Weekly", usedPercent: 12, periodSeconds: 604_800),
+                QuotaWindow(id: "3p-5h", label: "Claude / 3P 5h", usedPercent: 35, periodSeconds: 18_000)
+            ]
+        )
+        #expect(agySnap.compactMenuBarQuotaSummary() == "5h 100% · 7d 88%")
+    }
 }
