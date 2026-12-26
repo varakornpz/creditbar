@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="squircle-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#272930"/>
+      <stop offset="100%" stop-color="#121316"/>
+    </linearGradient>
+    <linearGradient id="squircle-rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+    </linearGradient>
+    <linearGradient id="card-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#212329"/>
+      <stop offset="100%" stop-color="#181A1F"/>
+    </linearGradient>
+    <clipPath id="card-clip">
+      <rect x="216" y="306" width="592" height="412" rx="80"/>
+    </clipPath>
+  </defs>
+
+  <!-- Apple macOS HIG Squircle (824x824 centered inside 1024x1024 canvas) -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#squircle-bg)"/>
+  <rect x="106" y="106" width="812" height="812" rx="180" fill="none" stroke="url(#squircle-rim)" stroke-width="12"/>
+
+  <!-- Prompt Credit Card (A9) -->
+  <rect x="216" y="306" width="592" height="412" rx="80" fill="url(#card-bg)"/>
+  <rect x="216" y="388" width="592" height="54" fill="#FFFFFF" fill-opacity="0.14" clip-path="url(#card-clip)"/>
+  <rect x="216" y="306" width="592" height="412" rx="80" fill="none" stroke="#FFFFFF" stroke-opacity="0.24" stroke-width="14"/>
+
+  <!-- Developer prompt chevron > + cursor bar -->
+  <path
+    d="M308 512 L374 566 L308 620"
+    fill="none"
+    stroke="#F5F5F7"
+    stroke-width="29"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <rect x="414" y="594" width="110" height="29" rx="14.5" fill="#F5F5F7" fill-opacity="0.78"/>
+
+  <!-- Crisp 4-point AI spark -->
+  <path
+    d="M674 494 C681 527 694 540 727 547 C694 554 681 567 674 600 C667 567 654 554 621 547 C654 540 667 527 674 494 Z"
+    fill="#F5F5F7"
+  />
+</svg>
