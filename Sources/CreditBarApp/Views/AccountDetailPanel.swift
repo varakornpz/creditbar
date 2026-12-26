@@ -17,29 +17,40 @@ struct AccountDetailPanel: View {
     private var preset: ProviderPreset? { store.allPresets.first { $0.id == account.presetID } }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                headerBlock
+        VStack(spacing: 0) {
+            headerBlock
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
 
-                if account.isSubscription {
-                    subscriptionQuotasBlock
-                    subscriptionDetailsBlock
-                } else {
-                    balanceMetricsBlock
-                    historyChartBlock
-                    endpointDetailsBlock
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if account.isSubscription {
+                        subscriptionQuotasBlock
+                        subscriptionDetailsBlock
+                    } else {
+                        balanceMetricsBlock
+                        historyChartBlock
+                        endpointDetailsBlock
+                    }
+
+                    if let raw = snapshot?.rawResponsePreview, !raw.isEmpty {
+                        rawResponseBlock(raw)
+                    }
                 }
-
-                if let raw = snapshot?.rawResponsePreview, !raw.isEmpty {
-                    rawResponseBlock(raw)
-                }
-
-                actionsBlock
+                .padding(16)
+                .suppressAppKitScrollBars()
             }
-            .padding(16)
-            .suppressAppKitScrollBars()
+            .cleanScrollIndicators()
+            .clipped()
+
+            Divider()
+
+            actionsBlock
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
         }
-        .cleanScrollIndicators()
         .background(Color(nsColor: .windowBackgroundColor))
         .confirmationDialog(
             "Remove \(account.displayName)?",
@@ -132,7 +143,7 @@ struct AccountDetailPanel: View {
                     ForEach(windows) { window in
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(alignment: .firstTextBaseline) {
-                                Text(window.label)
+                                Text(window.displayTitle)
                                     .font(.subheadline.weight(.medium))
                                 Spacer()
                                 Text("\(BalanceFormatter.formatPercent(window.remainingPercent)) left")
@@ -146,7 +157,8 @@ struct AccountDetailPanel: View {
                                     Capsule()
                                         .fill(CreditBarTheme.quotaGaugeColor(
                                             remainingPercent: window.remainingPercent,
-                                            lowThreshold: account.lowBalanceThreshold ?? 15.0
+                                            lowThreshold: account.lowBalanceThreshold ?? 15.0,
+                                            style: store.preferences.gaugeColorStyle
                                         ))
                                         .frame(width: max(4, geo.size.width * window.remainingFraction))
                                 }

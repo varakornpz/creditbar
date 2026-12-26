@@ -220,6 +220,8 @@ struct DashboardWindowView: View {
                     } label: {
                         Label("Settings", systemImage: "gearshape")
                             .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
 
                     Spacer()
@@ -299,6 +301,7 @@ struct DashboardWindowView: View {
                     .suppressAppKitScrollBars()
                 }
                 .cleanScrollIndicators()
+                .clipped()
                 .background(Color(nsColor: .windowBackgroundColor))
             }
         }
