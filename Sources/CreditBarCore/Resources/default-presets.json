@@ -22,16 +22,8 @@
       "data.credits",
       "data.remaining"
     ],
-    "totalPaths": [
-      "total_credits",
-      "total",
-      "data.total_credits"
-    ],
-    "usedPaths": [
-      "used",
-      "total_usage",
-      "data.total_usage"
-    ],
+    "totalPaths": [],
+    "usedPaths": [],
     "currencyPaths": [
       "currency",
       "data.currency"
@@ -39,7 +31,7 @@
     "defaultCurrency": "USD",
     "apiKeyPlaceholder": "ou-...",
     "docsURL": "https://openuncensored.com/credits",
-    "notes": "Endpoint and JSONPath are fully editable. Use Test Connection to inspect the live response and fine-tune field mapping if needed."
+    "notes": "Open-ended prepaid wallet (no fixed cap). Set an optional Reference Budget if you want a progress bar, or use Test Connection to inspect the live response."
   },
   {
     "id": "openrouter-credits",

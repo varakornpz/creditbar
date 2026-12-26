@@ -9,6 +9,28 @@ public enum SnapshotStatus: String, Codable, Sendable {
     case parseError
 }
 
+/// Distinguishes between a true ceiling/total returned by the provider's API,
+/// an optional user-defined reference budget, or an open-ended prepaid wallet.
+public enum BalanceCeiling: Equatable, Sendable {
+    case apiTotal(Double)
+    case referenceBudget(Double)
+    case none
+
+    public var amount: Double? {
+        switch self {
+        case .apiTotal(let value), .referenceBudget(let value):
+            return value > 0 ? value : nil
+        case .none:
+            return nil
+        }
+    }
+
+    public var isUserReference: Bool {
+        if case .referenceBudget = self { return true }
+        return false
+    }
+}
+
 /// Latest balance snapshot for a single tracked account.
 public struct BalanceSnapshot: Codable, Identifiable, Hashable, Sendable {
     public var id: UUID { accountID }
@@ -50,10 +72,29 @@ public struct BalanceSnapshot: Codable, Identifiable, Hashable, Sendable {
         self.fetchedAt = fetchedAt
     }
 
-    /// Fraction of credit remaining in [0, 1] when both remaining and total are known.
+    /// Resolves whether a progress gauge should compare against an API-reported total,
+    /// an optional user reference budget, or none (open-ended prepaid wallet).
+    public func ceiling(referenceBudget: Double?) -> BalanceCeiling {
+        if let total, total > 0 {
+            return .apiTotal(total)
+        }
+        if let referenceBudget, referenceBudget > 0 {
+            return .referenceBudget(referenceBudget)
+        }
+        return .none
+    }
+
+    /// Fraction of credit remaining in [0, 1] when an API total or optional user reference budget exists.
+    public func remainingFraction(referenceBudget: Double? = nil) -> Double? {
+        guard let remaining, let ceilingValue = ceiling(referenceBudget: referenceBudget).amount else {
+            return nil
+        }
+        return min(max(remaining / ceilingValue, 0.0), 1.0)
+    }
+
+    /// Convenience property for API-only remaining fraction.
     public var remainingFraction: Double? {
-        guard let remaining, let total, total > 0 else { return nil }
-        return min(max(remaining / total, 0.0), 1.0)
+        remainingFraction(referenceBudget: nil)
     }
 
     public var isHealthy: Bool {

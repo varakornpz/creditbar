@@ -140,6 +140,14 @@ public final class SharedStore: @unchecked Sendable {
         return totalDropped / elapsedDays
     }
 
+    /// Estimates remaining runway in days from current remaining balance and daily burn rate.
+    public static func estimatedDaysRemaining(remaining: Double?, dailyBurnRate: Double?) -> Int? {
+        guard let remaining, remaining > 0, let rate = dailyBurnRate, rate > 0.001 else {
+            return nil
+        }
+        return max(Int((remaining / rate).rounded(.down)), 0)
+    }
+
     public static func resolveDefaultStateURL(fileManager: FileManager = .default) -> URL {
         if let groupContainer = fileManager.containerURL(forSecurityApplicationGroupIdentifier: SharedConstants.appGroupID) {
             return groupContainer.appendingPathComponent(SharedConstants.stateFileName)

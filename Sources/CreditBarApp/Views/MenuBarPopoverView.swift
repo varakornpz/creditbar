@@ -122,6 +122,8 @@ struct MenuBarPopoverView: View {
                         MenuBarAccountRow(
                             account: account,
                             snapshot: store.snapshots[account.id],
+                            burnRate: store.dailyBurnRate(for: account.id),
+                            daysRemaining: store.estimatedDaysRemaining(for: account.id),
                             isRefreshing: store.refreshingAccountIDs.contains(account.id),
                             onSelect: {
                                 store.selectedAccountID = account.id
@@ -181,11 +183,40 @@ struct MenuBarPopoverView: View {
 private struct MenuBarAccountRow: View {
     let account: TrackedAccount
     let snapshot: BalanceSnapshot?
+    let burnRate: Double?
+    let daysRemaining: Int?
     let isRefreshing: Bool
     let onSelect: () -> Void
     let onRefresh: () -> Void
 
     @State private var isHovered = false
+
+    private var currency: String {
+        snapshot?.currency ?? account.defaultCurrency
+    }
+
+    private var ceiling: BalanceCeiling {
+        snapshot?.ceiling(referenceBudget: account.referenceBudget) ?? .none
+    }
+
+    private var gaugeFraction: Double? {
+        snapshot?.remainingFraction(referenceBudget: account.referenceBudget)
+    }
+
+    private var secondaryMetricText: String? {
+        switch ceiling {
+        case .apiTotal(let total):
+            return "of \(BalanceFormatter.format(total, currency: currency, compact: true))"
+        case .referenceBudget(let ref):
+            return "ref \(BalanceFormatter.format(ref, currency: currency, compact: true))"
+        case .none:
+            return BalanceFormatter.paceSummary(
+                dailyBurnRate: burnRate,
+                daysRemaining: daysRemaining,
+                currency: currency
+            )
+        }
+    }
 
     var body: some View {
         Button(action: onSelect) {
@@ -226,12 +257,12 @@ private struct MenuBarAccountRow: View {
                             .controlSize(.small)
                     } else {
                         VStack(alignment: .trailing, spacing: 2) {
-                            Text(BalanceFormatter.format(snapshot?.remaining, currency: snapshot?.currency ?? account.defaultCurrency))
+                            Text(BalanceFormatter.format(snapshot?.remaining, currency: currency))
                                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .primary)
-                            if let total = snapshot?.total {
-                                Text("of \(BalanceFormatter.format(total, currency: snapshot?.currency ?? account.defaultCurrency, compact: true))")
+                            if let secondary = secondaryMetricText {
+                                Text(secondary)
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
@@ -240,7 +271,7 @@ private struct MenuBarAccountRow: View {
                     }
                 }
 
-                if let fraction = snapshot?.remainingFraction {
+                if let fraction = gaugeFraction {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Capsule()

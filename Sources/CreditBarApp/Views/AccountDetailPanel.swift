@@ -100,34 +100,68 @@ struct AccountDetailPanel: View {
                     .foregroundStyle(.secondary)
             }
 
-            if let fraction = snapshot?.remainingFraction {
-                VStack(alignment: .leading, spacing: 4) {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.primary.opacity(0.08))
-                            Capsule()
-                                .fill(CreditBarTheme.color(for: snapshot?.status))
-                                .frame(width: max(4, geo.size.width * fraction))
-                        }
-                    }
-                    .frame(height: 6)
+            let currency = snapshot?.currency ?? account.defaultCurrency
+            let ceiling = snapshot?.ceiling(referenceBudget: account.referenceBudget) ?? .none
 
-                    HStack {
-                        if let used = snapshot?.used {
-                            Text("Used \(BalanceFormatter.format(used, currency: snapshot?.currency ?? account.defaultCurrency))")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
+            switch ceiling {
+            case .apiTotal(let total):
+                if let fraction = snapshot?.remainingFraction(referenceBudget: nil) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.primary.opacity(0.08))
+                                Capsule()
+                                    .fill(CreditBarTheme.color(for: snapshot?.status))
+                                    .frame(width: max(4, geo.size.width * fraction))
+                            }
                         }
-                        Spacer()
-                        if let total = snapshot?.total {
-                            Text("Total \(BalanceFormatter.format(total, currency: snapshot?.currency ?? account.defaultCurrency))")
+                        .frame(height: 6)
+
+                        HStack {
+                            if let used = snapshot?.used {
+                                Text("Used \(BalanceFormatter.format(used, currency: currency))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            Spacer()
+                            Text("Loaded / Limit \(BalanceFormatter.format(total, currency: currency))")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
                         }
                     }
                 }
+            case .referenceBudget(let ref):
+                if let fraction = snapshot?.remainingFraction(referenceBudget: ref) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.primary.opacity(0.08))
+                                Capsule()
+                                    .fill(CreditBarTheme.color(for: snapshot?.status))
+                                    .frame(width: max(4, geo.size.width * fraction))
+                            }
+                        }
+                        .frame(height: 6)
+
+                        HStack {
+                            Text("\(Int((fraction * 100).rounded()))% of reference")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                            Spacer()
+                            Text("Ref. budget \(BalanceFormatter.format(ref, currency: currency))")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                    }
+                }
+            case .none:
+                Text("Prepaid wallet · no fixed cap")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
 
             if let error = snapshot?.errorMessage {
@@ -249,6 +283,9 @@ struct AccountDetailPanel: View {
                 detailRow("Last synced", BalanceFormatter.relativeTime(from: snapshot?.fetchedAt))
                 if let threshold = account.lowBalanceThreshold {
                     detailRow("Low alert", "Below \(BalanceFormatter.format(threshold, currency: account.defaultCurrency))")
+                }
+                if let ref = account.referenceBudget, ref > 0 {
+                    detailRow("Ref. budget", "\(BalanceFormatter.format(ref, currency: account.defaultCurrency)) (optional)")
                 }
             }
             .padding(12)

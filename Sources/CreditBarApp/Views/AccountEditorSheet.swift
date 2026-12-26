@@ -24,6 +24,7 @@ struct AccountEditorSheet: View {
     @State private var currencyPathsText: String = ""
     @State private var defaultCurrency: String = "USD"
     @State private var lowBalanceThresholdText: String = "2.00"
+    @State private var referenceBudgetText: String = ""
     @State private var isPinnedToMenuBar: Bool = false
 
     @State private var showAdvancedConfig: Bool = false
@@ -158,10 +159,10 @@ struct AccountEditorSheet: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .frame(width: 110, alignment: .trailing)
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         TextField("2.00", text: $lowBalanceThresholdText)
                             .textFieldStyle(.roundedBorder)
-                            .frame(width: 90)
+                            .frame(width: 82)
                             .monospacedDigit()
                         Text(defaultCurrency)
                             .font(.caption)
@@ -169,6 +170,23 @@ struct AccountEditorSheet: View {
                         Spacer()
                         Toggle("Pin to Menu Bar", isOn: $isPinnedToMenuBar)
                             .toggleStyle(.checkbox)
+                    }
+                }
+
+                GridRow {
+                    Text("Ref. budget")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 110, alignment: .trailing)
+                    HStack(spacing: 10) {
+                        TextField("Optional", text: $referenceBudgetText)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 82)
+                            .monospacedDigit()
+                        Text("Optional gauge target for prepaid wallets")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                 }
             }
@@ -425,6 +443,7 @@ struct AccountEditorSheet: View {
             currencyPathsText = account.currencyPaths.joined(separator: ", ")
             defaultCurrency = account.defaultCurrency
             lowBalanceThresholdText = account.lowBalanceThreshold.map { String(format: "%.2f", $0) } ?? ""
+            referenceBudgetText = account.referenceBudget.map { String(format: "%.2f", $0) } ?? ""
             isPinnedToMenuBar = account.isPinnedToMenuBar
             showAdvancedConfig = true
         } else {
@@ -465,6 +484,8 @@ struct AccountEditorSheet: View {
     private func buildDraftAccount() -> TrackedAccount {
         let preset = currentPreset
         let threshold = Double(lowBalanceThresholdText.trimmingCharacters(in: .whitespacesAndNewlines))
+        let parsedRef = Double(referenceBudgetText.trimmingCharacters(in: .whitespacesAndNewlines))
+        let referenceBudget = (parsedRef ?? 0) > 0 ? parsedRef : nil
         return TrackedAccount(
             id: existingAccount?.id ?? UUID(),
             displayName: displayName.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -487,6 +508,7 @@ struct AccountEditorSheet: View {
             isEnabled: existingAccount?.isEnabled ?? true,
             isPinnedToMenuBar: isPinnedToMenuBar,
             lowBalanceThreshold: threshold,
+            referenceBudget: referenceBudget,
             sortOrder: existingAccount?.sortOrder ?? store.accounts.count,
             createdAt: existingAccount?.createdAt ?? Date()
         )

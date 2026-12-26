@@ -288,13 +288,10 @@ final class CreditBarStore {
     }
 
     func estimatedDaysRemaining(for accountID: UUID) -> Int? {
-        guard let remaining = snapshots[accountID]?.remaining,
-              remaining > 0,
-              let rate = dailyBurnRate(for: accountID),
-              rate > 0.001 else {
-            return nil
-        }
-        return max(Int((remaining / rate).rounded(.down)), 0)
+        SharedStore.estimatedDaysRemaining(
+            remaining: snapshots[accountID]?.remaining,
+            dailyBurnRate: dailyBurnRate(for: accountID)
+        )
     }
 
     /// Loads realistic sample accounts & 7-day history so the Dashboard & Widget can be previewed immediately.
@@ -316,8 +313,8 @@ final class CreditBarStore {
             ou.id: BalanceSnapshot(
                 accountID: ou.id,
                 remaining: 8.42,
-                total: 10.0,
-                used: 1.58,
+                total: nil,
+                used: nil,
                 currency: "USD",
                 status: .ok,
                 httpStatusCode: 200,
@@ -349,8 +346,8 @@ final class CreditBarStore {
             ng.id: BalanceSnapshot(
                 accountID: ng.id,
                 remaining: 14.90,
-                total: 20.0,
-                used: 5.10,
+                total: nil,
+                used: nil,
                 currency: "USD",
                 status: .ok,
                 httpStatusCode: 200,

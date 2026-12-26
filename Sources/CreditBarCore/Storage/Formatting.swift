@@ -49,6 +49,20 @@ public enum BalanceFormatter {
         return "\(days)d ago"
     }
 
+    public static func paceSummary(
+        dailyBurnRate: Double?,
+        daysRemaining: Int?,
+        currency: String
+    ) -> String? {
+        guard let rate = dailyBurnRate, rate > 0.001 else { return nil }
+        let rateText = "-\(format(rate, currency: currency, compact: true))/d"
+        if let days = daysRemaining {
+            let runwayText = days > 365 ? ">1y" : "~\(days)d"
+            return "\(rateText) · \(runwayText)"
+        }
+        return rateText
+    }
+
     /// Aggregates total remaining balance grouped by currency code across enabled accounts.
     public static func totalsByCurrency(
         accounts: [TrackedAccount],

@@ -30,6 +30,8 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
     public var isEnabled: Bool
     public var isPinnedToMenuBar: Bool
     public var lowBalanceThreshold: Double?
+    /// Optional user-defined reference budget for open-ended prepaid wallets (used only to draw a gauge bar).
+    public var referenceBudget: Double?
     public var sortOrder: Int
     public var createdAt: Date
 
@@ -55,6 +57,7 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         isEnabled: Bool = true,
         isPinnedToMenuBar: Bool = false,
         lowBalanceThreshold: Double? = 2.0,
+        referenceBudget: Double? = nil,
         sortOrder: Int = 0,
         createdAt: Date = Date()
     ) {
@@ -79,6 +82,7 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         self.isEnabled = isEnabled
         self.isPinnedToMenuBar = isPinnedToMenuBar
         self.lowBalanceThreshold = lowBalanceThreshold
+        self.referenceBudget = referenceBudget
         self.sortOrder = sortOrder
         self.createdAt = createdAt
     }

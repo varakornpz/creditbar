@@ -58,4 +58,30 @@ struct SharedStoreTests {
         #expect(ids.contains("nanogpt"))
         #expect(ids.contains("custom-json"))
     }
+
+    @Test("Distinguishes API totals, optional user reference budgets, and open-ended prepaid wallets")
+    func ceilingAndPaceResolution() {
+        let id = UUID()
+
+        // 1. Open-ended prepaid wallet without reference budget -> no ceiling / no bar
+        let prepaid = BalanceSnapshot(accountID: id, remaining: 8.42, total: nil, used: nil, currency: "USD", status: .ok)
+        #expect(prepaid.ceiling(referenceBudget: nil) == .none)
+        #expect(prepaid.remainingFraction(referenceBudget: nil) == nil)
+
+        // 2. Prepaid wallet with optional user reference budget -> uses reference budget & clamps at 1.0
+        #expect(prepaid.ceiling(referenceBudget: 20.0) == .referenceBudget(20.0))
+        #expect(abs((prepaid.remainingFraction(referenceBudget: 20.0) ?? 0) - 0.421) < 0.001)
+        #expect(prepaid.remainingFraction(referenceBudget: 5.0) == 1.0)
+
+        // 3. API-reported total always takes precedence over user reference budget
+        let apiCapped = BalanceSnapshot(accountID: id, remaining: 30.0, total: 50.0, used: 20.0, currency: "USD", status: .ok)
+        #expect(apiCapped.ceiling(referenceBudget: 100.0) == .apiTotal(50.0))
+        #expect(apiCapped.remainingFraction(referenceBudget: 100.0) == 0.6)
+
+        // 4. Pace summary formatting
+        let days = SharedStore.estimatedDaysRemaining(remaining: 8.42, dailyBurnRate: 0.26)
+        #expect(days == 32)
+        let pace = BalanceFormatter.paceSummary(dailyBurnRate: 0.26, daysRemaining: days, currency: "USD")
+        #expect(pace == "-$0.26/d · ~32d")
+    }
 }

@@ -11,13 +11,30 @@ struct WidgetAccountItem: Identifiable {
     let accentHex: String
     let remaining: Double?
     let total: Double?
+    let referenceBudget: Double?
+    let dailyBurnRate: Double?
+    let daysRemaining: Int?
     let currency: String
     let status: SnapshotStatus?
     let isPinned: Bool
 
+    var ceilingAmount: Double? {
+        if let total, total > 0 { return total }
+        if let referenceBudget, referenceBudget > 0 { return referenceBudget }
+        return nil
+    }
+
     var remainingFraction: Double? {
-        guard let remaining, let total, total > 0 else { return nil }
-        return min(max(remaining / total, 0), 1)
+        guard let remaining, let ceiling = ceilingAmount, ceiling > 0 else { return nil }
+        return min(max(remaining / ceiling, 0), 1)
+    }
+
+    var paceText: String? {
+        BalanceFormatter.paceSummary(
+            dailyBurnRate: dailyBurnRate,
+            daysRemaining: daysRemaining,
+            currency: currency
+        )
     }
 }
 
@@ -42,7 +59,10 @@ struct BalanceWidgetEntry: TimelineEntry {
                 iconSymbol: "bolt.shield",
                 accentHex: "#10B981",
                 remaining: 8.42,
-                total: 10.0,
+                total: nil,
+                referenceBudget: nil,
+                dailyBurnRate: 0.26,
+                daysRemaining: 32,
                 currency: "USD",
                 status: .ok,
                 isPinned: true
@@ -56,6 +76,9 @@ struct BalanceWidgetEntry: TimelineEntry {
                 accentHex: "#0EA5E9",
                 remaining: 31.65,
                 total: 50.0,
+                referenceBudget: nil,
+                dailyBurnRate: 2.42,
+                daysRemaining: 13,
                 currency: "USD",
                 status: .ok,
                 isPinned: true
@@ -69,6 +92,9 @@ struct BalanceWidgetEntry: TimelineEntry {
                 accentHex: "#2563EB",
                 remaining: 1.38,
                 total: nil,
+                referenceBudget: nil,
+                dailyBurnRate: 0.60,
+                daysRemaining: 2,
                 currency: "USD",
                 status: .lowBalance,
                 isPinned: false
@@ -81,7 +107,10 @@ struct BalanceWidgetEntry: TimelineEntry {
                 iconSymbol: "sparkles.rectangle.stack",
                 accentHex: "#F59E0B",
                 remaining: 14.90,
-                total: 20.0,
+                total: nil,
+                referenceBudget: nil,
+                dailyBurnRate: 0.75,
+                daysRemaining: 19,
                 currency: "USD",
                 status: .ok,
                 isPinned: false
@@ -125,6 +154,8 @@ struct BalanceTimelineProvider: TimelineProvider {
 
         let items = enabledAccounts.map { account in
             let snap = state.snapshots[account.id]
+            let rate = SharedStore.estimatedDailyBurnRate(for: account.id, history: state.history, windowDays: 7)
+            let runway = SharedStore.estimatedDaysRemaining(remaining: snap?.remaining, dailyBurnRate: rate)
             return WidgetAccountItem(
                 id: account.id,
                 presetID: account.presetID,
@@ -134,6 +165,9 @@ struct BalanceTimelineProvider: TimelineProvider {
                 accentHex: account.accentHex,
                 remaining: snap?.remaining,
                 total: snap?.total,
+                referenceBudget: account.referenceBudget,
+                dailyBurnRate: rate,
+                daysRemaining: runway,
                 currency: snap?.currency ?? account.defaultCurrency,
                 status: snap?.status,
                 isPinned: account.isPinnedToMenuBar
@@ -390,16 +424,26 @@ struct BalanceWidgetEntryView: View {
                     .monospacedDigit()
             }
 
-            if showBar, let fraction = item.remainingFraction {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(0.09))
-                        Capsule()
-                            .fill(statusColor(item.status))
-                            .frame(width: max(4, geo.size.width * fraction))
+            if showBar {
+                if let fraction = item.remainingFraction {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.primary.opacity(0.09))
+                            Capsule()
+                                .fill(statusColor(item.status))
+                                .frame(width: max(4, geo.size.width * fraction))
+                        }
+                    }
+                    .frame(height: 3)
+                } else if let pace = item.paceText {
+                    HStack {
+                        Spacer()
+                        Text(pace)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
                     }
                 }
-                .frame(height: 3)
             }
         }
     }

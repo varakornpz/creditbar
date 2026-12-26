@@ -304,6 +304,7 @@ struct DashboardWindowView: View {
                         snapshot: store.snapshots[account.id],
                         history: store.historyPoints(for: account.id, days: 7),
                         burnRate: store.dailyBurnRate(for: account.id),
+                        daysRemaining: store.estimatedDaysRemaining(for: account.id),
                         isSelected: store.selectedAccountID == account.id,
                         isRefreshing: store.refreshingAccountIDs.contains(account.id),
                         onSelect: { store.selectedAccountID = account.id },
@@ -484,6 +485,7 @@ private struct DashboardAccountRow: View {
     let snapshot: BalanceSnapshot?
     let history: [BalanceHistoryPoint]
     let burnRate: Double?
+    let daysRemaining: Int?
     let isSelected: Bool
     let isRefreshing: Bool
     let onSelect: () -> Void
@@ -491,87 +493,116 @@ private struct DashboardAccountRow: View {
     let onEdit: () -> Void
     let onTogglePin: () -> Void
 
+    private var currency: String {
+        snapshot?.currency ?? account.defaultCurrency
+    }
+
+    private var ceiling: BalanceCeiling {
+        snapshot?.ceiling(referenceBudget: account.referenceBudget) ?? .none
+    }
+
+    private var secondaryMetricText: String {
+        if let pace = BalanceFormatter.paceSummary(
+            dailyBurnRate: burnRate,
+            daysRemaining: daysRemaining,
+            currency: currency
+        ) {
+            return pace
+        }
+        switch ceiling {
+        case .apiTotal(let total):
+            return "of \(BalanceFormatter.format(total, currency: currency, compact: true))"
+        case .referenceBudget(let ref):
+            return "ref \(BalanceFormatter.format(ref, currency: currency, compact: true))"
+        case .none:
+            return BalanceFormatter.relativeTime(from: snapshot?.fetchedAt)
+        }
+    }
+
     var body: some View {
-        HStack(spacing: 12) {
-            ProviderMarkView(
-                account: account,
-                size: 20,
-                inset: 0.04,
-                tint: CreditBarTheme.iconInk
-            )
-            .frame(width: 26, height: 26)
+        VStack(spacing: 8) {
+            HStack(spacing: 12) {
+                ProviderMarkView(
+                    account: account,
+                    size: 20,
+                    inset: 0.04,
+                    tint: CreditBarTheme.iconInk
+                )
+                .frame(width: 26, height: 26)
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(account.displayName)
-                        .font(.system(size: 14, weight: .semibold))
-                        .lineLimit(1)
-                    if account.isPinnedToMenuBar {
-                        Image(systemName: "pin.fill")
-                            .font(.system(size: 9))
-                            .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(account.displayName)
+                            .font(.system(size: 14, weight: .semibold))
+                            .lineLimit(1)
+                        if account.isPinnedToMenuBar {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 9))
+                                .foregroundStyle(.secondary)
+                        }
+                        if !account.isEnabled {
+                            Text("Paused")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                    if !account.isEnabled {
-                        Text("Paused")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        StatusDot(status: snapshot?.status, size: 6)
+                        Text(snapshot?.isError == true ? (snapshot?.errorMessage ?? "Error") : account.hostDisplay)
+                            .font(.caption)
+                            .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .secondary)
+                            .lineLimit(1)
                     }
                 }
-                HStack(spacing: 6) {
-                    StatusDot(status: snapshot?.status, size: 6)
-                    Text(snapshot?.isError == true ? (snapshot?.errorMessage ?? "Error") : account.hostDisplay)
-                        .font(.caption)
-                        .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .secondary)
-                        .lineLimit(1)
-                }
-            }
 
-            Spacer(minLength: 8)
+                Spacer(minLength: 8)
 
-            if history.count >= 2 {
-                Chart(history) { pt in
-                    LineMark(
-                        x: .value("T", pt.timestamp),
-                        y: .value("Bal", pt.remaining)
-                    )
-                    .foregroundStyle(CreditBarTheme.color(for: snapshot?.status))
-                    .lineStyle(StrokeStyle(lineWidth: 1.5))
-                    .interpolationMethod(.monotone)
-                }
-                .chartXAxis(.hidden)
-                .chartYAxis(.hidden)
-                .frame(width: 68, height: 26)
-            }
-
-            VStack(alignment: .trailing, spacing: 3) {
-                if isRefreshing {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Text(BalanceFormatter.format(snapshot?.remaining, currency: snapshot?.currency ?? account.defaultCurrency))
-                        .font(.system(size: 16, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .primary)
+                if history.count >= 2 {
+                    Chart(history) { pt in
+                        LineMark(
+                            x: .value("T", pt.timestamp),
+                            y: .value("Bal", pt.remaining)
+                        )
+                        .foregroundStyle(CreditBarTheme.color(for: snapshot?.status))
+                        .lineStyle(StrokeStyle(lineWidth: 1.5))
+                        .interpolationMethod(.monotone)
+                    }
+                    .chartXAxis(.hidden)
+                    .chartYAxis(.hidden)
+                    .frame(width: 68, height: 26)
                 }
 
-                if let rate = burnRate, rate > 0.001 {
-                    Text("-\(BalanceFormatter.format(rate, currency: snapshot?.currency ?? account.defaultCurrency, compact: true))/day")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                } else if let total = snapshot?.total {
-                    Text("of \(BalanceFormatter.format(total, currency: snapshot?.currency ?? account.defaultCurrency, compact: true))")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                } else {
-                    Text(BalanceFormatter.relativeTime(from: snapshot?.fetchedAt))
+                VStack(alignment: .trailing, spacing: 3) {
+                    if isRefreshing {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Text(BalanceFormatter.format(snapshot?.remaining, currency: currency))
+                            .font(.system(size: 16, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .primary)
+                    }
+
+                    Text(secondaryMetricText)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
+                .frame(minWidth: 96, alignment: .trailing)
             }
-            .frame(minWidth: 88, alignment: .trailing)
+
+            if let fraction = snapshot?.remainingFraction(referenceBudget: account.referenceBudget) {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.primary.opacity(0.07))
+                        Capsule()
+                            .fill(CreditBarTheme.color(for: snapshot?.status))
+                            .frame(width: max(4, geo.size.width * fraction))
+                    }
+                }
+                .frame(height: 3)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
