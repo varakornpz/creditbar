@@ -213,12 +213,10 @@ struct BalanceWidgetEntryView: View {
         }
     }
 
-    // MARK: - Small Widget (up to 4 providers)
+    // MARK: - Small Widget (up to 5 providers, headerless)
 
     private var smallLayout: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            compactHeader(showTimestamp: false)
-
+        VStack(alignment: .leading, spacing: 6) {
             if entry.items.isEmpty {
                 Spacer()
                 Text("No providers")
@@ -229,7 +227,7 @@ struct BalanceWidgetEntryView: View {
                 Spacer()
             } else {
                 VStack(spacing: 7) {
-                    ForEach(entry.items.prefix(4)) { item in
+                    ForEach(entry.items.prefix(5)) { item in
                         HStack(spacing: 6) {
                             ProviderMarkView(
                                 presetID: item.presetID,
@@ -255,22 +253,16 @@ struct BalanceWidgetEntryView: View {
                     }
                 }
                 Spacer(minLength: 0)
-                Text("Synced \(BalanceFormatter.relativeTime(from: entry.lastUpdated))")
-                    .font(.system(size: 9))
-                    .foregroundStyle(.tertiary)
-                    .monospacedDigit()
+                subtleFooter
             }
         }
         .padding(2)
     }
 
-    // MARK: - Medium Widget (up to 4 full rows or 8 in 2-column grid)
+    // MARK: - Medium Widget (up to 5 full rows or 10 in 2-column grid, headerless)
 
     private var mediumLayout: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            compactHeader(showTimestamp: true)
-            Divider()
-
+        VStack(alignment: .leading, spacing: 6) {
             if entry.items.isEmpty {
                 Spacer()
                 VStack(alignment: .leading, spacing: 4) {
@@ -281,20 +273,21 @@ struct BalanceWidgetEntryView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-            } else if entry.items.count <= 4 {
+            } else if entry.items.count <= 5 {
                 VStack(spacing: 8) {
-                    ForEach(entry.items.prefix(4)) { item in
+                    ForEach(entry.items.prefix(5)) { item in
                         widgetAccountRow(item, showSubline: true)
                     }
                 }
                 Spacer(minLength: 0)
+                subtleFooter
             } else {
                 let columns = [
                     GridItem(.flexible(), spacing: 14),
                     GridItem(.flexible(), spacing: 14)
                 ]
-                LazyVGrid(columns: columns, spacing: 9) {
-                    ForEach(entry.items.prefix(8)) { item in
+                LazyVGrid(columns: columns, spacing: 8) {
+                    ForEach(entry.items.prefix(10)) { item in
                         HStack(spacing: 6) {
                             ProviderMarkView(
                                 presetID: item.presetID,
@@ -320,18 +313,16 @@ struct BalanceWidgetEntryView: View {
                     }
                 }
                 Spacer(minLength: 0)
+                subtleFooter
             }
         }
         .padding(2)
     }
 
-    // MARK: - Large Widget (up to 8 providers)
+    // MARK: - Large Widget (up to 10 providers, headerless)
 
     private var largeLayout: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            compactHeader(showTimestamp: true)
-            Divider()
-
+        VStack(alignment: .leading, spacing: 8) {
             if entry.items.isEmpty {
                 Spacer()
                 VStack(spacing: 6) {
@@ -346,11 +337,12 @@ struct BalanceWidgetEntryView: View {
                 Spacer()
             } else {
                 VStack(spacing: 9) {
-                    ForEach(entry.items.prefix(8)) { item in
+                    ForEach(entry.items.prefix(10)) { item in
                         widgetAccountRow(item, showSubline: true)
                     }
                 }
                 Spacer(minLength: 0)
+                subtleFooter
             }
         }
         .padding(2)
@@ -358,14 +350,8 @@ struct BalanceWidgetEntryView: View {
 
     // MARK: - Shared Components
 
-    private func compactHeader(showTimestamp: Bool) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: "creditcard")
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.secondary)
-            Text("CreditBar")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+    private var subtleFooter: some View {
+        HStack(spacing: 6) {
             if entry.isDemo {
                 Text("DEMO")
                     .font(.system(size: 8, weight: .semibold))
@@ -378,12 +364,10 @@ struct BalanceWidgetEntryView: View {
                     )
             }
             Spacer()
-            if showTimestamp {
-                Text("Synced \(BalanceFormatter.relativeTime(from: entry.lastUpdated))")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .monospacedDigit()
-            }
+            Text(BalanceFormatter.relativeTime(from: entry.lastUpdated))
+                .font(.system(size: 9))
+                .foregroundStyle(.tertiary)
+                .monospacedDigit()
         }
     }
 

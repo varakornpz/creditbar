@@ -11,8 +11,6 @@ struct MenuBarPopoverView: View {
             if store.isDemoMode {
                 DemoModeBanner(compact: true)
             }
-            headerSection
-            Divider()
             accountListSection
             Divider()
             footerSection
@@ -24,62 +22,16 @@ struct MenuBarPopoverView: View {
         }
     }
 
-    private var headerSection: some View {
-        HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("CreditBar")
-                    .font(.system(size: 13, weight: .semibold))
-                Text(store.accounts.isEmpty ? "No providers yet" : "Synced \(BalanceFormatter.relativeTime(from: store.lastSyncDate))")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-
-            Spacer()
-
-            HStack(spacing: 6) {
-                Button {
-                    Task { await store.refreshAll() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 12, weight: .medium))
-                        .rotationEffect(.degrees(store.isRefreshingAll ? 360 : 0))
-                        .animation(
-                            store.isRefreshingAll
-                                ? .linear(duration: 0.9).repeatForever(autoreverses: false)
-                                : .default,
-                            value: store.isRefreshingAll
-                        )
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help("Refresh all accounts")
-                .disabled(store.isRefreshingAll || store.accounts.isEmpty)
-
-                Button {
-                    openDashboard()
-                } label: {
-                    Label("Dashboard", systemImage: "macwindow")
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-    }
-
     @ViewBuilder
     private var accountListSection: some View {
         if store.sortedAccounts.isEmpty {
             VStack(spacing: 10) {
                 Image(systemName: "creditcard")
-                    .font(.system(size: 24))
+                    .font(.system(size: 22, weight: .light))
                     .foregroundStyle(.secondary)
-                Text("Track AI API credits in one place")
+                Text("No providers yet")
                     .font(.subheadline.weight(.medium))
-                Text("Add OpenUncensored, OpenRouter, DeepSeek, or any custom JSON balance endpoint.")
+                Text("Add OpenUncensored, OpenRouter, DeepSeek, or any custom JSON endpoint.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -101,7 +53,7 @@ struct MenuBarPopoverView: View {
             .frame(maxWidth: .infinity)
         } else {
             ScrollView {
-                LazyVStack(spacing: 4) {
+                LazyVStack(spacing: 3) {
                     ForEach(store.sortedAccounts) { account in
                         MenuBarAccountRow(
                             account: account,
@@ -122,7 +74,7 @@ struct MenuBarPopoverView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 8)
             }
-            .frame(maxHeight: 340)
+            .frame(maxHeight: 400)
         }
     }
 
@@ -131,22 +83,60 @@ struct MenuBarPopoverView: View {
             Button {
                 openDashboard()
             } label: {
-                Label("Add / Manage", systemImage: "plus.circle")
-                    .font(.caption)
+                Label("Dashboard", systemImage: "macwindow")
+                    .font(.caption.weight(.medium))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary.opacity(0.85))
+            .help("Open full Dashboard window")
+
+            Button {
+                showingAddSheet = true
+            } label: {
+                Image(systemName: "plus")
+                    .font(.caption.weight(.medium))
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
+            .help("Add provider")
 
-            Spacer()
+            Spacer(minLength: 4)
+
+            if let synced = store.lastSyncDate, !store.accounts.isEmpty {
+                Text(BalanceFormatter.relativeTime(from: synced))
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
+            }
+
+            Button {
+                Task { await store.refreshAll() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.caption)
+                    .rotationEffect(.degrees(store.isRefreshingAll ? 360 : 0))
+                    .animation(
+                        store.isRefreshingAll
+                            ? .linear(duration: 0.9).repeatForever(autoreverses: false)
+                            : .default,
+                        value: store.isRefreshingAll
+                    )
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .disabled(store.isRefreshingAll || store.accounts.isEmpty)
+            .help("Refresh all accounts")
 
             if !store.isDemoMode {
-                Button("Demo") {
+                Button {
                     store.enterDemoMode()
+                } label: {
+                    Image(systemName: "flask")
+                        .font(.caption)
                 }
                 .buttonStyle(.plain)
-                .font(.caption)
                 .foregroundStyle(.secondary)
-                .help("Preview with isolated offline simulated data")
+                .help("Enter Demo Mode")
             }
 
             SettingsLink {
@@ -164,8 +154,8 @@ struct MenuBarPopoverView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 
     private func openDashboard() {
