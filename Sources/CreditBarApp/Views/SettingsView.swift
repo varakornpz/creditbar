@@ -164,6 +164,7 @@ struct SettingsView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
+                .frame(height: 22)
             }
 
             Section("Demo & Preview") {
@@ -417,11 +418,14 @@ struct SettingsView: View {
 
                 Spacer(minLength: 8)
 
-                if account.isSubscription && !account.hiddenQuotaWindowIDs.isEmpty && account.isEnabled {
-                    AccentLinkButton("Show all") {
-                        store.resetQuotaWindowVisibility(accountID: account.id)
-                    }
+                let showResetLink = account.isSubscription && !account.hiddenQuotaWindowIDs.isEmpty && account.isEnabled
+                AccentLinkButton("Show all") {
+                    store.resetQuotaWindowVisibility(accountID: account.id)
                 }
+                .opacity(showResetLink ? 1 : 0)
+                .allowsHitTesting(showResetLink)
+                .accessibilityHidden(!showResetLink)
+                .animation(.easeInOut(duration: 0.14), value: showResetLink)
 
                 Button("Edit…") {
                     store.prepareStandaloneEdit(account)
@@ -439,6 +443,7 @@ struct SettingsView: View {
                 .controlSize(.mini)
                 .help(account.isEnabled ? "Hide \(account.displayName) from Menu Bar & Widgets" : "Enable \(account.displayName)")
             }
+            .frame(height: 22)
             .textCase(nil)
         }
     }

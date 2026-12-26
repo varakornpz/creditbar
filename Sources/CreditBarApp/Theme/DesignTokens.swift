@@ -136,7 +136,7 @@ struct AccentLinkButton: View {
                 .font(.caption.weight(.medium))
                 .foregroundStyle(Color.accentColor)
                 .padding(.horizontal, 7)
-                .padding(.vertical, 3)
+                .padding(.vertical, 2)
                 .background(
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .fill(isHovered ? Color.accentColor.opacity(0.12) : Color.clear)
