@@ -38,6 +38,7 @@ def main() -> None:
     widget_sources = collect_files("Sources/CreditBarWidget", ".swift")
 
     presets_resource = "Sources/CreditBarCore/Resources/default-presets.json"
+    provider_icon_svgs = collect_files("Sources/CreditBarCore/Resources/ProviderIcons", ".svg")
     app_info_plist = "Sources/CreditBarApp/Resources/Info.plist"
     app_entitlements = "Sources/CreditBarApp/Resources/CreditBar.entitlements"
     widget_info_plist = "Sources/CreditBarWidget/Resources/Info.plist"
@@ -48,8 +49,9 @@ def main() -> None:
         core_sources
         + app_sources
         + widget_sources
+        + [presets_resource]
+        + provider_icon_svgs
         + [
-            presets_resource,
             app_info_plist,
             app_entitlements,
             widget_info_plist,
@@ -74,6 +76,8 @@ def main() -> None:
 
     bf_app_presets = uid("buildfile:app-res:default-presets.json")
     bf_widget_presets = uid("buildfile:widget-res:default-presets.json")
+    app_icon_build_files = make_build_files("app-icon", provider_icon_svgs)
+    widget_icon_build_files = make_build_files("widget-icon", provider_icon_svgs)
     bf_app_link_core = uid("buildfile:app-link:libCreditBarCore.a")
     bf_widget_link_core = uid("buildfile:widget-link:libCreditBarCore.a")
     bf_embed_widget = uid("buildfile:app-embed:CreditBarWidgetExtension.appex")
@@ -137,6 +141,8 @@ def main() -> None:
             return "sourcecode.swift"
         if path.endswith(".json"):
             return "text.json"
+        if path.endswith(".svg"):
+            return "text.xml"
         if path.endswith(".plist"):
             return "text.plist.xml"
         if path.endswith(".entitlements"):
@@ -156,6 +162,11 @@ def main() -> None:
     build_file_lines.append(
         f"\t\t{bf_widget_presets} /* default-presets.json in Resources */ = {{isa = PBXBuildFile; fileRef = {file_ref_ids[presets_resource]} /* default-presets.json */; }};"
     )
+    for bf_id, path in app_icon_build_files + widget_icon_build_files:
+        name = Path(path).name
+        build_file_lines.append(
+            f"\t\t{bf_id} /* {name} in Resources */ = {{isa = PBXBuildFile; fileRef = {file_ref_ids[path]} /* {name} */; }};"
+        )
     build_file_lines.append(
         f"\t\t{bf_app_link_core} /* libCreditBarCore.a in Frameworks */ = {{isa = PBXBuildFile; fileRef = {prod_core} /* libCreditBarCore.a */; }};"
     )
@@ -294,7 +305,7 @@ def main() -> None:
 \t\t{grp_core} /* CreditBarCore */ = {{
 \t\t\tisa = PBXGroup;
 \t\t\tchildren = (
-{format_group_children(core_sources + [presets_resource])}
+{format_group_children(core_sources + [presets_resource] + provider_icon_svgs)}
 \t\t\t);
 \t\t\tname = CreditBarCore;
 \t\t\tsourceTree = "<group>";
@@ -418,6 +429,7 @@ def main() -> None:
 \t\t\tbuildActionMask = 2147483647;
 \t\t\tfiles = (
 \t\t\t\t{bf_app_presets} /* default-presets.json in Resources */,
+{format_id_list(app_icon_build_files)}
 \t\t\t);
 \t\t\trunOnlyForDeploymentPostprocessing = 0;
 \t\t}};
@@ -426,6 +438,7 @@ def main() -> None:
 \t\t\tbuildActionMask = 2147483647;
 \t\t\tfiles = (
 \t\t\t\t{bf_widget_presets} /* default-presets.json in Resources */,
+{format_id_list(widget_icon_build_files)}
 \t\t\t);
 \t\t\trunOnlyForDeploymentPostprocessing = 0;
 \t\t}};

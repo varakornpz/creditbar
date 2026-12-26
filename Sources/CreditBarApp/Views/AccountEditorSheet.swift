@@ -79,16 +79,28 @@ struct AccountEditorSheet: View {
             Text("Provider preset")
                 .font(.subheadline.weight(.semibold))
 
-            Picker("Preset", selection: $selectedPresetID) {
-                ForEach(store.allPresets) { preset in
-                    Text("\(preset.name) — \(preset.category)")
-                        .tag(preset.id)
+            HStack(spacing: 10) {
+                ProviderMarkView(
+                    presetID: selectedPresetID,
+                    iconName: currentPreset?.iconName,
+                    fallbackSymbol: currentPreset?.iconSymbol ?? "curlybraces",
+                    size: 18,
+                    inset: 0.04,
+                    tint: CreditBarTheme.iconInk
+                )
+                .frame(width: 24, height: 24)
+
+                Picker("Preset", selection: $selectedPresetID) {
+                    ForEach(store.allPresets) { preset in
+                        Text("\(preset.name) — \(preset.category)")
+                            .tag(preset.id)
+                    }
                 }
-            }
-            .labelsHidden()
-            .onChange(of: selectedPresetID) { _, newValue in
-                if let preset = store.allPresets.first(where: { $0.id == newValue }) {
-                    applyPreset(preset)
+                .labelsHidden()
+                .onChange(of: selectedPresetID) { _, newValue in
+                    if let preset = store.allPresets.first(where: { $0.id == newValue }) {
+                        applyPreset(preset)
+                    }
                 }
             }
 
@@ -458,6 +470,7 @@ struct AccountEditorSheet: View {
             displayName: displayName.trimmingCharacters(in: .whitespacesAndNewlines),
             presetID: selectedPresetID,
             category: existingAccount?.category ?? preset?.category ?? "Custom",
+            iconName: existingAccount?.iconName ?? preset?.iconName,
             iconSymbol: existingAccount?.iconSymbol ?? preset?.iconSymbol ?? "creditcard",
             accentHex: existingAccount?.accentHex ?? preset?.accentHex ?? "#10B981",
             method: method,

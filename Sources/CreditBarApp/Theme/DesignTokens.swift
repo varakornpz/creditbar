@@ -7,6 +7,8 @@ enum CreditBarTheme {
     static let warning = Color(hex: "#D97706")
     static let danger = Color(hex: "#DC2626")
     static let muted = Color.secondary
+    /// Neutral monochrome icon ink matching OpenUsage's restrained macOS look.
+    static let iconInk = Color.primary.opacity(0.76)
 
     static func color(for status: SnapshotStatus?) -> Color {
         guard let status else { return .secondary }

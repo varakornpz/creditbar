@@ -46,15 +46,14 @@ struct AccountDetailPanel: View {
     }
 
     private var headerBlock: some View {
-        HStack(alignment: .top, spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color(hex: account.accentHex).opacity(0.14))
-                    .frame(width: 40, height: 40)
-                Image(systemName: account.iconSymbol)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Color(hex: account.accentHex))
-            }
+        HStack(alignment: .center, spacing: 12) {
+            ProviderMarkView(
+                account: account,
+                size: 24,
+                inset: 0.04,
+                tint: CreditBarTheme.iconInk
+            )
+            .frame(width: 30, height: 30)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(account.displayName)

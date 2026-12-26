@@ -13,6 +13,7 @@ public struct ProviderPreset: Codable, Identifiable, Hashable, Sendable {
     public var id: String
     public var name: String
     public var category: String
+    public var iconName: String?
     public var iconSymbol: String
     public var accentHex: String
     public var method: HTTPMethod
@@ -38,6 +39,7 @@ public struct ProviderPreset: Codable, Identifiable, Hashable, Sendable {
         id: String,
         name: String,
         category: String = "Custom",
+        iconName: String? = nil,
         iconSymbol: String = "creditcard",
         accentHex: String = "#10B981",
         method: HTTPMethod = .get,
@@ -58,6 +60,7 @@ public struct ProviderPreset: Codable, Identifiable, Hashable, Sendable {
         self.id = id
         self.name = name
         self.category = category
+        self.iconName = iconName
         self.iconSymbol = iconSymbol
         self.accentHex = accentHex
         self.method = method

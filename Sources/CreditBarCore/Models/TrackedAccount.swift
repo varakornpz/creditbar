@@ -7,6 +7,7 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
     public var displayName: String
     public var presetID: String
     public var category: String
+    public var iconName: String?
     public var iconSymbol: String
     public var accentHex: String
 
@@ -37,6 +38,7 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         displayName: String,
         presetID: String,
         category: String = "Custom",
+        iconName: String? = nil,
         iconSymbol: String = "creditcard",
         accentHex: String = "#10B981",
         method: HTTPMethod = .get,
@@ -60,6 +62,7 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         self.displayName = displayName
         self.presetID = presetID
         self.category = category
+        self.iconName = iconName
         self.iconSymbol = iconSymbol
         self.accentHex = accentHex
         self.method = method
@@ -87,6 +90,7 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
                 : preset.name,
             presetID: preset.id,
             category: preset.category,
+            iconName: preset.iconName,
             iconSymbol: preset.iconSymbol,
             accentHex: preset.accentHex,
             method: preset.method,

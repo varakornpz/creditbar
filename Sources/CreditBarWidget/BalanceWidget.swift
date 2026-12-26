@@ -4,6 +4,8 @@ import CreditBarCore
 
 struct WidgetAccountItem: Identifiable {
     let id: UUID
+    let presetID: String
+    let iconName: String?
     let name: String
     let iconSymbol: String
     let accentHex: String
@@ -34,6 +36,8 @@ struct BalanceWidgetEntry: TimelineEntry {
         items: [
             WidgetAccountItem(
                 id: UUID(),
+                presetID: "openuncensored",
+                iconName: "openuncensored",
                 name: "OpenUncensored",
                 iconSymbol: "bolt.shield",
                 accentHex: "#10B981",
@@ -45,6 +49,8 @@ struct BalanceWidgetEntry: TimelineEntry {
             ),
             WidgetAccountItem(
                 id: UUID(),
+                presetID: "openrouter-credits",
+                iconName: "openrouter",
                 name: "OpenRouter",
                 iconSymbol: "point.3.connected.trianglepath.dotted",
                 accentHex: "#0EA5E9",
@@ -56,6 +62,8 @@ struct BalanceWidgetEntry: TimelineEntry {
             ),
             WidgetAccountItem(
                 id: UUID(),
+                presetID: "deepseek",
+                iconName: "deepseek",
                 name: "DeepSeek",
                 iconSymbol: "cpu",
                 accentHex: "#2563EB",
@@ -67,6 +75,8 @@ struct BalanceWidgetEntry: TimelineEntry {
             ),
             WidgetAccountItem(
                 id: UUID(),
+                presetID: "nanogpt",
+                iconName: "nanogpt",
                 name: "NanoGPT",
                 iconSymbol: "sparkles.rectangle.stack",
                 accentHex: "#F59E0B",
@@ -117,6 +127,8 @@ struct BalanceTimelineProvider: TimelineProvider {
             let snap = state.snapshots[account.id]
             return WidgetAccountItem(
                 id: account.id,
+                presetID: account.presetID,
+                iconName: account.iconName,
                 name: account.displayName,
                 iconSymbol: account.iconSymbol,
                 accentHex: account.accentHex,
@@ -211,9 +223,14 @@ struct BalanceWidgetEntryView: View {
                 VStack(spacing: 5) {
                     ForEach(entry.items.prefix(2)) { item in
                         HStack(spacing: 5) {
-                            Circle()
-                                .fill(statusColor(item.status))
-                                .frame(width: 5, height: 5)
+                            ProviderMarkView(
+                                presetID: item.presetID,
+                                iconName: item.iconName,
+                                fallbackSymbol: item.iconSymbol,
+                                size: 11,
+                                inset: 0.04,
+                                tint: Color.primary.opacity(0.75)
+                            )
                             Text(item.name)
                                 .font(.caption2)
                                 .lineLimit(1)
@@ -349,15 +366,24 @@ struct BalanceWidgetEntryView: View {
     private func widgetAccountRow(_ item: WidgetAccountItem, showBar: Bool) -> some View {
         VStack(spacing: 4) {
             HStack(spacing: 7) {
-                Circle()
-                    .fill(statusColor(item.status))
-                    .frame(width: 6, height: 6)
+                ProviderMarkView(
+                    presetID: item.presetID,
+                    iconName: item.iconName,
+                    fallbackSymbol: item.iconSymbol,
+                    size: 13,
+                    inset: 0.04,
+                    tint: Color.primary.opacity(0.76)
+                )
 
                 Text(item.name)
                     .font(.caption.weight(.medium))
                     .lineLimit(1)
 
                 Spacer(minLength: 6)
+
+                Circle()
+                    .fill(statusColor(item.status))
+                    .frame(width: 5, height: 5)
 
                 Text(BalanceFormatter.format(item.remaining, currency: item.currency))
                     .font(.caption.weight(.semibold))

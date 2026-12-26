@@ -343,10 +343,10 @@ struct DashboardWindowView: View {
             }
 
             HStack(spacing: 10) {
-                quickStartChip("OpenUncensored", presetID: "openuncensored", icon: "bolt.shield")
-                quickStartChip("OpenRouter", presetID: "openrouter-credits", icon: "point.3.connected.trianglepath.dotted")
-                quickStartChip("DeepSeek", presetID: "deepseek", icon: "cpu")
-                quickStartChip("Custom JSON", presetID: "custom-json", icon: "curlybraces")
+                quickStartChip("OpenUncensored", presetID: "openuncensored")
+                quickStartChip("OpenRouter", presetID: "openrouter-credits")
+                quickStartChip("DeepSeek", presetID: "deepseek")
+                quickStartChip("Custom JSON", presetID: "custom-json")
             }
 
             HStack(spacing: 12) {
@@ -370,15 +370,23 @@ struct DashboardWindowView: View {
         .padding(32)
     }
 
-    private func quickStartChip(_ title: String, presetID: String, icon: String) -> some View {
+    private func quickStartChip(_ title: String, presetID: String) -> some View {
         Button {
             preselectedPresetID = presetID
             showingNewAccountSheet = true
         } label: {
-            Label(title, systemImage: icon)
-                .font(.caption.weight(.medium))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+            HStack(spacing: 6) {
+                ProviderMarkView(
+                    presetID: presetID,
+                    size: 13,
+                    inset: 0.04,
+                    tint: CreditBarTheme.iconInk
+                )
+                Text(title)
+                    .font(.caption.weight(.medium))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
         }
         .buttonStyle(.bordered)
     }
@@ -484,15 +492,14 @@ private struct DashboardAccountRow: View {
     let onTogglePin: () -> Void
 
     var body: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Color(hex: account.accentHex).opacity(0.14))
-                    .frame(width: 36, height: 36)
-                Image(systemName: account.iconSymbol)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color(hex: account.accentHex))
-            }
+        HStack(spacing: 12) {
+            ProviderMarkView(
+                account: account,
+                size: 20,
+                inset: 0.04,
+                tint: CreditBarTheme.iconInk
+            )
+            .frame(width: 26, height: 26)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {

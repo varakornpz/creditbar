@@ -191,14 +191,13 @@ private struct MenuBarAccountRow: View {
         Button(action: onSelect) {
             VStack(spacing: 6) {
                 HStack(spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(Color(hex: account.accentHex).opacity(0.14))
-                            .frame(width: 28, height: 28)
-                        Image(systemName: account.iconSymbol)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Color(hex: account.accentHex))
-                    }
+                    ProviderMarkView(
+                        account: account,
+                        size: 17,
+                        inset: 0.04,
+                        tint: CreditBarTheme.iconInk
+                    )
+                    .frame(width: 22, height: 22)
 
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
