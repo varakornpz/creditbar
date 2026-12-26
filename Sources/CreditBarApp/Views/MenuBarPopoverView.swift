@@ -25,67 +25,50 @@ struct MenuBarPopoverView: View {
     }
 
     private var headerSection: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("CreditBar")
                     .font(.system(size: 13, weight: .semibold))
-                if let primary = store.totalsByCurrency.first {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(BalanceFormatter.format(primary.total, currency: primary.currency))
-                            .font(.system(size: 22, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                        Text(primary.currency)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    Text("No providers yet")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Spacer()
-
-            VStack(alignment: .trailing, spacing: 6) {
-                HStack(spacing: 6) {
-                    Button {
-                        Task { await store.refreshAll() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 12, weight: .medium))
-                            .rotationEffect(.degrees(store.isRefreshingAll ? 360 : 0))
-                            .animation(
-                                store.isRefreshingAll
-                                    ? .linear(duration: 0.9).repeatForever(autoreverses: false)
-                                    : .default,
-                                value: store.isRefreshingAll
-                            )
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .help("Refresh all accounts")
-                    .disabled(store.isRefreshingAll || store.accounts.isEmpty)
-
-                    Button {
-                        openDashboard()
-                    } label: {
-                        Label("Dashboard", systemImage: "macwindow")
-                            .font(.system(size: 12, weight: .medium))
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(CreditBarTheme.healthy)
-                    .controlSize(.small)
-                }
-
-                Text("Synced \(BalanceFormatter.relativeTime(from: store.lastSyncDate))")
+                Text(store.accounts.isEmpty ? "No providers yet" : "Synced \(BalanceFormatter.relativeTime(from: store.lastSyncDate))")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
+
+            Spacer()
+
+            HStack(spacing: 6) {
+                Button {
+                    Task { await store.refreshAll() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12, weight: .medium))
+                        .rotationEffect(.degrees(store.isRefreshingAll ? 360 : 0))
+                        .animation(
+                            store.isRefreshingAll
+                                ? .linear(duration: 0.9).repeatForever(autoreverses: false)
+                                : .default,
+                            value: store.isRefreshingAll
+                        )
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Refresh all accounts")
+                .disabled(store.isRefreshingAll || store.accounts.isEmpty)
+
+                Button {
+                    openDashboard()
+                } label: {
+                    Label("Dashboard", systemImage: "macwindow")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(CreditBarTheme.healthy)
+                .controlSize(.small)
+            }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
     }
 
     @ViewBuilder

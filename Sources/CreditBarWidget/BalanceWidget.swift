@@ -40,8 +40,6 @@ struct WidgetAccountItem: Identifiable {
 
 struct BalanceWidgetEntry: TimelineEntry {
     let date: Date
-    let primaryTotal: Double?
-    let primaryCurrency: String
     let items: [WidgetAccountItem]
     let lastUpdated: Date?
     let isDemo: Bool
@@ -49,8 +47,6 @@ struct BalanceWidgetEntry: TimelineEntry {
 
     static let preview = BalanceWidgetEntry(
         date: Date(),
-        primaryTotal: 56.35,
-        primaryCurrency: "USD",
         items: [
             WidgetAccountItem(
                 id: UUID(),
@@ -109,7 +105,7 @@ struct BalanceWidgetEntry: TimelineEntry {
                 accentHex: "#F59E0B",
                 remaining: 14.90,
                 total: nil,
-                referenceBudget: nil,
+                referenceBudget: 20.0,
                 dailyBurnRate: 0.75,
                 daysRemaining: 19,
                 currency: "USD",
@@ -176,14 +172,10 @@ struct BalanceTimelineProvider: TimelineProvider {
             )
         }
 
-        let totals = BalanceFormatter.totalsByCurrency(accounts: state.accounts, snapshots: state.snapshots)
-        let primary = totals.first
         let latest = state.snapshots.values.map(\.fetchedAt).max()
 
         return BalanceWidgetEntry(
             date: Date(),
-            primaryTotal: primary?.total,
-            primaryCurrency: primary?.currency ?? "USD",
             items: items,
             lastUpdated: latest,
             isDemo: isDemo,
@@ -221,24 +213,11 @@ struct BalanceWidgetEntryView: View {
         }
     }
 
-    // MARK: - Small Widget
+    // MARK: - Small Widget (up to 4 providers)
 
     private var smallLayout: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 5) {
-                Image(systemName: "creditcard.fill")
-                    .font(.caption2)
-                    .foregroundStyle(widgetAccent)
-                Text("CreditBar")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if entry.isDemo {
-                    Text("DEMO")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(Color(red: 0.85, green: 0.47, blue: 0.02))
-                }
-            }
+        VStack(alignment: .leading, spacing: 7) {
+            compactHeader(showTimestamp: false)
 
             if entry.items.isEmpty {
                 Spacer()
@@ -249,88 +228,51 @@ struct BalanceWidgetEntryView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
             } else {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(BalanceFormatter.format(entry.primaryTotal, currency: entry.primaryCurrency))
-                        .font(.system(size: 22, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .minimumScaleFactor(0.75)
-                        .lineLimit(1)
-                    Text("\(entry.items.count) active · \(entry.primaryCurrency)")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer(minLength: 2)
-
-                VStack(spacing: 5) {
-                    ForEach(entry.items.prefix(2)) { item in
-                        HStack(spacing: 5) {
+                VStack(spacing: 7) {
+                    ForEach(entry.items.prefix(4)) { item in
+                        HStack(spacing: 6) {
                             ProviderMarkView(
                                 presetID: item.presetID,
                                 iconName: item.iconName,
                                 fallbackSymbol: item.iconSymbol,
-                                size: 11,
+                                size: 12,
                                 inset: 0.04,
-                                tint: Color.primary.opacity(0.75)
+                                tint: Color.primary.opacity(0.76)
                             )
                             Text(item.name)
-                                .font(.caption2)
+                                .font(.caption2.weight(.medium))
                                 .lineLimit(1)
                             Spacer(minLength: 4)
+                            if item.status != .ok {
+                                Circle()
+                                    .fill(statusColor(item.status))
+                                    .frame(width: 5, height: 5)
+                            }
                             Text(BalanceFormatter.format(item.remaining, currency: item.currency, compact: true))
                                 .font(.caption2.weight(.semibold))
                                 .monospacedDigit()
                         }
                     }
                 }
+                Spacer(minLength: 0)
+                Text("Synced \(BalanceFormatter.relativeTime(from: entry.lastUpdated))")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
             }
         }
         .padding(2)
     }
 
-    // MARK: - Medium Widget
+    // MARK: - Medium Widget (up to 4 full rows or 8 in 2-column grid)
 
     private var mediumLayout: some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 5) {
-                    Image(systemName: "creditcard.fill")
-                        .font(.caption)
-                        .foregroundStyle(widgetAccent)
-                    Text("CreditBar")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    if entry.isDemo {
-                        Text("DEMO")
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(Color(red: 0.85, green: 0.47, blue: 0.02))
-                    }
-                }
-
-                Spacer(minLength: 4)
-
-                Text(BalanceFormatter.format(entry.primaryTotal, currency: entry.primaryCurrency))
-                    .font(.system(size: 26, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .minimumScaleFactor(0.75)
-                    .lineLimit(1)
-
-                Text(entry.items.isEmpty ? "Add providers in app" : "\(entry.items.count) providers · \(entry.primaryCurrency)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-
-                Spacer(minLength: 4)
-
-                Text("Synced \(BalanceFormatter.relativeTime(from: entry.lastUpdated))")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .monospacedDigit()
-            }
-            .frame(maxWidth: 130, alignment: .leading)
-
+        VStack(alignment: .leading, spacing: 8) {
+            compactHeader(showTimestamp: true)
             Divider()
 
             if entry.items.isEmpty {
+                Spacer()
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Ready for your API keys")
                         .font(.caption.weight(.semibold))
@@ -338,55 +280,54 @@ struct BalanceWidgetEntryView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                VStack(spacing: 7) {
+                Spacer()
+            } else if entry.items.count <= 4 {
+                VStack(spacing: 8) {
                     ForEach(entry.items.prefix(4)) { item in
-                        widgetAccountRow(item, showBar: false)
+                        widgetAccountRow(item, showSubline: true)
                     }
-                    Spacer(minLength: 0)
                 }
-                .frame(maxWidth: .infinity)
+                Spacer(minLength: 0)
+            } else {
+                let columns = [
+                    GridItem(.flexible(), spacing: 14),
+                    GridItem(.flexible(), spacing: 14)
+                ]
+                LazyVGrid(columns: columns, spacing: 9) {
+                    ForEach(entry.items.prefix(8)) { item in
+                        HStack(spacing: 6) {
+                            ProviderMarkView(
+                                presetID: item.presetID,
+                                iconName: item.iconName,
+                                fallbackSymbol: item.iconSymbol,
+                                size: 12,
+                                inset: 0.04,
+                                tint: Color.primary.opacity(0.76)
+                            )
+                            Text(item.name)
+                                .font(.caption2.weight(.medium))
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Circle()
+                                .fill(statusColor(item.status))
+                                .frame(width: 5, height: 5)
+                            Text(BalanceFormatter.format(item.remaining, currency: item.currency, compact: true))
+                                .font(.caption2.weight(.semibold))
+                                .monospacedDigit()
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
             }
         }
         .padding(2)
     }
 
-    // MARK: - Large Widget
+    // MARK: - Large Widget (up to 8 providers)
 
     private var largeLayout: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "creditcard.fill")
-                            .font(.caption)
-                            .foregroundStyle(widgetAccent)
-                        Text("CreditBar")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        if entry.isDemo {
-                            Text("DEMO")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(Color(red: 0.85, green: 0.47, blue: 0.02))
-                        }
-                    }
-                    Text(BalanceFormatter.format(entry.primaryTotal, currency: entry.primaryCurrency))
-                        .font(.system(size: 28, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(entry.primaryCurrency)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    Text("Synced \(BalanceFormatter.relativeTime(from: entry.lastUpdated))")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .monospacedDigit()
-                }
-            }
-
+        VStack(alignment: .leading, spacing: 9) {
+            compactHeader(showTimestamp: true)
             Divider()
 
             if entry.items.isEmpty {
@@ -403,8 +344,8 @@ struct BalanceWidgetEntryView: View {
                 Spacer()
             } else {
                 VStack(spacing: 9) {
-                    ForEach(entry.items.prefix(6)) { item in
-                        widgetAccountRow(item, showBar: true)
+                    ForEach(entry.items.prefix(8)) { item in
+                        widgetAccountRow(item, showSubline: true)
                     }
                 }
                 Spacer(minLength: 0)
@@ -413,9 +354,32 @@ struct BalanceWidgetEntryView: View {
         .padding(2)
     }
 
-    // MARK: - Shared Row & Colors
+    // MARK: - Shared Components
 
-    private func widgetAccountRow(_ item: WidgetAccountItem, showBar: Bool) -> some View {
+    private func compactHeader(showTimestamp: Bool) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: "creditcard.fill")
+                .font(.caption2)
+                .foregroundStyle(widgetAccent)
+            Text("CreditBar")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            if entry.isDemo {
+                Text("DEMO")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(Color(red: 0.85, green: 0.47, blue: 0.02))
+            }
+            Spacer()
+            if showTimestamp {
+                Text("Synced \(BalanceFormatter.relativeTime(from: entry.lastUpdated))")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
+            }
+        }
+    }
+
+    private func widgetAccountRow(_ item: WidgetAccountItem, showSubline: Bool) -> some View {
         VStack(spacing: 4) {
             HStack(spacing: 7) {
                 ProviderMarkView(
@@ -433,6 +397,13 @@ struct BalanceWidgetEntryView: View {
 
                 Spacer(minLength: 6)
 
+                if showSubline, item.remainingFraction == nil, let pace = item.paceText {
+                    Text(pace)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+
                 Circle()
                     .fill(statusColor(item.status))
                     .frame(width: 5, height: 5)
@@ -442,26 +413,16 @@ struct BalanceWidgetEntryView: View {
                     .monospacedDigit()
             }
 
-            if showBar {
-                if let fraction = item.remainingFraction {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.primary.opacity(0.09))
-                            Capsule()
-                                .fill(statusColor(item.status))
-                                .frame(width: max(4, geo.size.width * fraction))
-                        }
-                    }
-                    .frame(height: 3)
-                } else if let pace = item.paceText {
-                    HStack {
-                        Spacer()
-                        Text(pace)
-                            .font(.system(size: 10))
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
+            if showSubline, let fraction = item.remainingFraction {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.primary.opacity(0.09))
+                        Capsule()
+                            .fill(statusColor(item.status))
+                            .frame(width: max(4, geo.size.width * fraction))
                     }
                 }
+                .frame(height: 3)
             }
         }
     }
