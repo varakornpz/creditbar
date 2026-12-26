@@ -198,13 +198,34 @@ struct AccountEditorSheet: View {
 
     // MARK: - Subscription Configuration
 
+    private var detectedSubscriptionProviders: Set<SubscriptionProvider> {
+        Set(store.detectedLocalSubscriptions.map(\.provider))
+    }
+
+    private var trackedSubscriptionProviders: Set<SubscriptionProvider> {
+        store.isDemoMode ? [] : Set(store.accounts.compactMap(\.subscriptionProvider))
+    }
+
+    /// Promotes locally detected services to the top of the picker (unconnected detected first,
+    /// then already-added detected, then remaining providers in curated order).
+    private var orderedSubscriptionProviders: [SubscriptionProvider] {
+        let detected = detectedSubscriptionProviders
+        let tracked = trackedSubscriptionProviders
+        let readyDetected = SubscriptionProvider.allCases.filter { detected.contains($0) && !tracked.contains($0) }
+        let addedDetected = SubscriptionProvider.allCases.filter { detected.contains($0) && tracked.contains($0) }
+        let remaining = SubscriptionProvider.allCases.filter { !detected.contains($0) }
+        return readyDetected + addedDetected + remaining
+    }
+
     private var filteredSubscriptionProviders: [SubscriptionProvider] {
         let query = providerFilterText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return SubscriptionProvider.allCases }
-        return SubscriptionProvider.allCases.filter { provider in
+        guard !query.isEmpty else { return orderedSubscriptionProviders }
+        let detected = detectedSubscriptionProviders
+        return orderedSubscriptionProviders.filter { provider in
             provider.displayName.localizedCaseInsensitiveContains(query)
                 || provider.defaultSubtitle.localizedCaseInsensitiveContains(query)
                 || provider.searchKeywords.localizedCaseInsensitiveContains(query)
+                || (detected.contains(provider) && "detected".localizedCaseInsensitiveContains(query))
         }
     }
 
@@ -239,13 +260,28 @@ struct AccountEditorSheet: View {
                 .padding(.vertical, 9)
                 .hairlineSurface(cornerRadius: 8)
             } else {
-                HStack(alignment: .center, spacing: 8) {
+                HStack(alignment: .center, spacing: 6) {
                     Text("Subscription Service")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Text("· \(SubscriptionProvider.allCases.count) supported")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
+                    if !detectedSubscriptionProviders.isEmpty {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(CreditBarTheme.healthy)
+                                .frame(width: 5.5, height: 5.5)
+                            Text("\(detectedSubscriptionProviders.count) detected")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule().fill(CreditBarTheme.healthy.opacity(0.12))
+                        )
+                    }
                     Spacer(minLength: 8)
                     HStack(spacing: 5) {
                         Image(systemName: "magnifyingglass")
@@ -296,57 +332,7 @@ struct AccountEditorSheet: View {
                             } else {
                                 LazyVGrid(columns: columns, spacing: 7) {
                                     ForEach(filteredSubscriptionProviders) { provider in
-                                        let isSelected = subscriptionProvider == provider
-                                        Button {
-                                            subscriptionProvider = provider
-                                            applySubscriptionProvider(provider)
-                                        } label: {
-                                            HStack(spacing: 8) {
-                                                ProviderMarkView(
-                                                    presetID: provider.presetID,
-                                                    iconName: provider.iconName,
-                                                    fallbackSymbol: provider.iconSymbol,
-                                                    size: 15,
-                                                    inset: 0.04,
-                                                    tint: isSelected ? .primary : CreditBarTheme.iconInk
-                                                )
-                                                .frame(width: 18, height: 18)
-
-                                                VStack(alignment: .leading, spacing: 1) {
-                                                    Text(provider.compactName)
-                                                        .font(.system(size: 12, weight: .semibold))
-                                                        .foregroundStyle(.primary)
-                                                        .lineLimit(1)
-                                                    Text(provider.defaultSubtitle)
-                                                        .font(.system(size: 9.5))
-                                                        .foregroundStyle(.secondary)
-                                                        .lineLimit(1)
-                                                }
-                                                Spacer(minLength: 2)
-                                                if isSelected {
-                                                    Image(systemName: "checkmark.circle.fill")
-                                                        .font(.system(size: 12))
-                                                        .foregroundStyle(Color.accentColor)
-                                                }
-                                            }
-                                            .padding(.horizontal, 9)
-                                            .padding(.vertical, 7)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .background(
-                                                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                                                    .fill(isSelected ? Color.accentColor.opacity(0.10) : Color(nsColor: .controlBackgroundColor))
-                                            )
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                                                    .strokeBorder(
-                                                        isSelected ? Color.accentColor.opacity(0.55) : CreditBarTheme.cardBorder,
-                                                        lineWidth: 1
-                                                    )
-                                            )
-                                            .contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .id(provider)
+                                        subscriptionProviderTile(provider)
                                     }
                                 }
                                 .padding(8)
@@ -373,6 +359,84 @@ struct AccountEditorSheet: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
+    }
+
+    private func subscriptionProviderTile(_ provider: SubscriptionProvider) -> some View {
+        let isSelected = subscriptionProvider == provider
+        let isDetected = detectedSubscriptionProviders.contains(provider)
+        let isTracked = trackedSubscriptionProviders.contains(provider)
+        let tileFill: Color = isSelected
+            ? Color.accentColor.opacity(0.10)
+            : (isDetected && !isTracked ? CreditBarTheme.healthy.opacity(0.055) : Color(nsColor: .controlBackgroundColor))
+        let tileBorder: Color = isSelected
+            ? Color.accentColor.opacity(0.55)
+            : (isDetected && !isTracked ? CreditBarTheme.healthy.opacity(0.32) : CreditBarTheme.cardBorder)
+
+        return Button {
+            subscriptionProvider = provider
+            applySubscriptionProvider(provider)
+        } label: {
+            HStack(spacing: 8) {
+                ProviderMarkView(
+                    presetID: provider.presetID,
+                    iconName: provider.iconName,
+                    fallbackSymbol: provider.iconSymbol,
+                    size: 15,
+                    inset: 0.04,
+                    tint: isSelected ? .primary : CreditBarTheme.iconInk
+                )
+                .frame(width: 18, height: 18)
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(provider.compactName)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    if isDetected {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(CreditBarTheme.healthy)
+                                .frame(width: 5, height: 5)
+                            Text(isTracked ? "Detected · Added" : "Detected on Mac")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(isTracked ? Color.secondary : Color.primary.opacity(0.78))
+                                .lineLimit(1)
+                        }
+                    } else if isTracked {
+                        Text("Added · \(provider.defaultSubtitle)")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else {
+                        Text(provider.defaultSubtitle)
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 2)
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                    .fill(tileFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                    .strokeBorder(tileBorder, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .id(provider)
     }
 
     private var subscriptionAuthSection: some View {
@@ -1198,10 +1262,24 @@ struct AccountEditorSheet: View {
             return
         }
 
+        store.scanLocalSubscriptions()
+
+        let defaultSubscription: SubscriptionProvider = {
+            if let ready = orderedSubscriptionProviders.first(where: {
+                detectedSubscriptionProviders.contains($0) && !trackedSubscriptionProviders.contains($0)
+            }) {
+                return ready
+            }
+            if let detected = orderedSubscriptionProviders.first(where: { detectedSubscriptionProviders.contains($0) }) {
+                return detected
+            }
+            return .chatgpt
+        }()
+
         if let req = draftRequest {
             accountKind = req.kind
             if req.kind == .subscription {
-                subscriptionProvider = req.subscriptionProvider ?? .chatgpt
+                subscriptionProvider = req.subscriptionProvider ?? defaultSubscription
                 subscriptionAuthMode = req.subscriptionAuthMode ?? .oauth
                 applySubscriptionProvider(subscriptionProvider)
             } else {
@@ -1215,8 +1293,8 @@ struct AccountEditorSheet: View {
             }
         } else {
             accountKind = .subscription
-            subscriptionProvider = .chatgpt
-            applySubscriptionProvider(.chatgpt)
+            subscriptionProvider = defaultSubscription
+            applySubscriptionProvider(defaultSubscription)
         }
     }
 
@@ -1241,7 +1319,9 @@ struct AccountEditorSheet: View {
     }
 
     private func refreshLocalDetection() {
-        detectedLocal = LocalCredentialDetector.detect(provider: subscriptionProvider)
+        store.scanLocalSubscriptions()
+        detectedLocal = store.detectedLocalSubscriptions.first { $0.provider == subscriptionProvider }
+            ?? LocalCredentialDetector.detect(provider: subscriptionProvider)
         if subscriptionAuthMode == .localApp,
            let label = detectedLocal?.accountLabel,
            accountEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
