@@ -155,11 +155,14 @@ struct SettingsView: View {
                 HStack {
                     Text("Local Subscriptions on This Mac")
                     Spacer()
-                    Button("Rescan") {
+                    Button {
                         store.scanLocalSubscriptions()
+                    } label: {
+                        Label("Rescan", systemImage: "arrow.clockwise")
+                            .font(.caption.weight(.medium))
                     }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
             }
 
@@ -203,7 +206,7 @@ struct SettingsView: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .textSelection(.enabled)
-                        Button {
+                        HoverUtilityButton(helpText: copiedPath ? "Copied" : "Copy path") {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(store.storageLocationPath, forType: .string)
                             copiedPath = true
@@ -213,9 +216,8 @@ struct SettingsView: View {
                         } label: {
                             Image(systemName: copiedPath ? "checkmark" : "doc.on.doc")
                                 .font(.caption)
+                                .foregroundStyle(copiedPath ? CreditBarTheme.healthy : .secondary)
                         }
-                        .buttonStyle(.borderless)
-                        .help("Copy path")
                     }
                 }
             }
@@ -416,21 +418,17 @@ struct SettingsView: View {
                 Spacer(minLength: 8)
 
                 if account.isSubscription && !account.hiddenQuotaWindowIDs.isEmpty && account.isEnabled {
-                    Button("Show all") {
+                    AccentLinkButton("Show all") {
                         store.resetQuotaWindowVisibility(accountID: account.id)
                     }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
-                    .foregroundStyle(Color.accentColor)
                 }
 
-                Button("Edit") {
+                Button("Edit…") {
                     store.prepareStandaloneEdit(account)
                     WindowLauncher.openAddProvider(using: openWindow)
                 }
-                .buttonStyle(.borderless)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
 
                 Toggle("", isOn: Binding(
                     get: { account.isEnabled },

@@ -215,14 +215,12 @@ struct DashboardWindowView: View {
             VStack(spacing: 0) {
                 Divider()
                 HStack(spacing: 8) {
-                    Button {
+                    HoverUtilityButton(helpText: "Open Settings (⌘,)") {
                         WindowLauncher.openSettings(using: openWindow)
                     } label: {
                         Label("Settings", systemImage: "gearshape")
                             .font(.caption.weight(.medium))
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
 
                     Spacer()
 
@@ -556,10 +554,10 @@ struct DashboardWindowView: View {
                     store.requestAddAccount(NewAccountDraftRequest(kind: .subscription, subscriptionProvider: .chatgpt))
                 } label: {
                     Label("Add", systemImage: "plus")
-                        .font(.caption)
+                        .font(.caption.weight(.medium))
                 }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
 
             let columns = [
@@ -597,10 +595,10 @@ struct DashboardWindowView: View {
                     store.requestAddAccount(NewAccountDraftRequest(kind: .apiCredit, presetID: "openuncensored"))
                 } label: {
                     Label("Add", systemImage: "plus")
-                        .font(.caption)
+                        .font(.caption.weight(.medium))
                 }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
 
             VStack(spacing: 0) {
