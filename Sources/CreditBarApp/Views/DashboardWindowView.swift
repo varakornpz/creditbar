@@ -28,15 +28,18 @@ struct DashboardWindowView: View {
 
         NavigationSplitView {
             sidebarContent
-                .navigationSplitViewColumnWidth(min: 196, ideal: 214, max: 244)
+                .navigationSplitViewColumnWidth(min: 186, ideal: 200, max: 230)
         } detail: {
             mainCanvas
         }
-        .inspector(isPresented: $bindableStore.showInspector) {
+        .inspector(isPresented: Binding(
+            get: { store.showInspector && !store.accounts.isEmpty },
+            set: { store.showInspector = $0 }
+        )) {
             inspectorContent
-                .inspectorColumnWidth(min: 300, ideal: 336, max: 380)
+                .inspectorColumnWidth(min: 296, ideal: 318, max: 360)
         }
-        .frame(minWidth: 860, minHeight: 560)
+        .frame(minWidth: 900, minHeight: 560)
         .searchable(text: $searchText, placement: .toolbar, prompt: "Search providers")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -109,6 +112,7 @@ struct DashboardWindowView: View {
                 } label: {
                     Label("Inspector", systemImage: "sidebar.right")
                 }
+                .disabled(store.accounts.isEmpty)
                 .help(store.showInspector ? "Hide Inspector" : "Show Inspector")
             }
         }
@@ -321,21 +325,24 @@ struct DashboardWindowView: View {
                 apiCreditsSummaryCard
             }
         }
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var subscriptionsSummaryCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
                 Text("Subscriptions")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
-                Spacer()
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                Spacer(minLength: 4)
                 Text("\(store.subscriptionAccounts.filter(\.isEnabled).count) active")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                     .monospacedDigit()
+                    .lineLimit(1)
             }
+            .frame(height: 20)
 
             if let tight = store.tightestSubscription {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -343,9 +350,12 @@ struct DashboardWindowView: View {
                         .font(.system(size: 26, weight: .semibold))
                         .monospacedDigit()
                         .tracking(-0.3)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                     Text("lowest \(tight.window.label.lowercased())")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
 
                 HStack(spacing: 6) {
@@ -371,6 +381,7 @@ struct DashboardWindowView: View {
                 Text("Refresh to load active quota windows")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             } else {
                 Text("Not connected")
                     .font(.system(size: 18, weight: .medium))
@@ -384,72 +395,24 @@ struct DashboardWindowView: View {
                 .buttonStyle(.link)
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, minHeight: 108, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, minHeight: 108, maxHeight: 108, alignment: .topLeading)
         .hairlineSurface(cornerRadius: 10)
     }
 
     private var apiCreditsSummaryCard: some View {
-        HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("API Credits")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    if combinedTrendPoints.count < 2 {
-                        Text("\(store.apiCreditAccounts.filter(\.isEnabled).count) wallets")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                            .monospacedDigit()
-                    }
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 6) {
+                Text("API Credits")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .layoutPriority(1)
 
-                if let primary = store.totalsByCurrency.first {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(BalanceFormatter.format(primary.total, currency: primary.currency))
-                            .font(.system(size: 26, weight: .semibold))
-                            .monospacedDigit()
-                            .tracking(-0.3)
-                        Text(primary.currency)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    Text(store.apiCreditAccounts.isEmpty ? "No wallets" : "—")
-                        .font(.system(size: store.apiCreditAccounts.isEmpty ? 18 : 26, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
+                Spacer(minLength: 4)
 
-                HStack(spacing: 8) {
-                    Text("\(store.apiCreditAccounts.filter(\.isEnabled).count) active")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    if store.totalsByCurrency.count > 1 {
-                        ForEach(store.totalsByCurrency.dropFirst(), id: \.currency) { extra in
-                            Text("· \(BalanceFormatter.format(extra.total, currency: extra.currency))")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        }
-                    }
-
-                    if store.attentionCount > 0 {
-                        Text("· \(store.attentionCount) alert\(store.attentionCount == 1 ? "" : "s")")
-                            .font(.caption)
-                            .foregroundStyle(CreditBarTheme.warning)
-                    }
-                }
-                .lineLimit(1)
-            }
-
-            if combinedTrendPoints.count >= 2 {
-                Spacer(minLength: 8)
-                VStack(alignment: .trailing, spacing: 4) {
-                    Text("7-day trend")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                if combinedTrendPoints.count >= 2 {
                     Chart(combinedTrendPoints, id: \.day) { item in
                         AreaMark(
                             x: .value("Day", item.day),
@@ -457,7 +420,7 @@ struct DashboardWindowView: View {
                         )
                         .foregroundStyle(
                             LinearGradient(
-                                colors: [Color.primary.opacity(0.09), Color.primary.opacity(0.0)],
+                                colors: [Color.primary.opacity(0.11), Color.primary.opacity(0.0)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
@@ -469,17 +432,66 @@ struct DashboardWindowView: View {
                             y: .value("Balance", item.total)
                         )
                         .foregroundStyle(Color.primary.opacity(0.5))
-                        .lineStyle(StrokeStyle(lineWidth: 1.5))
+                        .lineStyle(StrokeStyle(lineWidth: 1.4))
                         .interpolationMethod(.monotone)
                     }
                     .chartXAxis(.hidden)
                     .chartYAxis(.hidden)
-                    .frame(width: 132, height: 46)
+                    .frame(width: 56, height: 18)
+                } else {
+                    Text("\(store.apiCreditAccounts.filter(\.isEnabled).count) wallets")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .monospacedDigit()
+                        .lineLimit(1)
                 }
             }
+            .frame(height: 20)
+
+            if let primary = store.totalsByCurrency.first {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(BalanceFormatter.format(primary.total, currency: primary.currency))
+                        .font(.system(size: 26, weight: .semibold))
+                        .monospacedDigit()
+                        .tracking(-0.3)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Text(primary.currency)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            } else {
+                Text(store.apiCreditAccounts.isEmpty ? "No wallets" : "—")
+                    .font(.system(size: store.apiCreditAccounts.isEmpty ? 18 : 26, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 8) {
+                Text("\(store.apiCreditAccounts.filter(\.isEnabled).count) active")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                if store.totalsByCurrency.count > 1 {
+                    ForEach(store.totalsByCurrency.dropFirst(), id: \.currency) { extra in
+                        Text("· \(BalanceFormatter.format(extra.total, currency: extra.currency))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                }
+
+                if store.attentionCount > 0 {
+                    Text("· \(store.attentionCount) alert\(store.attentionCount == 1 ? "" : "s")")
+                        .font(.caption)
+                        .foregroundStyle(CreditBarTheme.warning)
+                }
+            }
+            .lineLimit(1)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, minHeight: 108, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, minHeight: 108, maxHeight: 108, alignment: .topLeading)
         .hairlineSurface(cornerRadius: 10)
     }
 
@@ -549,7 +561,7 @@ struct DashboardWindowView: View {
             }
 
             let columns = [
-                GridItem(.adaptive(minimum: 270, maximum: 520), spacing: 12)
+                GridItem(.adaptive(minimum: 250, maximum: 520), spacing: 12)
             ]
 
             LazyVGrid(columns: columns, spacing: 12) {
@@ -1012,9 +1024,11 @@ private struct DashboardSubscriptionCard: View {
                     .monospacedDigit()
                     .lineLimit(1)
             }
+
+            Spacer(minLength: 0)
         }
         .padding(14)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(isSelected

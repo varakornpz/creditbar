@@ -303,8 +303,13 @@ struct BalanceWidget: Widget {
 }
 
 struct BalanceWidgetEntryView: View {
-    @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetFamily) private var envFamily
     let entry: BalanceWidgetEntry
+    var previewFamily: WidgetFamily? = nil
+
+    private var family: WidgetFamily {
+        previewFamily ?? envFamily
+    }
 
     private let dashboardURL = URL(string: "creditbar://dashboard")!
 
@@ -344,7 +349,6 @@ struct BalanceWidgetEntryView: View {
                 subtleFooter
             }
         }
-        .padding(2)
     }
 
     // MARK: - Medium Widget (up to 5 rich rows or 10 in 2-column grid, headerless)
@@ -367,6 +371,8 @@ struct BalanceWidgetEntryView: View {
                         Link(destination: item.deepLinkURL) {
                             widgetAccountRow(item, showSubline: true)
                         }
+                        .tint(Color(nsColor: .labelColor))
+                        .foregroundStyle(Color(nsColor: .labelColor))
                     }
                 }
                 Spacer(minLength: 0)
@@ -381,13 +387,14 @@ struct BalanceWidgetEntryView: View {
                         Link(destination: item.deepLinkURL) {
                             compactRow(item)
                         }
+                        .tint(Color(nsColor: .labelColor))
+                        .foregroundStyle(Color(nsColor: .labelColor))
                     }
                 }
                 Spacer(minLength: 0)
                 subtleFooter
             }
         }
-        .padding(2)
     }
 
     // MARK: - Large Widget (up to 10 providers, headerless)
@@ -412,13 +419,14 @@ struct BalanceWidgetEntryView: View {
                         Link(destination: item.deepLinkURL) {
                             widgetAccountRow(item, showSubline: true)
                         }
+                        .tint(Color(nsColor: .labelColor))
+                        .foregroundStyle(Color(nsColor: .labelColor))
                     }
                 }
                 Spacer(minLength: 0)
                 subtleFooter
             }
         }
-        .padding(2)
     }
 
     // MARK: - Shared Components
@@ -452,11 +460,11 @@ struct BalanceWidgetEntryView: View {
                 fallbackSymbol: item.iconSymbol,
                 size: 12,
                 inset: 0.04,
-                tint: Color.primary.opacity(0.76)
+                tint: Color(nsColor: .secondaryLabelColor)
             )
             Text(item.name)
                 .font(.caption2.weight(.medium))
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color(nsColor: .labelColor))
                 .lineLimit(1)
             Spacer(minLength: 4)
             if item.status != .ok {
@@ -466,7 +474,7 @@ struct BalanceWidgetEntryView: View {
             }
             Text(item.compactValueText)
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color(nsColor: .labelColor))
                 .monospacedDigit()
         }
     }
@@ -480,18 +488,18 @@ struct BalanceWidgetEntryView: View {
                     fallbackSymbol: item.iconSymbol,
                     size: 13,
                     inset: 0.04,
-                    tint: Color.primary.opacity(0.76)
+                    tint: Color(nsColor: .secondaryLabelColor)
                 )
 
                 Text(item.name)
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Color(nsColor: .labelColor))
                     .lineLimit(1)
 
                 if item.isSubscription, let plan = item.planName, !plan.isEmpty {
                     Text(plan)
                         .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                         .lineLimit(1)
                 }
 
@@ -500,7 +508,7 @@ struct BalanceWidgetEntryView: View {
                 if showSubline, let hint = item.inlineHintText {
                     Text(hint)
                         .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                         .monospacedDigit()
                         .lineLimit(1)
                 }
@@ -513,7 +521,7 @@ struct BalanceWidgetEntryView: View {
 
                 Text(item.fullValueText)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Color(nsColor: .labelColor))
                     .monospacedDigit()
             }
 

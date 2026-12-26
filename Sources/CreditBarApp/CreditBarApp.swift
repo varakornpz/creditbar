@@ -104,7 +104,7 @@ struct CreditBarApp: App {
                     handleDeepLink(url)
                 }
         }
-        .defaultSize(width: 1080, height: 680)
+        .defaultSize(width: 1140, height: 700)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Add Provider…") {
@@ -126,7 +126,7 @@ struct CreditBarApp: App {
                 .environment(store)
         }
         .windowResizability(.contentSize)
-        .defaultSize(width: 520, height: 500)
+        .defaultSize(width: 520, height: 642)
     }
 
     private func wireDeepLinkHandler() {

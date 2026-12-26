@@ -65,9 +65,9 @@ struct AccountEditorSheet: View {
             sheetHeader
             Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 14) {
                     if existingAccount == nil {
-                        accountKindPicker
+                        accountKindSwitcher
                     }
 
                     if accountKind == .subscription {
@@ -84,20 +84,22 @@ struct AccountEditorSheet: View {
                         liveTesterSection
                     }
                 }
-                .padding(20)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 16)
             }
             Divider()
             sheetFooter
         }
-        .frame(width: 640, height: 670)
+        .frame(width: 600, height: 706)
+        .background(Color(nsColor: .windowBackgroundColor))
         .onAppear(perform: populateInitialValues)
         .onDisappear(perform: cancelActiveSignIn)
     }
 
-    // MARK: - Header & Type Switch
+    // MARK: - Header & Full-Width Type Switcher
 
     private var sheetHeader: some View {
-        HStack {
+        HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(existingAccount == nil ? "Add Provider" : "Edit Provider")
                     .font(.headline)
@@ -108,25 +110,27 @@ struct AccountEditorSheet: View {
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
             }
-            Spacer()
+            Spacer(minLength: 8)
             Button("Cancel") {
                 cancelActiveSignIn()
                 dismiss()
             }
             .keyboardShortcut(.cancelAction)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 14)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
     }
 
-    private var accountKindPicker: some View {
-        Picker("Provider Type", selection: $accountKind) {
-            Text("Subscription (ChatGPT, Claude…)").tag(AccountKind.subscription)
-            Text("API Credits (Prepaid / JSON)").tag(AccountKind.apiCredit)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
+    private var accountKindSwitcher: some View {
+        EqualWidthSegmentedControl(
+            selection: $accountKind,
+            items: [
+                (.subscription, "Subscription", "ChatGPT, Claude, Cursor, Copilot"),
+                (.apiCredit, "API Credits", "Prepaid wallets & custom JSON")
+            ]
+        )
         .onChange(of: accountKind) { _, newKind in
             cancelActiveSignIn()
             testResult = nil
@@ -143,7 +147,8 @@ struct AccountEditorSheet: View {
     private var subscriptionProviderPicker: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Subscription Service")
-                .font(.subheadline.weight(.semibold))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                 ForEach(SubscriptionProvider.allCases) { provider in
@@ -158,11 +163,11 @@ struct AccountEditorSheet: View {
                                 presetID: provider.presetID,
                                 iconName: provider.iconName,
                                 fallbackSymbol: provider.iconSymbol,
-                                size: 18,
+                                size: 17,
                                 inset: 0.04,
-                                tint: CreditBarTheme.iconInk
+                                tint: isSelected ? .primary : CreditBarTheme.iconInk
                             )
-                            .frame(width: 22, height: 22)
+                            .frame(width: 20, height: 20)
 
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(provider.displayName)
@@ -172,7 +177,7 @@ struct AccountEditorSheet: View {
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
-                            Spacer()
+                            Spacer(minLength: 4)
                             if isSelected {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(.system(size: 13))
@@ -181,17 +186,19 @@ struct AccountEditorSheet: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 9)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(isSelected ? Color.accentColor.opacity(0.09) : Color(nsColor: .controlBackgroundColor))
+                                .fill(isSelected ? Color.accentColor.opacity(0.10) : Color(nsColor: .controlBackgroundColor))
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .strokeBorder(
-                                    isSelected ? Color.accentColor.opacity(0.45) : CreditBarTheme.hairline.opacity(0.75),
+                                    isSelected ? Color.accentColor.opacity(0.50) : CreditBarTheme.hairline.opacity(0.75),
                                     lineWidth: isSelected ? 1 : 0.5
                                 )
                         )
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(existingAccount != nil && !isSelected)
@@ -201,24 +208,24 @@ struct AccountEditorSheet: View {
     }
 
     private var subscriptionAuthSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Authentication")
-                    .font(.subheadline.weight(.semibold))
-                Spacer()
-                Picker("Method", selection: $subscriptionAuthMode) {
-                    ForEach(SubscriptionAuthMode.allCases) { mode in
-                        Text(mode.label).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 310)
-                .onChange(of: subscriptionAuthMode) { _, _ in
-                    cancelActiveSignIn()
-                    loginErrorMessage = nil
-                    refreshLocalDetection()
-                }
+        VStack(alignment: .leading, spacing: 11) {
+            Text("Authentication")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            EqualWidthSegmentedControl(
+                selection: $subscriptionAuthMode,
+                items: [
+                    (.oauth, "Browser Sign-In", nil),
+                    (.localApp, "Local App / CLI", nil),
+                    (.manualToken, "Paste Token", nil)
+                ],
+                compact: true
+            )
+            .onChange(of: subscriptionAuthMode) { _, _ in
+                cancelActiveSignIn()
+                loginErrorMessage = nil
+                refreshLocalDetection()
             }
 
             switch subscriptionAuthMode {
@@ -230,13 +237,13 @@ struct AccountEditorSheet: View {
                 manualTokenAuthContent
             }
         }
-        .padding(14)
+        .padding(13)
         .hairlineSurface(cornerRadius: 10)
     }
 
     @ViewBuilder
     private var oauthAuthContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 9) {
             if let bundle = tokenBundle, !isSigningIn {
                 HStack(spacing: 10) {
                     Image(systemName: "checkmark.circle.fill")
@@ -250,7 +257,7 @@ struct AccountEditorSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    Spacer()
+                    Spacer(minLength: 8)
                     Button("Sign in again") {
                         startBrowserSignIn()
                     }
@@ -258,12 +265,12 @@ struct AccountEditorSheet: View {
                     .controlSize(.small)
                 }
             } else if isSigningIn {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
                         Text("Waiting for \(subscriptionProvider.displayName) authorization…")
                             .font(.callout.weight(.medium))
-                        Spacer()
+                        Spacer(minLength: 8)
                         Button("Cancel") {
                             cancelActiveSignIn()
                         }
@@ -274,11 +281,11 @@ struct AccountEditorSheet: View {
                     if let prompt = activeLoginPrompt {
                         switch prompt {
                         case .deviceCode(let userCode, let verifyURL):
-                            HStack(spacing: 10) {
+                            HStack(spacing: 8) {
                                 Text(userCode)
-                                    .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
                                     .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
+                                    .padding(.vertical, 4)
                                     .background(
                                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                                             .fill(Color.primary.opacity(0.06))
@@ -333,21 +340,25 @@ struct AccountEditorSheet: View {
                     }
                 }
             } else {
-                HStack(spacing: 12) {
+                HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Sign in directly with your normal \(subscriptionProvider.displayName) account.")
+                        Text("Sign in directly with your \(subscriptionProvider.displayName) account.")
                             .font(.callout)
-                        Text("No CLI installation required. Tokens are stored locally in macOS Keychain.")
+                            .lineLimit(1)
+                        Text("No CLI required. OAuth token stays local in macOS Keychain.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
-                    Spacer()
+                    Spacer(minLength: 8)
                     Button {
                         startBrowserSignIn()
                     } label: {
                         Label(subscriptionProvider.signInButtonTitle, systemImage: "safari")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                    .fixedSize()
                 }
             }
 
@@ -385,17 +396,18 @@ struct AccountEditorSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Not detected in \(subscriptionProvider.localSourceDescription)")
                         .font(.callout)
-                    Text("Sign in to that app/CLI first, or switch to Sign in with Browser above.")
+                    Text("Sign in to that app/CLI first, or switch to Browser Sign-In above.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
-            Spacer()
+            Spacer(minLength: 8)
             Button("Rescan") {
                 refreshLocalDetection()
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .fixedSize()
         }
     }
 
@@ -419,23 +431,24 @@ struct AccountEditorSheet: View {
                 }
                 .buttonStyle(.bordered)
             }
-            Text("Stored securely in macOS Keychain. Works with an access token or raw JSON token bundle.")
+            Text("Stored securely in macOS Keychain. Accepts an access token or raw JSON token bundle.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
     }
 
     private var subscriptionIdentitySection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             Text("Display & Alerts")
-                .font(.subheadline.weight(.semibold))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
 
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
                 GridRow {
                     Text("Display name")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(width: 110, alignment: .trailing)
+                        .frame(width: 96, alignment: .trailing)
                     TextField("e.g. ChatGPT Personal", text: $displayName)
                         .textFieldStyle(.roundedBorder)
                 }
@@ -444,7 +457,7 @@ struct AccountEditorSheet: View {
                     Text("Account label")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(width: 110, alignment: .trailing)
+                        .frame(width: 96, alignment: .trailing)
                     TextField("Optional email or workspace", text: $accountEmail)
                         .textFieldStyle(.roundedBorder)
                 }
@@ -453,11 +466,11 @@ struct AccountEditorSheet: View {
                     Text("Low quota alert")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(width: 110, alignment: .trailing)
+                        .frame(width: 96, alignment: .trailing)
                     HStack(spacing: 8) {
                         TextField("15", text: $lowQuotaThresholdText)
                             .textFieldStyle(.roundedBorder)
-                            .frame(width: 64)
+                            .frame(width: 60)
                             .monospacedDigit()
                         Text("% remaining")
                             .font(.caption)
@@ -469,7 +482,7 @@ struct AccountEditorSheet: View {
                 }
             }
         }
-        .padding(14)
+        .padding(13)
         .hairlineSurface(cornerRadius: 10)
     }
 
@@ -478,52 +491,59 @@ struct AccountEditorSheet: View {
     private var presetPickerSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Provider Preset")
-                .font(.subheadline.weight(.semibold))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
 
-            HStack(spacing: 10) {
-                ProviderMarkView(
-                    presetID: selectedPresetID,
-                    iconName: currentPreset?.iconName,
-                    fallbackSymbol: currentPreset?.iconSymbol ?? "curlybraces",
-                    size: 18,
-                    inset: 0.04,
-                    tint: CreditBarTheme.iconInk
-                )
-                .frame(width: 24, height: 24)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    ProviderMarkView(
+                        presetID: selectedPresetID,
+                        iconName: currentPreset?.iconName,
+                        fallbackSymbol: currentPreset?.iconSymbol ?? "curlybraces",
+                        size: 17,
+                        inset: 0.04,
+                        tint: CreditBarTheme.iconInk
+                    )
+                    .frame(width: 22, height: 22)
 
-                Picker("Preset", selection: $selectedPresetID) {
-                    ForEach(store.allPresets) { preset in
-                        Text("\(preset.name) — \(preset.category)")
-                            .tag(preset.id)
+                    Picker("Preset", selection: $selectedPresetID) {
+                        ForEach(store.allPresets) { preset in
+                            Text("\(preset.name) — \(preset.category)")
+                                .tag(preset.id)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onChange(of: selectedPresetID) { _, newValue in
+                        if let preset = store.allPresets.first(where: { $0.id == newValue }) {
+                            applyPreset(preset)
+                        }
                     }
                 }
-                .labelsHidden()
-                .onChange(of: selectedPresetID) { _, newValue in
-                    if let preset = store.allPresets.first(where: { $0.id == newValue }) {
-                        applyPreset(preset)
-                    }
+
+                if let note = currentPreset?.notes {
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
-
-            if let note = currentPreset?.notes {
-                Text(note)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            .padding(12)
+            .hairlineSurface(cornerRadius: 10)
         }
     }
 
     private var identityAndSecretSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             Text("Credentials & Alerts")
-                .font(.subheadline.weight(.semibold))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
 
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
                 GridRow {
                     Text("Display name")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(width: 110, alignment: .trailing)
+                        .frame(width: 96, alignment: .trailing)
                     TextField("e.g. OpenUncensored Personal", text: $displayName)
                         .textFieldStyle(.roundedBorder)
                 }
@@ -532,7 +552,7 @@ struct AccountEditorSheet: View {
                     Text("API key")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(width: 110, alignment: .trailing)
+                        .frame(width: 96, alignment: .trailing)
                     HStack(spacing: 6) {
                         Group {
                             if showAPIKey {
@@ -558,11 +578,11 @@ struct AccountEditorSheet: View {
                     Text("Low alert")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(width: 110, alignment: .trailing)
+                        .frame(width: 96, alignment: .trailing)
                     HStack(spacing: 10) {
                         TextField("2.00", text: $lowBalanceThresholdText)
                             .textFieldStyle(.roundedBorder)
-                            .frame(width: 82)
+                            .frame(width: 78)
                             .monospacedDigit()
                         Text(defaultCurrency)
                             .font(.caption)
@@ -577,11 +597,11 @@ struct AccountEditorSheet: View {
                     Text("Ref. budget")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(width: 110, alignment: .trailing)
+                        .frame(width: 96, alignment: .trailing)
                     HStack(spacing: 10) {
                         TextField("Optional", text: $referenceBudgetText)
                             .textFieldStyle(.roundedBorder)
-                            .frame(width: 82)
+                            .frame(width: 78)
                             .monospacedDigit()
                         Text("Optional gauge target for prepaid wallets")
                             .font(.caption2)
@@ -591,18 +611,18 @@ struct AccountEditorSheet: View {
                 }
             }
         }
-        .padding(14)
+        .padding(13)
         .hairlineSurface(cornerRadius: 10)
     }
 
     private var advancedEndpointSection: some View {
         DisclosureGroup("Endpoint & JSONPath Mapping", isExpanded: $showAdvancedConfig) {
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
                 GridRow {
                     Text("Endpoint URL")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(width: 110, alignment: .trailing)
+                        .frame(width: 96, alignment: .trailing)
                     HStack(spacing: 8) {
                         Picker("", selection: $method) {
                             ForEach(HTTPMethod.allCases) { m in
@@ -610,7 +630,7 @@ struct AccountEditorSheet: View {
                             }
                         }
                         .labelsHidden()
-                        .frame(width: 78)
+                        .frame(width: 76)
 
                         TextField("https://api.example.com/v1/credits", text: $endpointURL)
                             .textFieldStyle(.roundedBorder)
@@ -622,7 +642,7 @@ struct AccountEditorSheet: View {
                     Text("Auth header")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(width: 110, alignment: .trailing)
+                        .frame(width: 96, alignment: .trailing)
                     HStack(spacing: 8) {
                         TextField("Authorization", text: $authHeaderName)
                             .textFieldStyle(.roundedBorder)
@@ -633,7 +653,7 @@ struct AccountEditorSheet: View {
                         TextField("Bearer ", text: $authHeaderPrefix)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 12, design: .monospaced))
-                            .frame(width: 110)
+                            .frame(width: 100)
                     }
                 }
 
@@ -642,7 +662,7 @@ struct AccountEditorSheet: View {
                         Text("POST body")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .frame(width: 110, alignment: .trailing)
+                            .frame(width: 96, alignment: .trailing)
                         TextField("{}", text: $requestBody)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 12, design: .monospaced))
@@ -653,7 +673,7 @@ struct AccountEditorSheet: View {
                     Text("Remaining path")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(width: 110, alignment: .trailing)
+                        .frame(width: 96, alignment: .trailing)
                     TextField("balance, data.credits (comma-separated fallbacks)", text: $remainingPathsText)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12, design: .monospaced))
@@ -663,7 +683,7 @@ struct AccountEditorSheet: View {
                     Text("Total / Used")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(width: 110, alignment: .trailing)
+                        .frame(width: 96, alignment: .trailing)
                     HStack(spacing: 8) {
                         TextField("total path (optional)", text: $totalPathsText)
                             .textFieldStyle(.roundedBorder)
@@ -678,41 +698,43 @@ struct AccountEditorSheet: View {
                     Text("Currency")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(width: 110, alignment: .trailing)
+                        .frame(width: 96, alignment: .trailing)
                     HStack(spacing: 8) {
                         TextField("USD", text: $defaultCurrency)
                             .textFieldStyle(.roundedBorder)
-                            .frame(width: 72)
+                            .frame(width: 70)
                         TextField("JSONPath for dynamic currency (optional)", text: $currencyPathsText)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 12, design: .monospaced))
                     }
                 }
             }
-            .padding(.top, 10)
+            .padding(.top, 9)
         }
-        .font(.subheadline.weight(.semibold))
-        .padding(14)
+        .font(.caption.weight(.semibold))
+        .padding(13)
         .hairlineSurface(cornerRadius: 10)
     }
 
     // MARK: - Live Tester
 
     private var liveTesterSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(accountKind == .subscription ? "Test Quota Fetch" : "Live Connection & JSON Inspector")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
                     Text(
                         accountKind == .subscription
-                            ? "Verify your sign-in and preview live Session / Weekly quota meters before saving."
-                            : "Test your key against the endpoint and click any discovered JSON field to map it."
+                            ? "Verify sign-in and preview Session / Weekly quota meters before saving."
+                            : "Test your key and click any discovered JSON field to map it."
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 }
-                Spacer()
+                Spacer(minLength: 8)
                 Button {
                     runLiveTest()
                 } label: {
@@ -723,6 +745,8 @@ struct AccountEditorSheet: View {
                     }
                 }
                 .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize()
                 .disabled(isTesting || !canTest)
             }
 
@@ -811,7 +835,7 @@ struct AccountEditorSheet: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(10)
                     }
-                    .frame(maxHeight: 130)
+                    .frame(maxHeight: 120)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(Color(nsColor: .textBackgroundColor))
@@ -823,7 +847,7 @@ struct AccountEditorSheet: View {
                 }
             }
         }
-        .padding(14)
+        .padding(13)
         .hairlineSurface(cornerRadius: 10)
     }
 
@@ -846,7 +870,7 @@ struct AccountEditorSheet: View {
             .keyboardShortcut(.defaultAction)
             .disabled(!canSave)
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 18)
         .padding(.vertical, 12)
     }
 
@@ -919,7 +943,6 @@ struct AccountEditorSheet: View {
             return
         }
 
-        // New provider draft
         if let req = draftRequest {
             accountKind = req.kind
             if req.kind == .subscription {
@@ -1132,5 +1155,64 @@ struct AccountEditorSheet: View {
             testResult = result
             isTesting = false
         }
+    }
+}
+
+/// Full-width, overflow-proof macOS segmented control whose segments always divide
+/// the container evenly and never clip past card boundaries.
+private struct EqualWidthSegmentedControl<Selection: Hashable>: View {
+    @Binding var selection: Selection
+    let items: [(value: Selection, title: String, subtitle: String?)]
+    var compact: Bool = false
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                let isSelected = selection == item.value
+                Button {
+                    withAnimation(.easeInOut(duration: 0.14)) {
+                        selection = item.value
+                    }
+                } label: {
+                    VStack(spacing: 1) {
+                        Text(item.title)
+                            .font(.system(size: compact ? 12 : 12.5, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? .primary : .secondary)
+                            .lineLimit(1)
+                        if let subtitle = item.subtitle {
+                            Text(subtitle)
+                                .font(.system(size: 10))
+                                .foregroundStyle(isSelected ? .secondary : .tertiary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, compact ? 5.5 : 7)
+                    .padding(.horizontal, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: compact ? 6 : 7, style: .continuous)
+                            .fill(isSelected ? Color(nsColor: .controlBackgroundColor) : Color.clear)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: compact ? 6 : 7, style: .continuous)
+                            .strokeBorder(
+                                isSelected ? CreditBarTheme.hairline.opacity(0.9) : Color.clear,
+                                lineWidth: 0.5
+                            )
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: compact ? 8 : 9, style: .continuous)
+                .fill(Color.primary.opacity(0.055))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: compact ? 8 : 9, style: .continuous)
+                .strokeBorder(CreditBarTheme.hairline.opacity(0.6), lineWidth: 0.5)
+        )
     }
 }

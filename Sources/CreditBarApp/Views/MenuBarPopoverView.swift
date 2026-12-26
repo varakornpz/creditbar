@@ -289,6 +289,15 @@ private struct MenuBarSubscriptionRow: View {
         return account.hostDisplay
     }
 
+    private func shortWindowTag(_ window: QuotaWindow) -> String {
+        switch window.label.lowercased() {
+        case "weekly": return "7d"
+        case "session": return "5h"
+        case "monthly", "plan usage": return "Mo"
+        default: return window.label
+        }
+    }
+
     var body: some View {
         Button(action: onSelect) {
             VStack(spacing: 6) {
@@ -341,7 +350,7 @@ private struct MenuBarSubscriptionRow: View {
                                 .font(.system(size: 13, weight: .semibold))
                                 .monospacedDigit()
                             if let secondary = secondaryWindow {
-                                Text("\(secondary.label.prefix(2)) \(BalanceFormatter.formatPercent(secondary.remainingPercent))")
+                                Text("\(shortWindowTag(secondary)) \(BalanceFormatter.formatPercent(secondary.remainingPercent))")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
