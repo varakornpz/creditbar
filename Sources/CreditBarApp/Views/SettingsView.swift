@@ -56,9 +56,9 @@ struct SettingsView: View {
                 .padding(.horizontal, 18)
                 .padding(.top, 16)
                 .padding(.bottom, 22)
+                .suppressAppKitScrollBars()
             }
-            .scrollIndicators(.never)
-            .scrollBounceBehavior(.basedOnSize)
+            .cleanScrollIndicators()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 560, height: 676)
@@ -580,7 +580,7 @@ struct SettingsView: View {
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(CreditBarTheme.hairline.opacity(0.6), lineWidth: 0.5)
+                            .strokeBorder(CreditBarTheme.cardBorder, lineWidth: 1)
                     )
                 }
             }
@@ -763,7 +763,7 @@ private struct SettingsCard<Content: View>: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(CreditBarTheme.hairline.opacity(0.75), lineWidth: 0.5)
+                .strokeBorder(CreditBarTheme.cardBorder, lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
@@ -852,8 +852,8 @@ private struct SettingsHeaderTabButton: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(
-                        isSelected ? CreditBarTheme.hairline.opacity(0.8) : Color.clear,
-                        lineWidth: 0.5
+                        isSelected ? CreditBarTheme.cardBorder : Color.clear,
+                        lineWidth: 1
                     )
             )
             .contentShape(Rectangle())
@@ -879,8 +879,8 @@ private struct ThemeChoiceCard: View {
                     .overlay(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .strokeBorder(
-                                isSelected ? Color.accentColor : CreditBarTheme.hairline.opacity(0.9),
-                                lineWidth: isSelected ? 2 : 0.75
+                                isSelected ? Color.accentColor : CreditBarTheme.cardBorder,
+                                lineWidth: isSelected ? 2 : 1
                             )
                     )
 

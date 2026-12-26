@@ -296,7 +296,9 @@ struct DashboardWindowView: View {
                     .padding(20)
                     .frame(maxWidth: 960, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .top)
+                    .suppressAppKitScrollBars()
                 }
+                .cleanScrollIndicators()
                 .background(Color(nsColor: .windowBackgroundColor))
             }
         }
@@ -1054,8 +1056,8 @@ private struct DashboardSubscriptionCard: View {
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(
-                    isSelected ? Color.accentColor.opacity(0.45) : CreditBarTheme.hairline.opacity(isHovered ? 0.95 : 0.75),
-                    lineWidth: isSelected ? 1 : 0.5
+                    isSelected ? Color.accentColor.opacity(0.55) : CreditBarTheme.cardBorder,
+                    lineWidth: 1
                 )
         )
         .contentShape(Rectangle())

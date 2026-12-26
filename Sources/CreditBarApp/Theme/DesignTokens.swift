@@ -15,6 +15,8 @@ enum CreditBarTheme {
     static let iconInk = Color(nsColor: .secondaryLabelColor)
     /// Crisp Retina hairline separator matching AppKit's native chrome.
     static let hairline = Color(nsColor: .separatorColor)
+    /// Uniform 1pt card border that stays solid and unbroken on both 1x external displays and 2x Retina screens.
+    static let cardBorder = Color.primary.opacity(0.11)
 
     static func statusColor(for status: SnapshotStatus?) -> Color {
         guard let status else { return Color(nsColor: .tertiaryLabelColor) }
@@ -107,14 +109,93 @@ struct HairlineSurfaceModifier: ViewModifier {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(CreditBarTheme.hairline.opacity(0.75), lineWidth: 0.5)
+                    .strokeBorder(CreditBarTheme.cardBorder, lineWidth: 1)
             )
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 }
 
 extension View {
     func hairlineSurface(cornerRadius: CGFloat = 8) -> some View {
         modifier(HairlineSurfaceModifier(cornerRadius: cornerRadius))
+    }
+
+    /// Applies clean scrollbar-free scrolling on SwiftUI ScrollViews.
+    func cleanScrollIndicators() -> some View {
+        self
+            .scrollIndicators(.never)
+            .scrollBounceBehavior(.basedOnSize)
+    }
+
+    /// Attach inside a `ScrollView`'s content to force AppKit's enclosing `NSScrollView`
+    /// into invisible overlay scrollers even when an external mouse forces `.legacy` scrollers.
+    func suppressAppKitScrollBars() -> some View {
+        background(HideAppKitScrollersBridge().allowsHitTesting(false))
+    }
+}
+
+private struct HideAppKitScrollersBridge: NSViewRepresentable {
+    func makeNSView(context: Context) -> ScrollerHidingNSView {
+        ScrollerHidingNSView()
+    }
+
+    func updateNSView(_ nsView: ScrollerHidingNSView, context: Context) {
+        nsView.applyToEnclosingScrollView()
+    }
+
+    final class ScrollerHidingNSView: NSView {
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(handleScrollerStyleChange),
+                name: NSScroller.preferredScrollerStyleDidChangeNotification,
+                object: nil
+            )
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { nil }
+
+        deinit {
+            NotificationCenter.default.removeObserver(self)
+        }
+
+        @objc private func handleScrollerStyleChange() {
+            Task { @MainActor [weak self] in
+                self?.applyToEnclosingScrollView()
+            }
+        }
+
+        override func viewDidMoveToSuperview() {
+            super.viewDidMoveToSuperview()
+            applyToEnclosingScrollView()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            applyToEnclosingScrollView()
+            DispatchQueue.main.async { [weak self] in
+                self?.applyToEnclosingScrollView()
+            }
+        }
+
+        @MainActor
+        func applyToEnclosingScrollView() {
+            var cursor: NSView? = superview
+            while let current = cursor {
+                if let scrollView = current as? NSScrollView {
+                    scrollView.scrollerStyle = .overlay
+                    scrollView.autohidesScrollers = true
+                    scrollView.verticalScroller?.isHidden = true
+                    scrollView.horizontalScroller?.isHidden = true
+                    scrollView.verticalScroller?.alphaValue = 0
+                    scrollView.horizontalScroller?.alphaValue = 0
+                    break
+                }
+                cursor = current.superview
+            }
+        }
     }
 }
 

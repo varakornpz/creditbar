@@ -37,7 +37,9 @@ struct AccountDetailPanel: View {
                 actionsBlock
             }
             .padding(16)
+            .suppressAppKitScrollBars()
         }
+        .cleanScrollIndicators()
         .background(Color(nsColor: .windowBackgroundColor))
         .confirmationDialog(
             "Remove \(account.displayName)?",
@@ -466,7 +468,9 @@ struct AccountDetailPanel: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
+                    .suppressAppKitScrollBars()
             }
+            .cleanScrollIndicators()
             .frame(maxHeight: 160)
             .hairlineSurface(cornerRadius: 8)
             .padding(.top, 4)

@@ -554,7 +554,7 @@ struct BalanceWidgetEntryView: View {
                     .padding(.vertical, 1)
                     .overlay(
                         Capsule()
-                            .strokeBorder(Color.secondary.opacity(0.35), lineWidth: 0.5)
+                            .strokeBorder(Color.secondary.opacity(0.35), lineWidth: 1)
                     )
             }
             Spacer()

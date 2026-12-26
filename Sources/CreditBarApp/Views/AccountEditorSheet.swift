@@ -97,7 +97,9 @@ struct AccountEditorSheet: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 14)
+                .suppressAppKitScrollBars()
             }
+            .cleanScrollIndicators()
             Divider()
             sheetFooter
         }
@@ -272,7 +274,7 @@ struct AccountEditorSheet: View {
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(CreditBarTheme.hairline.opacity(0.8), lineWidth: 0.5)
+                            .strokeBorder(CreditBarTheme.cardBorder, lineWidth: 1)
                     )
                 }
 
@@ -284,71 +286,75 @@ struct AccountEditorSheet: View {
 
                 ScrollViewReader { scrollProxy in
                     ScrollView(.vertical) {
-                        if filteredSubscriptionProviders.isEmpty {
-                            Text("No matching subscription provider")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 28)
-                        } else {
-                            LazyVGrid(columns: columns, spacing: 7) {
-                                ForEach(filteredSubscriptionProviders) { provider in
-                                    let isSelected = subscriptionProvider == provider
-                                    Button {
-                                        subscriptionProvider = provider
-                                        applySubscriptionProvider(provider)
-                                    } label: {
-                                        HStack(spacing: 8) {
-                                            ProviderMarkView(
-                                                presetID: provider.presetID,
-                                                iconName: provider.iconName,
-                                                fallbackSymbol: provider.iconSymbol,
-                                                size: 15,
-                                                inset: 0.04,
-                                                tint: isSelected ? .primary : CreditBarTheme.iconInk
-                                            )
-                                            .frame(width: 18, height: 18)
-
-                                            VStack(alignment: .leading, spacing: 1) {
-                                                Text(provider.compactName)
-                                                    .font(.system(size: 12, weight: .semibold))
-                                                    .foregroundStyle(.primary)
-                                                    .lineLimit(1)
-                                                Text(provider.defaultSubtitle)
-                                                    .font(.system(size: 9.5))
-                                                    .foregroundStyle(.secondary)
-                                                    .lineLimit(1)
-                                            }
-                                            Spacer(minLength: 2)
-                                            if isSelected {
-                                                Image(systemName: "checkmark.circle.fill")
-                                                    .font(.system(size: 12))
-                                                    .foregroundStyle(Color.accentColor)
-                                            }
-                                        }
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 7)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                                                .fill(isSelected ? Color.accentColor.opacity(0.10) : Color(nsColor: .controlBackgroundColor))
-                                        )
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                                                .strokeBorder(
-                                                    isSelected ? Color.accentColor.opacity(0.50) : CreditBarTheme.hairline.opacity(0.75),
-                                                    lineWidth: isSelected ? 1 : 0.5
+                        Group {
+                            if filteredSubscriptionProviders.isEmpty {
+                                Text("No matching subscription provider")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 28)
+                            } else {
+                                LazyVGrid(columns: columns, spacing: 7) {
+                                    ForEach(filteredSubscriptionProviders) { provider in
+                                        let isSelected = subscriptionProvider == provider
+                                        Button {
+                                            subscriptionProvider = provider
+                                            applySubscriptionProvider(provider)
+                                        } label: {
+                                            HStack(spacing: 8) {
+                                                ProviderMarkView(
+                                                    presetID: provider.presetID,
+                                                    iconName: provider.iconName,
+                                                    fallbackSymbol: provider.iconSymbol,
+                                                    size: 15,
+                                                    inset: 0.04,
+                                                    tint: isSelected ? .primary : CreditBarTheme.iconInk
                                                 )
-                                        )
-                                        .contentShape(Rectangle())
+                                                .frame(width: 18, height: 18)
+
+                                                VStack(alignment: .leading, spacing: 1) {
+                                                    Text(provider.compactName)
+                                                        .font(.system(size: 12, weight: .semibold))
+                                                        .foregroundStyle(.primary)
+                                                        .lineLimit(1)
+                                                    Text(provider.defaultSubtitle)
+                                                        .font(.system(size: 9.5))
+                                                        .foregroundStyle(.secondary)
+                                                        .lineLimit(1)
+                                                }
+                                                Spacer(minLength: 2)
+                                                if isSelected {
+                                                    Image(systemName: "checkmark.circle.fill")
+                                                        .font(.system(size: 12))
+                                                        .foregroundStyle(Color.accentColor)
+                                                }
+                                            }
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 7)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                                                    .fill(isSelected ? Color.accentColor.opacity(0.10) : Color(nsColor: .controlBackgroundColor))
+                                            )
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                                                    .strokeBorder(
+                                                        isSelected ? Color.accentColor.opacity(0.55) : CreditBarTheme.cardBorder,
+                                                        lineWidth: 1
+                                                    )
+                                            )
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .id(provider)
                                     }
-                                    .buttonStyle(.plain)
-                                    .id(provider)
                                 }
+                                .padding(8)
                             }
-                            .padding(8)
                         }
+                        .suppressAppKitScrollBars()
                     }
+                    .cleanScrollIndicators()
                     .frame(height: 170)
                     .onAppear {
                         DispatchQueue.main.async {
@@ -362,8 +368,9 @@ struct AccountEditorSheet: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(CreditBarTheme.hairline.opacity(0.7), lineWidth: 0.5)
+                        .strokeBorder(CreditBarTheme.cardBorder, lineWidth: 1)
                 )
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
     }
@@ -968,7 +975,7 @@ struct AccountEditorSheet: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(CreditBarTheme.hairline.opacity(0.75), lineWidth: 0.5)
+                        .strokeBorder(CreditBarTheme.cardBorder, lineWidth: 1)
                 )
 
                 if accountKind == .apiCredit && !result.discoveredNumericFields.isEmpty {
@@ -1008,7 +1015,9 @@ struct AccountEditorSheet: View {
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(10)
+                            .suppressAppKitScrollBars()
                     }
+                    .cleanScrollIndicators()
                     .frame(maxHeight: 120)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -1452,8 +1461,8 @@ private struct EqualWidthSegmentedControl<Selection: Hashable>: View {
                     .overlay(
                         RoundedRectangle(cornerRadius: compact ? 6 : 7, style: .continuous)
                             .strokeBorder(
-                                isSelected ? CreditBarTheme.hairline.opacity(0.9) : Color.clear,
-                                lineWidth: 0.5
+                                isSelected ? CreditBarTheme.cardBorder : Color.clear,
+                                lineWidth: 1
                             )
                     )
                     .contentShape(Rectangle())
@@ -1468,7 +1477,7 @@ private struct EqualWidthSegmentedControl<Selection: Hashable>: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: compact ? 8 : 9, style: .continuous)
-                .strokeBorder(CreditBarTheme.hairline.opacity(0.6), lineWidth: 0.5)
+                .strokeBorder(CreditBarTheme.cardBorder, lineWidth: 1)
         )
     }
 }

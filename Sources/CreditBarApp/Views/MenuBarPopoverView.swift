@@ -198,14 +198,14 @@ struct MenuBarPopoverView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 8)
+                .suppressAppKitScrollBars()
                 .background(
                     GeometryReader { proxy in
                         Color.clear.preference(key: PopoverContentHeightKey.self, value: proxy.size.height)
                     }
                 )
             }
-            .scrollIndicators(.never)
-            .scrollBounceBehavior(.basedOnSize)
+            .cleanScrollIndicators()
             .frame(height: resolvedListHeight)
             .onPreferenceChange(PopoverContentHeightKey.self) { height in
                 if abs(listContentHeight - height) > 0.5 {
