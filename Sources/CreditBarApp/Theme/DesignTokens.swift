@@ -1,20 +1,39 @@
+import AppKit
 import SwiftUI
 import CreditBarCore
 
+/// Native Apple macOS semantic palette.
+/// Avoids custom brand-colored chrome; inherits the user's macOS System Accent Color
+/// and reserves color strictly for actionable states (low balance, depleted, errors).
 enum CreditBarTheme {
-    /// Restrained single primary accent (emerald) + semantic states only.
-    static let healthy = Color(hex: "#10B981")
-    static let warning = Color(hex: "#D97706")
-    static let danger = Color(hex: "#DC2626")
-    static let muted = Color.secondary
-    /// Neutral monochrome icon ink matching OpenUsage's restrained macOS look.
-    static let iconInk = Color.primary.opacity(0.76)
+    static let healthy = Color(nsColor: .systemGreen)
+    static let warning = Color(nsColor: .systemOrange)
+    static let danger = Color(nsColor: .systemRed)
+    static let muted = Color(nsColor: .secondaryLabelColor)
 
-    static func color(for status: SnapshotStatus?) -> Color {
-        guard let status else { return .secondary }
+    /// Restrained monochrome icon ink matching native macOS utilities.
+    static let iconInk = Color(nsColor: .secondaryLabelColor)
+    /// Crisp Retina hairline separator matching AppKit's native chrome.
+    static let hairline = Color(nsColor: .separatorColor)
+
+    static func statusColor(for status: SnapshotStatus?) -> Color {
+        guard let status else { return Color(nsColor: .tertiaryLabelColor) }
         switch status {
         case .ok:
             return healthy
+        case .lowBalance:
+            return warning
+        case .depleted, .authError, .networkError, .parseError:
+            return danger
+        }
+    }
+
+    /// Quiet neutral fill for healthy gauges/charts; shifts to semantic color only when attention is needed.
+    static func gaugeColor(for status: SnapshotStatus?) -> Color {
+        guard let status else { return Color(nsColor: .tertiaryLabelColor) }
+        switch status {
+        case .ok:
+            return Color.primary.opacity(0.45)
         case .lowBalance:
             return warning
         case .depleted, .authError, .networkError, .parseError:
@@ -35,39 +54,19 @@ enum CreditBarTheme {
     }
 }
 
-extension Color {
-    init(hex: String) {
-        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-        var int: UInt64 = 0
-        Scanner(string: cleaned).scanHexInt64(&int)
-        let r, g, b: Double
-        switch cleaned.count {
-        case 6:
-            r = Double((int >> 16) & 0xFF) / 255.0
-            g = Double((int >> 8) & 0xFF) / 255.0
-            b = Double(int & 0xFF) / 255.0
-        default:
-            r = 0.06
-            g = 0.72
-            b = 0.51
-        }
-        self.init(red: r, green: g, blue: b)
-    }
-}
-
 struct StatusDot: View {
     let status: SnapshotStatus?
-    var size: CGFloat = 7
+    var size: CGFloat = 6
 
     var body: some View {
         Circle()
-            .fill(CreditBarTheme.color(for: status))
+            .fill(CreditBarTheme.statusColor(for: status).opacity(status == .ok ? 0.78 : 0.95))
             .frame(width: size, height: size)
     }
 }
 
 struct HairlineSurfaceModifier: ViewModifier {
-    var cornerRadius: CGFloat = 10
+    var cornerRadius: CGFloat = 8
 
     func body(content: Content) -> some View {
         content
@@ -77,13 +76,13 @@ struct HairlineSurfaceModifier: ViewModifier {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                    .strokeBorder(CreditBarTheme.hairline.opacity(0.75), lineWidth: 0.5)
             )
     }
 }
 
 extension View {
-    func hairlineSurface(cornerRadius: CGFloat = 10) -> some View {
+    func hairlineSurface(cornerRadius: CGFloat = 8) -> some View {
         modifier(HairlineSurfaceModifier(cornerRadius: cornerRadius))
     }
 }

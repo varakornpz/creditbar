@@ -7,49 +7,49 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		D84EB1386B9E1B6461348497 /* ProviderMarks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F828A9CDDD0D64CA76A0065 /* ProviderMarks.swift */; };
-		C2A943B50B00B7E6C0F7B3CC /* DemoEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD9166DB3A33FDEFA5B5A973 /* DemoEnvironment.swift */; };
-		DAEE9CFA4672DEA3E6DE6DDB /* BalanceFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03E29848155F6BF1F667F4B9 /* BalanceFetcher.swift */; };
-		3B474641F87DA473B9F2BC77 /* JSONPathExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7A604D09E9F9A27C6319177 /* JSONPathExtractor.swift */; };
-		24564775A7611CD39024951E /* PresetCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B57F77BA709383D438727A2 /* PresetCatalog.swift */; };
-		58A945672C8947DCE08B7832 /* BalanceSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F181E847843C76CFBBB08C8 /* BalanceSnapshot.swift */; };
-		E82C802B2D4642AB1A3B1BFB /* ProviderPreset.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A066896A92136154266120A /* ProviderPreset.swift */; };
-		F8AABC7672029F61C63E4D38 /* TrackedAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04191FB5D0BD794F6238D237 /* TrackedAccount.swift */; };
-		228FB3A9A2A0E9CD66FFF98A /* Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9687389273D1E63279B2DDB0 /* Formatting.swift */; };
-		D53282ECDB4A405746C89BB0 /* SecretStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6370FA8D12D6F4D05FF1594B /* SecretStore.swift */; };
-		C5AF45C6BE0A95395ADDC041 /* SharedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E25BC44AA62126D56F37750 /* SharedStore.swift */; };
-		D8B01BA4C21503255FBCCC68 /* CreditBarApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2800F187B22D0C71C5001A1 /* CreditBarApp.swift */; };
-		A80A546F7F84A2B3B0C0A5C3 /* CreditBarStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD06613963634E197ABFA76C /* CreditBarStore.swift */; };
-		D7BF0DE59FC8A393DF55915D /* DesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A6761A458B8D0C9B336F7A5 /* DesignTokens.swift */; };
-		C72B96E15532803FA9604698 /* AccountDetailPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BF2CD0AB3337EF8CAB2453A /* AccountDetailPanel.swift */; };
-		8408FBA618C0570CD17BBAEA /* AccountEditorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94C9171CBB7515C175CE217C /* AccountEditorSheet.swift */; };
-		1C7B2759BAB458DBE1C9D897 /* DashboardWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2FF05462A7C080649F99EF5 /* DashboardWindowView.swift */; };
-		33969AA6AA6AC56DC02DCAE9 /* DemoModeBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = B91FD33EB60075F8AF60D4C2 /* DemoModeBanner.swift */; };
-		FDC081B186879B1961A60486 /* MenuBarPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74DB092B05A7EF9782B68FFF /* MenuBarPopoverView.swift */; };
+		00665220A0A9796237032B9C /* libCreditBarCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = F9B6CF315677AB7645D597F3 /* libCreditBarCore.a */; };
 		03D882455EE78001EC883D68 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48DBF7CB61CFBA8E769A5156 /* SettingsView.swift */; };
 		06F860D5BC49E2A13C441CBB /* BalanceWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54C51DF9EDA787AB0CB36C8F /* BalanceWidget.swift */; };
-		7C6277C6C9684DB09990BF8D /* CreditBarWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C6E2BB832BBFE313D82C389 /* CreditBarWidgetBundle.swift */; };
-		5DD50DCA5DC2BDCB8C3600AD /* default-presets.json in Resources */ = {isa = PBXBuildFile; fileRef = 265CCA755B52AEDEE6D91014 /* default-presets.json */; };
-		A7529778E5411261DE1753A5 /* default-presets.json in Resources */ = {isa = PBXBuildFile; fileRef = 265CCA755B52AEDEE6D91014 /* default-presets.json */; };
-		29B83CC31733D421E68E2C88 /* custom.svg in Resources */ = {isa = PBXBuildFile; fileRef = BC24FD34D08DA4B50AF2314D /* custom.svg */; };
-		33B02E21D58442A660C9B0B3 /* deepseek.svg in Resources */ = {isa = PBXBuildFile; fileRef = 300785F053CB272C9637A94E /* deepseek.svg */; };
-		ADFD6FBDD70DF272C71566CF /* moonshot.svg in Resources */ = {isa = PBXBuildFile; fileRef = 03744C4CB8F7D81FE989253A /* moonshot.svg */; };
-		1A1A7E40424DFE2F24113884 /* nanogpt.svg in Resources */ = {isa = PBXBuildFile; fileRef = 65061FA0921330178B6BEE4A /* nanogpt.svg */; };
-		5B0B44BA1D8657C8307B8D9E /* oneapi.svg in Resources */ = {isa = PBXBuildFile; fileRef = 9005D940AA208BD4B70A265F /* oneapi.svg */; };
-		7DFD10F9E4049761132B51FB /* openrouter.svg in Resources */ = {isa = PBXBuildFile; fileRef = B85AF6803C9CBF4B202ACAE7 /* openrouter.svg */; };
-		19F63A7481898EAC3C31C586 /* openuncensored.svg in Resources */ = {isa = PBXBuildFile; fileRef = 6D7B092B036835D50CEF4A7C /* openuncensored.svg */; };
-		38897B792F73A19D412255D6 /* siliconflow.svg in Resources */ = {isa = PBXBuildFile; fileRef = A1061BF21A2FF68B79DBFE26 /* siliconflow.svg */; };
-		F7391CE054C5CB2BE12E15F8 /* custom.svg in Resources */ = {isa = PBXBuildFile; fileRef = BC24FD34D08DA4B50AF2314D /* custom.svg */; };
-		1F211C7EDE38332A9797365D /* deepseek.svg in Resources */ = {isa = PBXBuildFile; fileRef = 300785F053CB272C9637A94E /* deepseek.svg */; };
-		5B8E652326D8B76D418CC770 /* moonshot.svg in Resources */ = {isa = PBXBuildFile; fileRef = 03744C4CB8F7D81FE989253A /* moonshot.svg */; };
-		7E1E1E5A67546D012B20CFFB /* nanogpt.svg in Resources */ = {isa = PBXBuildFile; fileRef = 65061FA0921330178B6BEE4A /* nanogpt.svg */; };
-		D60894AAA540FFF84B72F64D /* oneapi.svg in Resources */ = {isa = PBXBuildFile; fileRef = 9005D940AA208BD4B70A265F /* oneapi.svg */; };
-		8AAAD7C87587D2E9C89B27C5 /* openrouter.svg in Resources */ = {isa = PBXBuildFile; fileRef = B85AF6803C9CBF4B202ACAE7 /* openrouter.svg */; };
-		DD708385A99799E2A72E1A3F /* openuncensored.svg in Resources */ = {isa = PBXBuildFile; fileRef = 6D7B092B036835D50CEF4A7C /* openuncensored.svg */; };
 		19D67C90E10A55DB9BBB53BE /* siliconflow.svg in Resources */ = {isa = PBXBuildFile; fileRef = A1061BF21A2FF68B79DBFE26 /* siliconflow.svg */; };
-		00665220A0A9796237032B9C /* libCreditBarCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = F9B6CF315677AB7645D597F3 /* libCreditBarCore.a */; };
-		E92602EC00DA93624B9336C7 /* libCreditBarCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = F9B6CF315677AB7645D597F3 /* libCreditBarCore.a */; };
+		19F63A7481898EAC3C31C586 /* openuncensored.svg in Resources */ = {isa = PBXBuildFile; fileRef = 6D7B092B036835D50CEF4A7C /* openuncensored.svg */; };
+		1A1A7E40424DFE2F24113884 /* nanogpt.svg in Resources */ = {isa = PBXBuildFile; fileRef = 65061FA0921330178B6BEE4A /* nanogpt.svg */; };
+		1C7B2759BAB458DBE1C9D897 /* DashboardWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2FF05462A7C080649F99EF5 /* DashboardWindowView.swift */; };
+		1F211C7EDE38332A9797365D /* deepseek.svg in Resources */ = {isa = PBXBuildFile; fileRef = 300785F053CB272C9637A94E /* deepseek.svg */; };
+		228FB3A9A2A0E9CD66FFF98A /* Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9687389273D1E63279B2DDB0 /* Formatting.swift */; };
+		24564775A7611CD39024951E /* PresetCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B57F77BA709383D438727A2 /* PresetCatalog.swift */; };
+		29B83CC31733D421E68E2C88 /* custom.svg in Resources */ = {isa = PBXBuildFile; fileRef = BC24FD34D08DA4B50AF2314D /* custom.svg */; };
+		33969AA6AA6AC56DC02DCAE9 /* DemoModeBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = B91FD33EB60075F8AF60D4C2 /* DemoModeBanner.swift */; };
+		33B02E21D58442A660C9B0B3 /* deepseek.svg in Resources */ = {isa = PBXBuildFile; fileRef = 300785F053CB272C9637A94E /* deepseek.svg */; };
+		38897B792F73A19D412255D6 /* siliconflow.svg in Resources */ = {isa = PBXBuildFile; fileRef = A1061BF21A2FF68B79DBFE26 /* siliconflow.svg */; };
+		3B474641F87DA473B9F2BC77 /* JSONPathExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7A604D09E9F9A27C6319177 /* JSONPathExtractor.swift */; };
+		58A945672C8947DCE08B7832 /* BalanceSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F181E847843C76CFBBB08C8 /* BalanceSnapshot.swift */; };
+		5B0B44BA1D8657C8307B8D9E /* oneapi.svg in Resources */ = {isa = PBXBuildFile; fileRef = 9005D940AA208BD4B70A265F /* oneapi.svg */; };
+		5B8E652326D8B76D418CC770 /* moonshot.svg in Resources */ = {isa = PBXBuildFile; fileRef = 03744C4CB8F7D81FE989253A /* moonshot.svg */; };
+		5DD50DCA5DC2BDCB8C3600AD /* default-presets.json in Resources */ = {isa = PBXBuildFile; fileRef = 265CCA755B52AEDEE6D91014 /* default-presets.json */; };
+		7C6277C6C9684DB09990BF8D /* CreditBarWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C6E2BB832BBFE313D82C389 /* CreditBarWidgetBundle.swift */; };
+		7DFD10F9E4049761132B51FB /* openrouter.svg in Resources */ = {isa = PBXBuildFile; fileRef = B85AF6803C9CBF4B202ACAE7 /* openrouter.svg */; };
+		7E1E1E5A67546D012B20CFFB /* nanogpt.svg in Resources */ = {isa = PBXBuildFile; fileRef = 65061FA0921330178B6BEE4A /* nanogpt.svg */; };
+		8408FBA618C0570CD17BBAEA /* AccountEditorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94C9171CBB7515C175CE217C /* AccountEditorSheet.swift */; };
+		8AAAD7C87587D2E9C89B27C5 /* openrouter.svg in Resources */ = {isa = PBXBuildFile; fileRef = B85AF6803C9CBF4B202ACAE7 /* openrouter.svg */; };
 		A1BC012635B129A9FF43E448 /* CreditBarWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 5769D72F4204C02DB4C13C6D /* CreditBarWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A7529778E5411261DE1753A5 /* default-presets.json in Resources */ = {isa = PBXBuildFile; fileRef = 265CCA755B52AEDEE6D91014 /* default-presets.json */; };
+		A80A546F7F84A2B3B0C0A5C3 /* CreditBarStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD06613963634E197ABFA76C /* CreditBarStore.swift */; };
+		ADFD6FBDD70DF272C71566CF /* moonshot.svg in Resources */ = {isa = PBXBuildFile; fileRef = 03744C4CB8F7D81FE989253A /* moonshot.svg */; };
+		C2A943B50B00B7E6C0F7B3CC /* DemoEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD9166DB3A33FDEFA5B5A973 /* DemoEnvironment.swift */; };
+		C5AF45C6BE0A95395ADDC041 /* SharedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E25BC44AA62126D56F37750 /* SharedStore.swift */; };
+		C72B96E15532803FA9604698 /* AccountDetailPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BF2CD0AB3337EF8CAB2453A /* AccountDetailPanel.swift */; };
+		D53282ECDB4A405746C89BB0 /* SecretStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6370FA8D12D6F4D05FF1594B /* SecretStore.swift */; };
+		D60894AAA540FFF84B72F64D /* oneapi.svg in Resources */ = {isa = PBXBuildFile; fileRef = 9005D940AA208BD4B70A265F /* oneapi.svg */; };
+		D7BF0DE59FC8A393DF55915D /* DesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A6761A458B8D0C9B336F7A5 /* DesignTokens.swift */; };
+		D84EB1386B9E1B6461348497 /* ProviderMarks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F828A9CDDD0D64CA76A0065 /* ProviderMarks.swift */; };
+		D8B01BA4C21503255FBCCC68 /* CreditBarApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2800F187B22D0C71C5001A1 /* CreditBarApp.swift */; };
+		DAEE9CFA4672DEA3E6DE6DDB /* BalanceFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03E29848155F6BF1F667F4B9 /* BalanceFetcher.swift */; };
+		DD708385A99799E2A72E1A3F /* openuncensored.svg in Resources */ = {isa = PBXBuildFile; fileRef = 6D7B092B036835D50CEF4A7C /* openuncensored.svg */; };
+		E82C802B2D4642AB1A3B1BFB /* ProviderPreset.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A066896A92136154266120A /* ProviderPreset.swift */; };
+		E92602EC00DA93624B9336C7 /* libCreditBarCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = F9B6CF315677AB7645D597F3 /* libCreditBarCore.a */; };
+		F7391CE054C5CB2BE12E15F8 /* custom.svg in Resources */ = {isa = PBXBuildFile; fileRef = BC24FD34D08DA4B50AF2314D /* custom.svg */; };
+		F8AABC7672029F61C63E4D38 /* TrackedAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04191FB5D0BD794F6238D237 /* TrackedAccount.swift */; };
+		FDC081B186879B1961A60486 /* MenuBarPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74DB092B05A7EF9782B68FFF /* MenuBarPopoverView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -91,44 +91,44 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		0F828A9CDDD0D64CA76A0065 /* ProviderMarks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ProviderMarks.swift"; path = "Sources/CreditBarCore/Assets/ProviderMarks.swift"; sourceTree = SOURCE_ROOT; };
-		CD9166DB3A33FDEFA5B5A973 /* DemoEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DemoEnvironment.swift"; path = "Sources/CreditBarCore/Demo/DemoEnvironment.swift"; sourceTree = SOURCE_ROOT; };
-		03E29848155F6BF1F667F4B9 /* BalanceFetcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BalanceFetcher.swift"; path = "Sources/CreditBarCore/Engine/BalanceFetcher.swift"; sourceTree = SOURCE_ROOT; };
-		F7A604D09E9F9A27C6319177 /* JSONPathExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "JSONPathExtractor.swift"; path = "Sources/CreditBarCore/Engine/JSONPathExtractor.swift"; sourceTree = SOURCE_ROOT; };
-		2B57F77BA709383D438727A2 /* PresetCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PresetCatalog.swift"; path = "Sources/CreditBarCore/Engine/PresetCatalog.swift"; sourceTree = SOURCE_ROOT; };
-		9F181E847843C76CFBBB08C8 /* BalanceSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BalanceSnapshot.swift"; path = "Sources/CreditBarCore/Models/BalanceSnapshot.swift"; sourceTree = SOURCE_ROOT; };
-		4A066896A92136154266120A /* ProviderPreset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ProviderPreset.swift"; path = "Sources/CreditBarCore/Models/ProviderPreset.swift"; sourceTree = SOURCE_ROOT; };
-		04191FB5D0BD794F6238D237 /* TrackedAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TrackedAccount.swift"; path = "Sources/CreditBarCore/Models/TrackedAccount.swift"; sourceTree = SOURCE_ROOT; };
-		9687389273D1E63279B2DDB0 /* Formatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Formatting.swift"; path = "Sources/CreditBarCore/Storage/Formatting.swift"; sourceTree = SOURCE_ROOT; };
-		6370FA8D12D6F4D05FF1594B /* SecretStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SecretStore.swift"; path = "Sources/CreditBarCore/Storage/SecretStore.swift"; sourceTree = SOURCE_ROOT; };
-		7E25BC44AA62126D56F37750 /* SharedStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SharedStore.swift"; path = "Sources/CreditBarCore/Storage/SharedStore.swift"; sourceTree = SOURCE_ROOT; };
-		E2800F187B22D0C71C5001A1 /* CreditBarApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CreditBarApp.swift"; path = "Sources/CreditBarApp/CreditBarApp.swift"; sourceTree = SOURCE_ROOT; };
-		FD06613963634E197ABFA76C /* CreditBarStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CreditBarStore.swift"; path = "Sources/CreditBarApp/State/CreditBarStore.swift"; sourceTree = SOURCE_ROOT; };
-		4A6761A458B8D0C9B336F7A5 /* DesignTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DesignTokens.swift"; path = "Sources/CreditBarApp/Theme/DesignTokens.swift"; sourceTree = SOURCE_ROOT; };
-		0BF2CD0AB3337EF8CAB2453A /* AccountDetailPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AccountDetailPanel.swift"; path = "Sources/CreditBarApp/Views/AccountDetailPanel.swift"; sourceTree = SOURCE_ROOT; };
-		94C9171CBB7515C175CE217C /* AccountEditorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AccountEditorSheet.swift"; path = "Sources/CreditBarApp/Views/AccountEditorSheet.swift"; sourceTree = SOURCE_ROOT; };
-		E2FF05462A7C080649F99EF5 /* DashboardWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DashboardWindowView.swift"; path = "Sources/CreditBarApp/Views/DashboardWindowView.swift"; sourceTree = SOURCE_ROOT; };
-		B91FD33EB60075F8AF60D4C2 /* DemoModeBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DemoModeBanner.swift"; path = "Sources/CreditBarApp/Views/DemoModeBanner.swift"; sourceTree = SOURCE_ROOT; };
-		74DB092B05A7EF9782B68FFF /* MenuBarPopoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MenuBarPopoverView.swift"; path = "Sources/CreditBarApp/Views/MenuBarPopoverView.swift"; sourceTree = SOURCE_ROOT; };
-		48DBF7CB61CFBA8E769A5156 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsView.swift"; path = "Sources/CreditBarApp/Views/SettingsView.swift"; sourceTree = SOURCE_ROOT; };
-		54C51DF9EDA787AB0CB36C8F /* BalanceWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BalanceWidget.swift"; path = "Sources/CreditBarWidget/BalanceWidget.swift"; sourceTree = SOURCE_ROOT; };
-		6C6E2BB832BBFE313D82C389 /* CreditBarWidgetBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CreditBarWidgetBundle.swift"; path = "Sources/CreditBarWidget/CreditBarWidgetBundle.swift"; sourceTree = SOURCE_ROOT; };
+		00C6FACF5438DEEB48BDE7A9 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = Sources/CreditBarWidget/Resources/Info.plist; sourceTree = SOURCE_ROOT; };
+		03744C4CB8F7D81FE989253A /* moonshot.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = moonshot.svg; path = Sources/CreditBarCore/Resources/ProviderIcons/moonshot.svg; sourceTree = SOURCE_ROOT; };
+		03E29848155F6BF1F667F4B9 /* BalanceFetcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BalanceFetcher.swift; path = Sources/CreditBarCore/Engine/BalanceFetcher.swift; sourceTree = SOURCE_ROOT; };
+		04191FB5D0BD794F6238D237 /* TrackedAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TrackedAccount.swift; path = Sources/CreditBarCore/Models/TrackedAccount.swift; sourceTree = SOURCE_ROOT; };
+		0BF2CD0AB3337EF8CAB2453A /* AccountDetailPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AccountDetailPanel.swift; path = Sources/CreditBarApp/Views/AccountDetailPanel.swift; sourceTree = SOURCE_ROOT; };
+		0F828A9CDDD0D64CA76A0065 /* ProviderMarks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ProviderMarks.swift; path = Sources/CreditBarCore/Assets/ProviderMarks.swift; sourceTree = SOURCE_ROOT; };
 		265CCA755B52AEDEE6D91014 /* default-presets.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "default-presets.json"; path = "Sources/CreditBarCore/Resources/default-presets.json"; sourceTree = SOURCE_ROOT; };
-		BC24FD34D08DA4B50AF2314D /* custom.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "custom.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/custom.svg"; sourceTree = SOURCE_ROOT; };
-		300785F053CB272C9637A94E /* deepseek.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "deepseek.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/deepseek.svg"; sourceTree = SOURCE_ROOT; };
-		03744C4CB8F7D81FE989253A /* moonshot.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "moonshot.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/moonshot.svg"; sourceTree = SOURCE_ROOT; };
-		65061FA0921330178B6BEE4A /* nanogpt.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "nanogpt.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/nanogpt.svg"; sourceTree = SOURCE_ROOT; };
-		9005D940AA208BD4B70A265F /* oneapi.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "oneapi.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/oneapi.svg"; sourceTree = SOURCE_ROOT; };
-		B85AF6803C9CBF4B202ACAE7 /* openrouter.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "openrouter.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/openrouter.svg"; sourceTree = SOURCE_ROOT; };
-		6D7B092B036835D50CEF4A7C /* openuncensored.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "openuncensored.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/openuncensored.svg"; sourceTree = SOURCE_ROOT; };
-		A1061BF21A2FF68B79DBFE26 /* siliconflow.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "siliconflow.svg"; path = "Sources/CreditBarCore/Resources/ProviderIcons/siliconflow.svg"; sourceTree = SOURCE_ROOT; };
-		CB9485BA4A8A34365810B407 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Info.plist"; path = "Sources/CreditBarApp/Resources/Info.plist"; sourceTree = SOURCE_ROOT; };
-		BF5FD06D82FB0E0B0E0CC90A /* CreditBar.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = "CreditBar.entitlements"; path = "Sources/CreditBarApp/Resources/CreditBar.entitlements"; sourceTree = SOURCE_ROOT; };
-		00C6FACF5438DEEB48BDE7A9 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Info.plist"; path = "Sources/CreditBarWidget/Resources/Info.plist"; sourceTree = SOURCE_ROOT; };
-		30AE6F5DB62D84057AA29F2D /* CreditBarWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = "CreditBarWidget.entitlements"; path = "Sources/CreditBarWidget/Resources/CreditBarWidget.entitlements"; sourceTree = SOURCE_ROOT; };
-		F9B6CF315677AB7645D597F3 /* libCreditBarCore.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libCreditBarCore.a; sourceTree = BUILT_PRODUCTS_DIR; };
-		CA9B6C4BFE11F018EDCE05FA /* CreditBar.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CreditBar.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		2B57F77BA709383D438727A2 /* PresetCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PresetCatalog.swift; path = Sources/CreditBarCore/Engine/PresetCatalog.swift; sourceTree = SOURCE_ROOT; };
+		300785F053CB272C9637A94E /* deepseek.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = deepseek.svg; path = Sources/CreditBarCore/Resources/ProviderIcons/deepseek.svg; sourceTree = SOURCE_ROOT; };
+		30AE6F5DB62D84057AA29F2D /* CreditBarWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = CreditBarWidget.entitlements; path = Sources/CreditBarWidget/Resources/CreditBarWidget.entitlements; sourceTree = SOURCE_ROOT; };
+		48DBF7CB61CFBA8E769A5156 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SettingsView.swift; path = Sources/CreditBarApp/Views/SettingsView.swift; sourceTree = SOURCE_ROOT; };
+		4A066896A92136154266120A /* ProviderPreset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ProviderPreset.swift; path = Sources/CreditBarCore/Models/ProviderPreset.swift; sourceTree = SOURCE_ROOT; };
+		4A6761A458B8D0C9B336F7A5 /* DesignTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DesignTokens.swift; path = Sources/CreditBarApp/Theme/DesignTokens.swift; sourceTree = SOURCE_ROOT; };
+		54C51DF9EDA787AB0CB36C8F /* BalanceWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BalanceWidget.swift; path = Sources/CreditBarWidget/BalanceWidget.swift; sourceTree = SOURCE_ROOT; };
 		5769D72F4204C02DB4C13C6D /* CreditBarWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = CreditBarWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		6370FA8D12D6F4D05FF1594B /* SecretStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SecretStore.swift; path = Sources/CreditBarCore/Storage/SecretStore.swift; sourceTree = SOURCE_ROOT; };
+		65061FA0921330178B6BEE4A /* nanogpt.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = nanogpt.svg; path = Sources/CreditBarCore/Resources/ProviderIcons/nanogpt.svg; sourceTree = SOURCE_ROOT; };
+		6C6E2BB832BBFE313D82C389 /* CreditBarWidgetBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CreditBarWidgetBundle.swift; path = Sources/CreditBarWidget/CreditBarWidgetBundle.swift; sourceTree = SOURCE_ROOT; };
+		6D7B092B036835D50CEF4A7C /* openuncensored.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = openuncensored.svg; path = Sources/CreditBarCore/Resources/ProviderIcons/openuncensored.svg; sourceTree = SOURCE_ROOT; };
+		74DB092B05A7EF9782B68FFF /* MenuBarPopoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MenuBarPopoverView.swift; path = Sources/CreditBarApp/Views/MenuBarPopoverView.swift; sourceTree = SOURCE_ROOT; };
+		7E25BC44AA62126D56F37750 /* SharedStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SharedStore.swift; path = Sources/CreditBarCore/Storage/SharedStore.swift; sourceTree = SOURCE_ROOT; };
+		9005D940AA208BD4B70A265F /* oneapi.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = oneapi.svg; path = Sources/CreditBarCore/Resources/ProviderIcons/oneapi.svg; sourceTree = SOURCE_ROOT; };
+		94C9171CBB7515C175CE217C /* AccountEditorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AccountEditorSheet.swift; path = Sources/CreditBarApp/Views/AccountEditorSheet.swift; sourceTree = SOURCE_ROOT; };
+		9687389273D1E63279B2DDB0 /* Formatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Formatting.swift; path = Sources/CreditBarCore/Storage/Formatting.swift; sourceTree = SOURCE_ROOT; };
+		9F181E847843C76CFBBB08C8 /* BalanceSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BalanceSnapshot.swift; path = Sources/CreditBarCore/Models/BalanceSnapshot.swift; sourceTree = SOURCE_ROOT; };
+		A1061BF21A2FF68B79DBFE26 /* siliconflow.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = siliconflow.svg; path = Sources/CreditBarCore/Resources/ProviderIcons/siliconflow.svg; sourceTree = SOURCE_ROOT; };
+		B85AF6803C9CBF4B202ACAE7 /* openrouter.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = openrouter.svg; path = Sources/CreditBarCore/Resources/ProviderIcons/openrouter.svg; sourceTree = SOURCE_ROOT; };
+		B91FD33EB60075F8AF60D4C2 /* DemoModeBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DemoModeBanner.swift; path = Sources/CreditBarApp/Views/DemoModeBanner.swift; sourceTree = SOURCE_ROOT; };
+		BC24FD34D08DA4B50AF2314D /* custom.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = custom.svg; path = Sources/CreditBarCore/Resources/ProviderIcons/custom.svg; sourceTree = SOURCE_ROOT; };
+		BF5FD06D82FB0E0B0E0CC90A /* CreditBar.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = CreditBar.entitlements; path = Sources/CreditBarApp/Resources/CreditBar.entitlements; sourceTree = SOURCE_ROOT; };
+		CA9B6C4BFE11F018EDCE05FA /* CreditBar.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CreditBar.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		CB9485BA4A8A34365810B407 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = Sources/CreditBarApp/Resources/Info.plist; sourceTree = SOURCE_ROOT; };
+		CD9166DB3A33FDEFA5B5A973 /* DemoEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DemoEnvironment.swift; path = Sources/CreditBarCore/Demo/DemoEnvironment.swift; sourceTree = SOURCE_ROOT; };
+		E2800F187B22D0C71C5001A1 /* CreditBarApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CreditBarApp.swift; path = Sources/CreditBarApp/CreditBarApp.swift; sourceTree = SOURCE_ROOT; };
+		E2FF05462A7C080649F99EF5 /* DashboardWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DashboardWindowView.swift; path = Sources/CreditBarApp/Views/DashboardWindowView.swift; sourceTree = SOURCE_ROOT; };
+		F7A604D09E9F9A27C6319177 /* JSONPathExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = JSONPathExtractor.swift; path = Sources/CreditBarCore/Engine/JSONPathExtractor.swift; sourceTree = SOURCE_ROOT; };
+		F9B6CF315677AB7645D597F3 /* libCreditBarCore.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libCreditBarCore.a; sourceTree = BUILT_PRODUCTS_DIR; };
+		FD06613963634E197ABFA76C /* CreditBarStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CreditBarStore.swift; path = Sources/CreditBarApp/State/CreditBarStore.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -136,14 +136,6 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		F001BC2AF9EB5498B3360756 /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				00665220A0A9796237032B9C /* libCreditBarCore.a in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -155,25 +147,44 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F001BC2AF9EB5498B3360756 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				00665220A0A9796237032B9C /* libCreditBarCore.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		DF891E785808226D241F246E = {
+		287AEC40C4FFD108E2FB6C8C /* CreditBarWidget */ = {
 			isa = PBXGroup;
 			children = (
-				A9012353AFD6A66EB75D4BE2 /* Sources */,
-				5151B46607EBC8890D8DFCC2 /* Products */,
+				54C51DF9EDA787AB0CB36C8F /* BalanceWidget.swift */,
+				6C6E2BB832BBFE313D82C389 /* CreditBarWidgetBundle.swift */,
+				00C6FACF5438DEEB48BDE7A9 /* Info.plist */,
+				30AE6F5DB62D84057AA29F2D /* CreditBarWidget.entitlements */,
 			);
+			name = CreditBarWidget;
 			sourceTree = "<group>";
 		};
-		A9012353AFD6A66EB75D4BE2 /* Sources */ = {
+		38CD13A4AD9F322DED41BBA1 /* CreditBarApp */ = {
 			isa = PBXGroup;
 			children = (
-				436640E7C170B2F4767E8F11 /* CreditBarCore */,
-				38CD13A4AD9F322DED41BBA1 /* CreditBarApp */,
-				287AEC40C4FFD108E2FB6C8C /* CreditBarWidget */,
+				E2800F187B22D0C71C5001A1 /* CreditBarApp.swift */,
+				FD06613963634E197ABFA76C /* CreditBarStore.swift */,
+				4A6761A458B8D0C9B336F7A5 /* DesignTokens.swift */,
+				0BF2CD0AB3337EF8CAB2453A /* AccountDetailPanel.swift */,
+				94C9171CBB7515C175CE217C /* AccountEditorSheet.swift */,
+				E2FF05462A7C080649F99EF5 /* DashboardWindowView.swift */,
+				B91FD33EB60075F8AF60D4C2 /* DemoModeBanner.swift */,
+				74DB092B05A7EF9782B68FFF /* MenuBarPopoverView.swift */,
+				48DBF7CB61CFBA8E769A5156 /* SettingsView.swift */,
+				CB9485BA4A8A34365810B407 /* Info.plist */,
+				BF5FD06D82FB0E0B0E0CC90A /* CreditBar.entitlements */,
 			);
-			name = Sources;
+			name = CreditBarApp;
 			sourceTree = "<group>";
 		};
 		436640E7C170B2F4767E8F11 /* CreditBarCore */ = {
@@ -203,35 +214,6 @@
 			name = CreditBarCore;
 			sourceTree = "<group>";
 		};
-		38CD13A4AD9F322DED41BBA1 /* CreditBarApp */ = {
-			isa = PBXGroup;
-			children = (
-				E2800F187B22D0C71C5001A1 /* CreditBarApp.swift */,
-				FD06613963634E197ABFA76C /* CreditBarStore.swift */,
-				4A6761A458B8D0C9B336F7A5 /* DesignTokens.swift */,
-				0BF2CD0AB3337EF8CAB2453A /* AccountDetailPanel.swift */,
-				94C9171CBB7515C175CE217C /* AccountEditorSheet.swift */,
-				E2FF05462A7C080649F99EF5 /* DashboardWindowView.swift */,
-				B91FD33EB60075F8AF60D4C2 /* DemoModeBanner.swift */,
-				74DB092B05A7EF9782B68FFF /* MenuBarPopoverView.swift */,
-				48DBF7CB61CFBA8E769A5156 /* SettingsView.swift */,
-				CB9485BA4A8A34365810B407 /* Info.plist */,
-				BF5FD06D82FB0E0B0E0CC90A /* CreditBar.entitlements */,
-			);
-			name = CreditBarApp;
-			sourceTree = "<group>";
-		};
-		287AEC40C4FFD108E2FB6C8C /* CreditBarWidget */ = {
-			isa = PBXGroup;
-			children = (
-				54C51DF9EDA787AB0CB36C8F /* BalanceWidget.swift */,
-				6C6E2BB832BBFE313D82C389 /* CreditBarWidgetBundle.swift */,
-				00C6FACF5438DEEB48BDE7A9 /* Info.plist */,
-				30AE6F5DB62D84057AA29F2D /* CreditBarWidget.entitlements */,
-			);
-			name = CreditBarWidget;
-			sourceTree = "<group>";
-		};
 		5151B46607EBC8890D8DFCC2 /* Products */ = {
 			isa = PBXGroup;
 			children = (
@@ -242,25 +224,27 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
+		A9012353AFD6A66EB75D4BE2 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				436640E7C170B2F4767E8F11 /* CreditBarCore */,
+				38CD13A4AD9F322DED41BBA1 /* CreditBarApp */,
+				287AEC40C4FFD108E2FB6C8C /* CreditBarWidget */,
+			);
+			name = Sources;
+			sourceTree = "<group>";
+		};
+		DF891E785808226D241F246E = {
+			isa = PBXGroup;
+			children = (
+				A9012353AFD6A66EB75D4BE2 /* Sources */,
+				5151B46607EBC8890D8DFCC2 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		D7D0398F17AF46477D516581 /* CreditBarCore */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = CA8E9407B7425F7150F60AB6 /* Build configuration list for PBXNativeTarget "CreditBarCore" */;
-			buildPhases = (
-				ECA7BB8E00EDDE641F4625B8 /* Sources */,
-				C1BBCB1873485EBDCD6DE94F /* Frameworks */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-			);
-			name = CreditBarCore;
-			productName = CreditBarCore;
-			productReference = F9B6CF315677AB7645D597F3 /* libCreditBarCore.a */;
-			productType = "com.apple.product-type.library.static";
-		};
 		4CC57D9EA54A6599EF85CDCF /* CreditBar */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 23746EFE221170E24101FE05 /* Build configuration list for PBXNativeTarget "CreditBar" */;
@@ -299,6 +283,22 @@
 			productReference = 5769D72F4204C02DB4C13C6D /* CreditBarWidgetExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		D7D0398F17AF46477D516581 /* CreditBarCore */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CA8E9407B7425F7150F60AB6 /* Build configuration list for PBXNativeTarget "CreditBarCore" */;
+			buildPhases = (
+				ECA7BB8E00EDDE641F4625B8 /* Sources */,
+				C1BBCB1873485EBDCD6DE94F /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CreditBarCore;
+			productName = CreditBarCore;
+			productReference = F9B6CF315677AB7645D597F3 /* libCreditBarCore.a */;
+			productType = "com.apple.product-type.library.static";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -307,7 +307,7 @@
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
 				LastSwiftUpdateCheck = 1600;
-				LastUpgradeCheck = 1600;
+				LastUpgradeCheck = 2700;
 			};
 			buildConfigurationList = B0D3B7D22269663DD77FCD84 /* Build configuration list for PBXProject "CreditBar" */;
 			compatibilityVersion = "Xcode 14.0";
@@ -330,56 +330,47 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		E28FAD8F60ECDED9B4AD087A /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				5DD50DCA5DC2BDCB8C3600AD /* default-presets.json in Resources */,
-				29B83CC31733D421E68E2C88 /* custom.svg */,
-				33B02E21D58442A660C9B0B3 /* deepseek.svg */,
-				ADFD6FBDD70DF272C71566CF /* moonshot.svg */,
-				1A1A7E40424DFE2F24113884 /* nanogpt.svg */,
-				5B0B44BA1D8657C8307B8D9E /* oneapi.svg */,
-				7DFD10F9E4049761132B51FB /* openrouter.svg */,
-				19F63A7481898EAC3C31C586 /* openuncensored.svg */,
-				38897B792F73A19D412255D6 /* siliconflow.svg */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 		A0AD9CEC41780F670929E69C /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				A7529778E5411261DE1753A5 /* default-presets.json in Resources */,
-				F7391CE054C5CB2BE12E15F8 /* custom.svg */,
-				1F211C7EDE38332A9797365D /* deepseek.svg */,
-				5B8E652326D8B76D418CC770 /* moonshot.svg */,
-				7E1E1E5A67546D012B20CFFB /* nanogpt.svg */,
-				D60894AAA540FFF84B72F64D /* oneapi.svg */,
-				8AAAD7C87587D2E9C89B27C5 /* openrouter.svg */,
-				DD708385A99799E2A72E1A3F /* openuncensored.svg */,
-				19D67C90E10A55DB9BBB53BE /* siliconflow.svg */,
+				F7391CE054C5CB2BE12E15F8 /* custom.svg in Resources */,
+				1F211C7EDE38332A9797365D /* deepseek.svg in Resources */,
+				5B8E652326D8B76D418CC770 /* moonshot.svg in Resources */,
+				7E1E1E5A67546D012B20CFFB /* nanogpt.svg in Resources */,
+				D60894AAA540FFF84B72F64D /* oneapi.svg in Resources */,
+				8AAAD7C87587D2E9C89B27C5 /* openrouter.svg in Resources */,
+				DD708385A99799E2A72E1A3F /* openuncensored.svg in Resources */,
+				19D67C90E10A55DB9BBB53BE /* siliconflow.svg in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E28FAD8F60ECDED9B4AD087A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5DD50DCA5DC2BDCB8C3600AD /* default-presets.json in Resources */,
+				29B83CC31733D421E68E2C88 /* custom.svg in Resources */,
+				33B02E21D58442A660C9B0B3 /* deepseek.svg in Resources */,
+				ADFD6FBDD70DF272C71566CF /* moonshot.svg in Resources */,
+				1A1A7E40424DFE2F24113884 /* nanogpt.svg in Resources */,
+				5B0B44BA1D8657C8307B8D9E /* oneapi.svg in Resources */,
+				7DFD10F9E4049761132B51FB /* openrouter.svg in Resources */,
+				19F63A7481898EAC3C31C586 /* openuncensored.svg in Resources */,
+				38897B792F73A19D412255D6 /* siliconflow.svg in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		ECA7BB8E00EDDE641F4625B8 /* Sources */ = {
+		85B53C7A615CCE39E04693F3 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				D84EB1386B9E1B6461348497 /* ProviderMarks.swift */,
-				C2A943B50B00B7E6C0F7B3CC /* DemoEnvironment.swift */,
-				DAEE9CFA4672DEA3E6DE6DDB /* BalanceFetcher.swift */,
-				3B474641F87DA473B9F2BC77 /* JSONPathExtractor.swift */,
-				24564775A7611CD39024951E /* PresetCatalog.swift */,
-				58A945672C8947DCE08B7832 /* BalanceSnapshot.swift */,
-				E82C802B2D4642AB1A3B1BFB /* ProviderPreset.swift */,
-				F8AABC7672029F61C63E4D38 /* TrackedAccount.swift */,
-				228FB3A9A2A0E9CD66FFF98A /* Formatting.swift */,
-				D53282ECDB4A405746C89BB0 /* SecretStore.swift */,
-				C5AF45C6BE0A95395ADDC041 /* SharedStore.swift */,
+				06F860D5BC49E2A13C441CBB /* BalanceWidget.swift in Sources */,
+				7C6277C6C9684DB09990BF8D /* CreditBarWidgetBundle.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -387,24 +378,33 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				D8B01BA4C21503255FBCCC68 /* CreditBarApp.swift */,
-				A80A546F7F84A2B3B0C0A5C3 /* CreditBarStore.swift */,
-				D7BF0DE59FC8A393DF55915D /* DesignTokens.swift */,
-				C72B96E15532803FA9604698 /* AccountDetailPanel.swift */,
-				8408FBA618C0570CD17BBAEA /* AccountEditorSheet.swift */,
-				1C7B2759BAB458DBE1C9D897 /* DashboardWindowView.swift */,
-				33969AA6AA6AC56DC02DCAE9 /* DemoModeBanner.swift */,
-				FDC081B186879B1961A60486 /* MenuBarPopoverView.swift */,
-				03D882455EE78001EC883D68 /* SettingsView.swift */,
+				D8B01BA4C21503255FBCCC68 /* CreditBarApp.swift in Sources */,
+				A80A546F7F84A2B3B0C0A5C3 /* CreditBarStore.swift in Sources */,
+				D7BF0DE59FC8A393DF55915D /* DesignTokens.swift in Sources */,
+				C72B96E15532803FA9604698 /* AccountDetailPanel.swift in Sources */,
+				8408FBA618C0570CD17BBAEA /* AccountEditorSheet.swift in Sources */,
+				1C7B2759BAB458DBE1C9D897 /* DashboardWindowView.swift in Sources */,
+				33969AA6AA6AC56DC02DCAE9 /* DemoModeBanner.swift in Sources */,
+				FDC081B186879B1961A60486 /* MenuBarPopoverView.swift in Sources */,
+				03D882455EE78001EC883D68 /* SettingsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		85B53C7A615CCE39E04693F3 /* Sources */ = {
+		ECA7BB8E00EDDE641F4625B8 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				06F860D5BC49E2A13C441CBB /* BalanceWidget.swift */,
-				7C6277C6C9684DB09990BF8D /* CreditBarWidgetBundle.swift */,
+				D84EB1386B9E1B6461348497 /* ProviderMarks.swift in Sources */,
+				C2A943B50B00B7E6C0F7B3CC /* DemoEnvironment.swift in Sources */,
+				DAEE9CFA4672DEA3E6DE6DDB /* BalanceFetcher.swift in Sources */,
+				3B474641F87DA473B9F2BC77 /* JSONPathExtractor.swift in Sources */,
+				24564775A7611CD39024951E /* PresetCatalog.swift in Sources */,
+				58A945672C8947DCE08B7832 /* BalanceSnapshot.swift in Sources */,
+				E82C802B2D4642AB1A3B1BFB /* ProviderPreset.swift in Sources */,
+				F8AABC7672029F61C63E4D38 /* TrackedAccount.swift in Sources */,
+				228FB3A9A2A0E9CD66FFF98A /* Formatting.swift in Sources */,
+				D53282ECDB4A405746C89BB0 /* SecretStore.swift in Sources */,
+				C5AF45C6BE0A95395ADDC041 /* SharedStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -429,96 +429,49 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
-		6A7A9C00E9D82F8B527AF6B5 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ALWAYS_SEARCH_USER_PATHS = NO;
-				CLANG_ENABLE_MODULES = YES;
-				CLANG_ENABLE_OBJC_ARC = YES;
-				CODE_SIGN_IDENTITY = "-";
-				COPY_PHASE_STRIP = NO;
-				DEBUG_INFORMATION_FORMAT = dwarf;
-				ENABLE_STRICT_OBJC_MSGSEND = YES;
-				GCC_OPTIMIZATION_LEVEL = 0;
-				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
-				ONLY_ACTIVE_ARCH = YES;
-				SDKROOT = macosx;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
-				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
-				SWIFT_VERSION = 6.0;
-			};
-			name = Debug;
-		};
 		01172647D9872636A9E33D38 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_IDENTITY = "-";
 				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_VERSION = 6.0;
-			};
-			name = Release;
-		};
-		6885D57146C0E9867FF042E3 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				PRODUCT_NAME = CreditBarCore;
-				SKIP_INSTALL = YES;
-			};
-			name = Debug;
-		};
-		823394EF4A0BD3887B377EA6 /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				PRODUCT_NAME = CreditBarCore;
-				SKIP_INSTALL = YES;
-			};
-			name = Release;
-		};
-		967DE5DAE8F9C3546488D3FD /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = "Sources/CreditBarApp/Resources/CreditBar.entitlements";
-				CODE_SIGN_IDENTITY = "-";
-				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = "Sources/CreditBarApp/Resources/Info.plist";
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/../Frameworks",
-				);
-				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.creditbar.app;
-				PRODUCT_NAME = CreditBar;
-			};
-			name = Debug;
-		};
-		70A5F3AAC43D0790B57ED51A /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = "Sources/CreditBarApp/Resources/CreditBar.entitlements";
-				CODE_SIGN_IDENTITY = "-";
-				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = "Sources/CreditBarApp/Resources/Info.plist";
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/../Frameworks",
-				);
-				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.creditbar.app;
-				PRODUCT_NAME = CreditBar;
 			};
 			name = Release;
 		};
@@ -526,11 +479,12 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_ENTITLEMENTS = "Sources/CreditBarWidget/Resources/CreditBarWidget.entitlements";
+				CODE_SIGN_ENTITLEMENTS = Sources/CreditBarWidget/Resources/CreditBarWidget.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = "Sources/CreditBarWidget/Resources/Info.plist";
+				INFOPLIST_FILE = Sources/CreditBarWidget/Resources/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -543,15 +497,124 @@
 			};
 			name = Debug;
 		};
+		6885D57146C0E9867FF042E3 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEAD_CODE_STRIPPING = YES;
+				PRODUCT_NAME = CreditBarCore;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		6A7A9C00E9D82F8B527AF6B5 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		70A5F3AAC43D0790B57ED51A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Sources/CreditBarApp/Resources/CreditBar.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Sources/CreditBarApp/Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.creditbar.app;
+				PRODUCT_NAME = CreditBar;
+			};
+			name = Release;
+		};
+		823394EF4A0BD3887B377EA6 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEAD_CODE_STRIPPING = YES;
+				PRODUCT_NAME = CreditBarCore;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		967DE5DAE8F9C3546488D3FD /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Sources/CreditBarApp/Resources/CreditBar.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Sources/CreditBarApp/Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.creditbar.app;
+				PRODUCT_NAME = CreditBar;
+			};
+			name = Debug;
+		};
 		9751983A8C4272365709CF59 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_ENTITLEMENTS = "Sources/CreditBarWidget/Resources/CreditBarWidget.entitlements";
+				CODE_SIGN_ENTITLEMENTS = Sources/CreditBarWidget/Resources/CreditBarWidget.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = "Sources/CreditBarWidget/Resources/Info.plist";
+				INFOPLIST_FILE = Sources/CreditBarWidget/Resources/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -567,24 +630,6 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		B0D3B7D22269663DD77FCD84 /* Build configuration list for PBXProject "CreditBar" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				6A7A9C00E9D82F8B527AF6B5 /* Debug */,
-				01172647D9872636A9E33D38 /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
-		CA8E9407B7425F7150F60AB6 /* Build configuration list for PBXNativeTarget "CreditBarCore" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				6885D57146C0E9867FF042E3 /* Debug */,
-				823394EF4A0BD3887B377EA6 /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
 		23746EFE221170E24101FE05 /* Build configuration list for PBXNativeTarget "CreditBar" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -599,6 +644,24 @@
 			buildConfigurations = (
 				28D84A730E4B4D8D7388922C /* Debug */,
 				9751983A8C4272365709CF59 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B0D3B7D22269663DD77FCD84 /* Build configuration list for PBXProject "CreditBar" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6A7A9C00E9D82F8B527AF6B5 /* Debug */,
+				01172647D9872636A9E33D38 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		CA8E9407B7425F7150F60AB6 /* Build configuration list for PBXNativeTarget "CreditBarCore" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6885D57146C0E9867FF042E3 /* Debug */,
+				823394EF4A0BD3887B377EA6 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

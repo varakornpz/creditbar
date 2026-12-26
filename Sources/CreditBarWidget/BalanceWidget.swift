@@ -308,9 +308,11 @@ struct BalanceWidgetEntryView: View {
                                 .font(.caption2.weight(.medium))
                                 .lineLimit(1)
                             Spacer(minLength: 4)
-                            Circle()
-                                .fill(statusColor(item.status))
-                                .frame(width: 5, height: 5)
+                            if item.status != .ok {
+                                Circle()
+                                    .fill(statusColor(item.status))
+                                    .frame(width: 5, height: 5)
+                            }
                             Text(BalanceFormatter.format(item.remaining, currency: item.currency, compact: true))
                                 .font(.caption2.weight(.semibold))
                                 .monospacedDigit()
@@ -358,16 +360,22 @@ struct BalanceWidgetEntryView: View {
 
     private func compactHeader(showTimestamp: Bool) -> some View {
         HStack(spacing: 5) {
-            Image(systemName: "creditcard.fill")
-                .font(.caption2)
-                .foregroundStyle(widgetAccent)
+            Image(systemName: "creditcard")
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
             Text("CreditBar")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
             if entry.isDemo {
                 Text("DEMO")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(Color(red: 0.85, green: 0.47, blue: 0.02))
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(Color.secondary.opacity(0.35), lineWidth: 0.5)
+                    )
             }
             Spacer()
             if showTimestamp {
@@ -404,9 +412,11 @@ struct BalanceWidgetEntryView: View {
                         .monospacedDigit()
                 }
 
-                Circle()
-                    .fill(statusColor(item.status))
-                    .frame(width: 5, height: 5)
+                if item.status != .ok {
+                    Circle()
+                        .fill(statusColor(item.status))
+                        .frame(width: 5, height: 5)
+                }
 
                 Text(BalanceFormatter.format(item.remaining, currency: item.currency))
                     .font(.caption.weight(.semibold))
@@ -416,30 +426,38 @@ struct BalanceWidgetEntryView: View {
             if showSubline, let fraction = item.remainingFraction {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(0.09))
+                        Capsule().fill(Color.primary.opacity(0.08))
                         Capsule()
-                            .fill(statusColor(item.status))
+                            .fill(gaugeColor(item.status))
                             .frame(width: max(4, geo.size.width * fraction))
                     }
                 }
-                .frame(height: 3)
+                .frame(height: 2.5)
             }
         }
     }
 
-    private var widgetAccent: Color {
-        Color(red: 0.06, green: 0.72, blue: 0.51)
+    private func gaugeColor(_ status: SnapshotStatus?) -> Color {
+        guard let status else { return Color.secondary.opacity(0.5) }
+        switch status {
+        case .ok:
+            return Color.primary.opacity(0.42)
+        case .lowBalance:
+            return Color(nsColor: .systemOrange)
+        case .depleted, .authError, .networkError, .parseError:
+            return Color(nsColor: .systemRed)
+        }
     }
 
     private func statusColor(_ status: SnapshotStatus?) -> Color {
         guard let status else { return .secondary }
         switch status {
         case .ok:
-            return Color(red: 0.06, green: 0.72, blue: 0.51)
+            return Color(nsColor: .systemGreen)
         case .lowBalance:
-            return Color(red: 0.85, green: 0.47, blue: 0.02)
+            return Color(nsColor: .systemOrange)
         case .depleted, .authError, .networkError, .parseError:
-            return Color(red: 0.86, green: 0.15, blue: 0.15)
+            return Color(nsColor: .systemRed)
         }
     }
 }

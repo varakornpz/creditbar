@@ -79,8 +79,6 @@ struct DashboardWindowView: View {
                 } label: {
                     Label("Add provider", systemImage: "plus")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(CreditBarTheme.healthy)
             }
         }
         .sheet(isPresented: $showingNewAccountSheet) {
@@ -244,18 +242,18 @@ struct DashboardWindowView: View {
                     .foregroundStyle(.secondary)
 
                 if let primary = store.totalsByCurrency.first {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
                         Text(BalanceFormatter.format(primary.total, currency: primary.currency))
-                            .font(.system(size: 32, weight: .semibold, design: .rounded))
+                            .font(.system(size: 30, weight: .semibold))
                             .monospacedDigit()
-                            .tracking(-0.5)
+                            .tracking(-0.4)
                         Text(primary.currency)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
                 } else {
                     Text("—")
-                        .font(.system(size: 32, weight: .semibold, design: .rounded))
+                        .font(.system(size: 30, weight: .semibold))
                 }
 
                 HStack(spacing: 12) {
@@ -294,7 +292,7 @@ struct DashboardWindowView: View {
                         )
                         .foregroundStyle(
                             LinearGradient(
-                                colors: [CreditBarTheme.healthy.opacity(0.18), CreditBarTheme.healthy.opacity(0.0)],
+                                colors: [Color.primary.opacity(0.10), Color.primary.opacity(0.0)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
@@ -305,18 +303,18 @@ struct DashboardWindowView: View {
                             x: .value("Day", item.day),
                             y: .value("Balance", item.total)
                         )
-                        .foregroundStyle(CreditBarTheme.healthy)
-                        .lineStyle(StrokeStyle(lineWidth: 1.75))
+                        .foregroundStyle(Color.primary.opacity(0.55))
+                        .lineStyle(StrokeStyle(lineWidth: 1.5))
                         .interpolationMethod(.monotone)
                     }
                     .chartXAxis(.hidden)
                     .chartYAxis(.hidden)
-                    .frame(width: 210, height: 54)
+                    .frame(width: 210, height: 52)
                 }
             }
         }
         .padding(16)
-        .hairlineSurface(cornerRadius: 12)
+        .hairlineSurface(cornerRadius: 10)
     }
 
     private var accountLedgerList: some View {
@@ -354,8 +352,8 @@ struct DashboardWindowView: View {
     private var emptyOnboardingView: some View {
         VStack(spacing: 18) {
             Image(systemName: "creditcard.and.123")
-                .font(.system(size: 38))
-                .foregroundStyle(CreditBarTheme.healthy)
+                .font(.system(size: 34, weight: .light))
+                .foregroundStyle(.secondary)
 
             VStack(spacing: 6) {
                 Text("Your AI credit ledger is empty")
@@ -382,7 +380,6 @@ struct DashboardWindowView: View {
                     Label("Add provider", systemImage: "plus")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(CreditBarTheme.healthy)
 
                 Button("Try Demo Mode") {
                     store.enterDemoMode()
@@ -587,13 +584,13 @@ private struct DashboardAccountRow: View {
                             x: .value("T", pt.timestamp),
                             y: .value("Bal", pt.remaining)
                         )
-                        .foregroundStyle(CreditBarTheme.color(for: snapshot?.status))
-                        .lineStyle(StrokeStyle(lineWidth: 1.5))
+                        .foregroundStyle(CreditBarTheme.gaugeColor(for: snapshot?.status))
+                        .lineStyle(StrokeStyle(lineWidth: 1.4))
                         .interpolationMethod(.monotone)
                     }
                     .chartXAxis(.hidden)
                     .chartYAxis(.hidden)
-                    .frame(width: 68, height: 26)
+                    .frame(width: 68, height: 24)
                 }
 
                 VStack(alignment: .trailing, spacing: 3) {
@@ -602,7 +599,7 @@ private struct DashboardAccountRow: View {
                             .controlSize(.small)
                     } else {
                         Text(BalanceFormatter.format(snapshot?.remaining, currency: currency))
-                            .font(.system(size: 16, weight: .semibold, design: .rounded))
+                            .font(.system(size: 15, weight: .semibold))
                             .monospacedDigit()
                             .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .primary)
                     }
@@ -621,24 +618,24 @@ private struct DashboardAccountRow: View {
                         Capsule()
                             .fill(Color.primary.opacity(0.07))
                         Capsule()
-                            .fill(CreditBarTheme.color(for: snapshot?.status))
+                            .fill(CreditBarTheme.gaugeColor(for: snapshot?.status))
                             .frame(width: max(4, geo.size.width * fraction))
                     }
                 }
-                .frame(height: 3)
+                .frame(height: 2.5)
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 11)
+        .padding(.vertical, 10)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isSelected ? CreditBarTheme.healthy.opacity(0.09) : Color(nsColor: .controlBackgroundColor))
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isSelected ? Color.accentColor.opacity(0.10) : Color(nsColor: .controlBackgroundColor))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(
-                    isSelected ? CreditBarTheme.healthy.opacity(0.45) : Color.primary.opacity(0.08),
-                    lineWidth: 1
+                    isSelected ? Color.accentColor.opacity(0.38) : CreditBarTheme.hairline.opacity(0.75),
+                    lineWidth: isSelected ? 1 : 0.5
                 )
         )
         .contentShape(Rectangle())

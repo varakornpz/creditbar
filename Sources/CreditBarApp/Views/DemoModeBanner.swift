@@ -1,5 +1,6 @@
 import SwiftUI
 
+/// Subtle, native macOS status strip shown while Demo Mode is active.
 struct DemoModeBanner: View {
     @Environment(CreditBarStore.self) private var store
     var compact: Bool = false
@@ -7,17 +8,18 @@ struct DemoModeBanner: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "flask")
-                .font(.system(size: compact ? 11 : 12, weight: .semibold))
-                .foregroundStyle(CreditBarTheme.warning)
+                .font(.system(size: compact ? 11 : 12, weight: .medium))
+                .foregroundStyle(.secondary)
 
             if compact {
-                Text("Demo mode · Simulated")
+                Text("Demo mode")
                     .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             } else {
                 Text("Demo mode")
                     .font(.caption.weight(.semibold))
-                Text("Offline simulated data — real accounts and Keychain keys are untouched.")
+                Text("Simulated offline data — real accounts and Keychain keys are untouched.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -31,16 +33,15 @@ struct DemoModeBanner: View {
             .buttonStyle(.bordered)
             .controlSize(.mini)
 
-            Button("Exit demo") {
+            Button("Exit") {
                 store.exitDemoMode()
             }
-            .buttonStyle(.borderedProminent)
-            .tint(CreditBarTheme.warning)
+            .buttonStyle(.bordered)
             .controlSize(.mini)
         }
         .padding(.horizontal, compact ? 12 : 16)
         .padding(.vertical, compact ? 7 : 8)
-        .background(CreditBarTheme.warning.opacity(0.11))
+        .background(Color(nsColor: .controlBackgroundColor))
         .overlay(alignment: .bottom) {
             Divider()
         }

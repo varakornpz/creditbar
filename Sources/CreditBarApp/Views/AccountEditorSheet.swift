@@ -69,7 +69,7 @@ struct AccountEditorSheet: View {
                         : "API keys are saved locally in macOS Keychain and never written to JSON."
                 )
                     .font(.caption)
-                    .foregroundStyle(store.isDemoMode ? CreditBarTheme.warning : .secondary)
+                    .foregroundStyle(.secondary)
             }
             Spacer()
             Button("Cancel") { dismiss() }
@@ -350,8 +350,12 @@ struct AccountEditorSheet: View {
                 }
                 .padding(10)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(CreditBarTheme.color(for: result.snapshot.status).opacity(0.09))
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.primary.opacity(0.04))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(CreditBarTheme.hairline.opacity(0.75), lineWidth: 0.5)
                 )
 
                 if !result.discoveredNumericFields.isEmpty {
@@ -417,7 +421,6 @@ struct AccountEditorSheet: View {
                 dismiss()
             }
             .buttonStyle(.borderedProminent)
-            .tint(CreditBarTheme.healthy)
             .keyboardShortcut(.defaultAction)
             .disabled(displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }

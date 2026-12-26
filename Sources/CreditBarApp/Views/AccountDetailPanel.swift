@@ -93,7 +93,7 @@ struct AccountDetailPanel: View {
 
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(BalanceFormatter.format(snapshot?.remaining, currency: snapshot?.currency ?? account.defaultCurrency))
-                    .font(.system(size: 28, weight: .semibold, design: .rounded))
+                    .font(.system(size: 27, weight: .semibold))
                     .monospacedDigit()
                 Text(snapshot?.currency ?? account.defaultCurrency)
                     .font(.subheadline)
@@ -111,11 +111,11 @@ struct AccountDetailPanel: View {
                             ZStack(alignment: .leading) {
                                 Capsule().fill(Color.primary.opacity(0.08))
                                 Capsule()
-                                    .fill(CreditBarTheme.color(for: snapshot?.status))
+                                    .fill(CreditBarTheme.gaugeColor(for: snapshot?.status))
                                     .frame(width: max(4, geo.size.width * fraction))
                             }
                         }
-                        .frame(height: 6)
+                        .frame(height: 5)
 
                         HStack {
                             if let used = snapshot?.used {
@@ -139,11 +139,11 @@ struct AccountDetailPanel: View {
                             ZStack(alignment: .leading) {
                                 Capsule().fill(Color.primary.opacity(0.08))
                                 Capsule()
-                                    .fill(CreditBarTheme.color(for: snapshot?.status))
+                                    .fill(CreditBarTheme.gaugeColor(for: snapshot?.status))
                                     .frame(width: max(4, geo.size.width * fraction))
                             }
                         }
-                        .frame(height: 6)
+                        .frame(height: 5)
 
                         HStack {
                             Text("\(Int((fraction * 100).rounded()))% of reference")
@@ -228,7 +228,7 @@ struct AccountDetailPanel: View {
                 .foregroundStyle(.secondary)
 
             if history.count >= 2 {
-                Chart(history) { point in
+                    Chart(history) { point in
                     AreaMark(
                         x: .value("Date", point.timestamp),
                         y: .value("Balance", point.remaining)
@@ -236,8 +236,8 @@ struct AccountDetailPanel: View {
                     .foregroundStyle(
                         LinearGradient(
                             colors: [
-                                CreditBarTheme.color(for: snapshot?.status).opacity(0.16),
-                                CreditBarTheme.color(for: snapshot?.status).opacity(0.0)
+                                CreditBarTheme.gaugeColor(for: snapshot?.status).opacity(0.16),
+                                CreditBarTheme.gaugeColor(for: snapshot?.status).opacity(0.0)
                             ],
                             startPoint: .top,
                             endPoint: .bottom
@@ -249,8 +249,8 @@ struct AccountDetailPanel: View {
                         x: .value("Date", point.timestamp),
                         y: .value("Balance", point.remaining)
                     )
-                    .foregroundStyle(CreditBarTheme.color(for: snapshot?.status))
-                    .lineStyle(StrokeStyle(lineWidth: 2))
+                    .foregroundStyle(CreditBarTheme.gaugeColor(for: snapshot?.status))
+                    .lineStyle(StrokeStyle(lineWidth: 1.75))
                     .interpolationMethod(.monotone)
                 }
                 .chartYAxis {
@@ -331,7 +331,6 @@ struct AccountDetailPanel: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(CreditBarTheme.healthy)
 
                 Button {
                     store.togglePin(for: account.id)

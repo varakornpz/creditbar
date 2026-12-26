@@ -62,8 +62,7 @@ struct MenuBarPopoverView: View {
                     Label("Dashboard", systemImage: "macwindow")
                         .font(.system(size: 12, weight: .medium))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(CreditBarTheme.healthy)
+                .buttonStyle(.bordered)
                 .controlSize(.small)
             }
         }
@@ -89,7 +88,6 @@ struct MenuBarPopoverView: View {
                         openDashboard()
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(CreditBarTheme.healthy)
                     .controlSize(.small)
 
                     Button("Try demo") {
@@ -254,7 +252,7 @@ private struct MenuBarAccountRow: View {
                     } else {
                         VStack(alignment: .trailing, spacing: 2) {
                             Text(BalanceFormatter.format(snapshot?.remaining, currency: currency))
-                                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                .font(.system(size: 13, weight: .semibold))
                                 .monospacedDigit()
                                 .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .primary)
                             if let secondary = secondaryMetricText {
@@ -273,18 +271,18 @@ private struct MenuBarAccountRow: View {
                             Capsule()
                                 .fill(Color.primary.opacity(0.08))
                             Capsule()
-                                .fill(CreditBarTheme.color(for: snapshot?.status))
+                                .fill(CreditBarTheme.gaugeColor(for: snapshot?.status))
                                 .frame(width: max(4, geo.size.width * fraction))
                         }
                     }
-                    .frame(height: 3)
+                    .frame(height: 2.5)
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.vertical, 7)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isHovered ? Color.primary.opacity(0.06) : Color.clear)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isHovered ? Color.primary.opacity(0.055) : Color.clear)
             )
             .contentShape(Rectangle())
         }

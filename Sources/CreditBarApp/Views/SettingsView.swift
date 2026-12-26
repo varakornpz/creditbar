@@ -51,8 +51,7 @@ struct SettingsView: View {
                         Button("Exit demo") {
                             store.exitDemoMode()
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(CreditBarTheme.warning)
+                        .buttonStyle(.bordered)
                     } else {
                         Button("Enter demo") {
                             store.enterDemoMode()
