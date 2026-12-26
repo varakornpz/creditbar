@@ -5,6 +5,7 @@ public enum SharedConstants {
     /// Update the prefix if you sign with your own Apple Developer Team ID.
     public static let appGroupID = "group.com.creditbar.shared"
     public static let stateFileName = "creditbar-state.json"
+    public static let demoStateFileName = "creditbar-demo-state.json"
     public static let widgetKind = "com.creditbar.widget.balance"
 }
 
@@ -35,24 +36,66 @@ public final class SharedStore: @unchecked Sendable {
         fileURL.path
     }
 
+    /// Separate file exclusively for Demo Mode so real user data in `creditbar-state.json` is never overwritten.
+    public var demoFileURL: URL {
+        fileURL.deletingLastPathComponent().appendingPathComponent(SharedConstants.demoStateFileName)
+    }
+
+    public var isDemoStateActive: Bool {
+        fileManager.fileExists(atPath: demoFileURL.path)
+    }
+
     public func loadState() -> SharedAppState {
-        guard fileManager.fileExists(atPath: fileURL.path),
-              let data = try? Data(contentsOf: fileURL),
+        load(from: fileURL)
+    }
+
+    public func saveState(_ state: SharedAppState) throws {
+        try save(state, to: fileURL)
+    }
+
+    public func loadDemoState() -> SharedAppState? {
+        guard fileManager.fileExists(atPath: demoFileURL.path),
+              let data = try? Data(contentsOf: demoFileURL),
+              let decoded = try? decoder.decode(SharedAppState.self, from: data) else {
+            return nil
+        }
+        return decoded
+    }
+
+    public func saveDemoState(_ state: SharedAppState) throws {
+        try save(state, to: demoFileURL)
+    }
+
+    public func clearDemoState() {
+        try? fileManager.removeItem(at: demoFileURL)
+    }
+
+    /// Used by WidgetKit to mirror Demo Mode while active and revert automatically to real state on exit.
+    public func loadEffectiveState() -> (state: SharedAppState, isDemo: Bool) {
+        if let demo = loadDemoState() {
+            return (demo, true)
+        }
+        return (loadState(), false)
+    }
+
+    private func load(from url: URL) -> SharedAppState {
+        guard fileManager.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url),
               let decoded = try? decoder.decode(SharedAppState.self, from: data) else {
             return SharedAppState()
         }
         return decoded
     }
 
-    public func saveState(_ state: SharedAppState) throws {
-        let directory = fileURL.deletingLastPathComponent()
+    private func save(_ state: SharedAppState, to url: URL) throws {
+        let directory = url.deletingLastPathComponent()
         if !fileManager.fileExists(atPath: directory.path) {
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         }
         var copy = state
         copy.updatedAt = Date()
         let data = try encoder.encode(copy)
-        try data.write(to: fileURL, options: [.atomic])
+        try data.write(to: url, options: [.atomic])
     }
 
     /// Appends a snapshot reading to history with deduplication and retention pruning (30 days / max 500 pts/account).

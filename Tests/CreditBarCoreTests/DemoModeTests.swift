@@ -1,0 +1,90 @@
+import Foundation
+import Testing
+@testable import CreditBarCore
+
+@Suite("Demo Mode Isolation & Simulation Tests")
+struct DemoModeTests {
+    @Test("DemoBalanceFetcher simulates offline refreshes, deductions, top-ups, and JSON Inspector fields")
+    func demoFetcherSimulationWorksOffline() async {
+        let state = DemoFixtures.makeInitialState()
+        let fetcher = DemoBalanceFetcher(
+            initialSnapshots: state.snapshots,
+            simulatedLatencyMilliseconds: 0
+        )
+
+        let openUncensored = state.accounts.first { $0.presetID == "openuncensored" }!
+        let openRouter = state.accounts.first { $0.presetID == "openrouter-credits" }!
+        let deepSeek = state.accounts.first { $0.presetID == "deepseek" }!
+
+        // Refresh deducts small usage without failing or returning auth errors
+        let beforeOU = state.snapshots[openUncensored.id]!.remaining!
+        let refreshedOU = await fetcher.fetchBalance(for: openUncensored, apiKey: "")
+        #expect(refreshedOU.status == .ok)
+        #expect(refreshedOU.total == nil)
+        #expect(refreshedOU.remaining != nil && refreshedOU.remaining! < beforeOU)
+
+        // OpenRouter keeps total - used computation intact
+        let refreshedOR = await fetcher.fetchBalance(for: openRouter, apiKey: "")
+        #expect(refreshedOR.status == .ok)
+        #expect(refreshedOR.total == 50.0)
+        #expect(refreshedOR.used != nil && refreshedOR.used! > 18.35)
+
+        // Simulated top-up recovers a low-balance prepaid account back to healthy
+        _ = fetcher.topUp(accountID: deepSeek.id, amount: 10.0)
+        let toppedUpDS = await fetcher.fetchBalance(for: deepSeek, apiKey: "")
+        #expect(toppedUpDS.status == .ok)
+        #expect((toppedUpDS.remaining ?? 0) > 10.0)
+
+        // Test Connection returns inspectable pretty JSON + discovered numeric fields without deducting
+        let testResult = await fetcher.testConnection(for: openUncensored, apiKey: "")
+        #expect(testResult.snapshot.status == .ok)
+        #expect(!testResult.prettyJSON.isEmpty)
+        #expect(testResult.discoveredNumericFields.contains { $0.path == "balance" })
+    }
+
+    @Test("SharedStore keeps real live state strictly isolated from demo state file")
+    func sharedStoreLiveAndDemoIsolation() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("creditbar-demo-isolation-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let store = SharedStore(fileURL: tmpDir.appendingPathComponent("creditbar-state.json"))
+
+        // 1. Save real user account
+        let realAccount = TrackedAccount(
+            displayName: "My Real Production Key",
+            presetID: "openuncensored",
+            endpointURL: "https://api.openuncensored.com/v1/credits"
+        )
+        let liveState = SharedAppState(
+            accounts: [realAccount],
+            snapshots: [
+                realAccount.id: BalanceSnapshot(accountID: realAccount.id, remaining: 42.0, currency: "USD", status: .ok)
+            ]
+        )
+        try store.saveState(liveState)
+
+        // 2. Enter Demo Mode -> writes ONLY demo file; effective state switches to demo
+        let demoState = DemoFixtures.makeInitialState()
+        try store.saveDemoState(demoState)
+
+        #expect(store.isDemoStateActive == true)
+        let effectiveDuringDemo = store.loadEffectiveState()
+        #expect(effectiveDuringDemo.isDemo == true)
+        #expect(effectiveDuringDemo.state.accounts.count == 4)
+
+        // Real file remains completely untouched even while Demo Mode is active
+        let liveDuringDemo = store.loadState()
+        #expect(liveDuringDemo.accounts.count == 1)
+        #expect(liveDuringDemo.accounts.first?.displayName == "My Real Production Key")
+        #expect(liveDuringDemo.snapshots[realAccount.id]?.remaining == 42.0)
+
+        // 3. Exit Demo Mode -> deletes demo file; effective state immediately restores real live state
+        store.clearDemoState()
+        #expect(store.isDemoStateActive == false)
+        let effectiveAfterExit = store.loadEffectiveState()
+        #expect(effectiveAfterExit.isDemo == false)
+        #expect(effectiveAfterExit.state.accounts.count == 1)
+        #expect(effectiveAfterExit.state.accounts.first?.displayName == "My Real Production Key")
+    }
+}

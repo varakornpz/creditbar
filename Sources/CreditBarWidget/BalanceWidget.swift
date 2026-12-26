@@ -44,6 +44,7 @@ struct BalanceWidgetEntry: TimelineEntry {
     let primaryCurrency: String
     let items: [WidgetAccountItem]
     let lastUpdated: Date?
+    let isDemo: Bool
     let isPlaceholder: Bool
 
     static let preview = BalanceWidgetEntry(
@@ -117,6 +118,7 @@ struct BalanceWidgetEntry: TimelineEntry {
             )
         ],
         lastUpdated: Date(),
+        isDemo: false,
         isPlaceholder: true
     )
 }
@@ -142,7 +144,7 @@ struct BalanceTimelineProvider: TimelineProvider {
     }
 
     private func loadEntry() -> BalanceWidgetEntry {
-        let state = SharedStore().loadState()
+        let (state, isDemo) = SharedStore().loadEffectiveState()
         let enabledAccounts = state.accounts
             .filter(\.isEnabled)
             .sorted {
@@ -184,6 +186,7 @@ struct BalanceTimelineProvider: TimelineProvider {
             primaryCurrency: primary?.currency ?? "USD",
             items: items,
             lastUpdated: latest,
+            isDemo: isDemo,
             isPlaceholder: false
         )
     }
@@ -230,6 +233,11 @@ struct BalanceWidgetEntryView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
+                if entry.isDemo {
+                    Text("DEMO")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(Color(red: 0.85, green: 0.47, blue: 0.02))
+                }
             }
 
             if entry.items.isEmpty {
@@ -292,6 +300,11 @@ struct BalanceWidgetEntryView: View {
                     Text("CreditBar")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
+                    if entry.isDemo {
+                        Text("DEMO")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(Color(red: 0.85, green: 0.47, blue: 0.02))
+                    }
                 }
 
                 Spacer(minLength: 4)
@@ -352,6 +365,11 @@ struct BalanceWidgetEntryView: View {
                         Text("CreditBar")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
+                        if entry.isDemo {
+                            Text("DEMO")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(Color(red: 0.85, green: 0.47, blue: 0.02))
+                        }
                     }
                     Text(BalanceFormatter.format(entry.primaryTotal, currency: entry.primaryCurrency))
                         .font(.system(size: 28, weight: .semibold, design: .rounded))

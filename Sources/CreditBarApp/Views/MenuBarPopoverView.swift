@@ -8,6 +8,9 @@ struct MenuBarPopoverView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if store.isDemoMode {
+                DemoModeBanner(compact: true)
+            }
             headerSection
             Divider()
             accountListSection
@@ -106,8 +109,8 @@ struct MenuBarPopoverView: View {
                     .tint(CreditBarTheme.healthy)
                     .controlSize(.small)
 
-                    Button("Load demo") {
-                        store.loadDemoData()
+                    Button("Try demo") {
+                        store.enterDemoMode()
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -154,6 +157,16 @@ struct MenuBarPopoverView: View {
             .foregroundStyle(.secondary)
 
             Spacer()
+
+            if !store.isDemoMode {
+                Button("Demo") {
+                    store.enterDemoMode()
+                }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .help("Preview with isolated offline simulated data")
+            }
 
             SettingsLink {
                 Image(systemName: "gearshape")

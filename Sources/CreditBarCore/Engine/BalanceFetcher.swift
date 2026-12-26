@@ -16,9 +16,14 @@ public struct ConnectionTestResult: Sendable {
     }
 }
 
+public protocol BalanceFetching: Sendable {
+    func fetchBalance(for account: TrackedAccount, apiKey: String) async -> BalanceSnapshot
+    func testConnection(for account: TrackedAccount, apiKey: String) async -> ConnectionTestResult
+}
+
 /// Stateless async HTTP client that executes a `TrackedAccount`'s request and maps its JSON payload
 /// into a normalized `BalanceSnapshot`.
-public final class BalanceFetcher: Sendable {
+public final class BalanceFetcher: BalanceFetching, Sendable {
     private let session: URLSession
 
     public init(session: URLSession = BalanceFetcher.makeDefaultSession()) {

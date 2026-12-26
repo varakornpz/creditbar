@@ -14,25 +14,36 @@ final class CreditBarStore {
     var preferences: AppPreferences = AppPreferences()
 
     var selectedAccountID: UUID?
+    var isDemoMode: Bool = false
     var isRefreshingAll: Bool = false
     var refreshingAccountIDs: Set<UUID> = []
     var lastSyncDate: Date?
     var statusBannerMessage: String?
 
     private let sharedStore: SharedStore
-    private let secretStore: SecretStoreProtocol
-    private let fetcher: BalanceFetcher
+    private let liveSecretStore: SecretStoreProtocol
+    private let liveFetcher: BalanceFetching
+    private var demoSecretStore: InMemorySecretStore = InMemorySecretStore()
+    private let demoFetcher: DemoBalanceFetcher = DemoBalanceFetcher()
     private var autoRefreshTask: Task<Void, Never>?
+
+    private var activeSecretStore: SecretStoreProtocol {
+        isDemoMode ? demoSecretStore : liveSecretStore
+    }
+
+    private var activeFetcher: BalanceFetching {
+        isDemoMode ? demoFetcher : liveFetcher
+    }
 
     init(
         sharedStore: SharedStore = SharedStore(),
         secretStore: SecretStoreProtocol = KeychainSecretStore(),
-        fetcher: BalanceFetcher = BalanceFetcher()
+        fetcher: BalanceFetching = BalanceFetcher()
     ) {
         self.sharedStore = sharedStore
-        self.secretStore = secretStore
-        self.fetcher = fetcher
-        loadPersistedState()
+        self.liveSecretStore = secretStore
+        self.liveFetcher = fetcher
+        loadInitialSession()
         startAutoRefreshLoop()
     }
 
@@ -98,19 +109,33 @@ final class CreditBarStore {
         sharedStore.storagePath
     }
 
-    // MARK: - Persistence
+    // MARK: - Persistence & Session Mode
 
-    func loadPersistedState() {
-        let state = sharedStore.loadState()
+    private func loadInitialSession() {
+        if let demoState = sharedStore.loadDemoState() {
+            isDemoMode = true
+            demoSecretStore = DemoFixtures.makeInitialSecretStore(for: demoState.accounts)
+            demoFetcher.seed(from: demoState.snapshots)
+            apply(state: demoState)
+        } else {
+            isDemoMode = false
+            apply(state: sharedStore.loadState())
+        }
+    }
+
+    private func apply(state: SharedAppState) {
         self.accounts = state.accounts
         self.snapshots = state.snapshots
         self.history = state.history
         self.customPresets = state.customPresets
         self.preferences = state.preferences
         self.lastSyncDate = state.snapshots.values.map(\.fetchedAt).max()
-        if selectedAccountID == nil {
-            selectedAccountID = sortedAccounts.first?.id
-        }
+        self.selectedAccountID = sortedAccounts.first?.id
+    }
+
+    func loadPersistedState() {
+        let state = isDemoMode ? (sharedStore.loadDemoState() ?? DemoFixtures.makeInitialState()) : sharedStore.loadState()
+        apply(state: state)
     }
 
     func persistState() {
@@ -123,24 +148,64 @@ final class CreditBarStore {
             updatedAt: Date()
         )
         do {
-            try sharedStore.saveState(state)
+            if isDemoMode {
+                try sharedStore.saveDemoState(state)
+            } else {
+                try sharedStore.saveState(state)
+            }
             WidgetCenter.shared.reloadAllTimelines()
         } catch {
             statusBannerMessage = "Could not save state: \(error.localizedDescription)"
         }
     }
 
+    /// Switches into a completely isolated Demo Mode without touching real accounts or Keychain keys.
+    func enterDemoMode() {
+        isDemoMode = true
+        resetDemoMode()
+    }
+
+    /// Resets Demo Mode back to a clean initial fixture snapshot.
+    func resetDemoMode() {
+        guard isDemoMode else { return }
+        let initial = DemoFixtures.makeInitialState()
+        demoSecretStore = DemoFixtures.makeInitialSecretStore(for: initial.accounts)
+        demoFetcher.seed(from: initial.snapshots)
+        apply(state: initial)
+        persistState()
+    }
+
+    /// Exits Demo Mode, deletes the temporary demo snapshot file, and restores real Live data.
+    func exitDemoMode() {
+        guard isDemoMode else { return }
+        isDemoMode = false
+        sharedStore.clearDemoState()
+        demoSecretStore = InMemorySecretStore()
+        demoFetcher.seed(from: [:])
+        apply(state: sharedStore.loadState())
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    /// Demo-only helper to simulate topping up a prepaid wallet and watching status/history recover.
+    func simulateDemoTopUp(accountID: UUID, amount: Double = 10.0) {
+        guard isDemoMode else { return }
+        _ = demoFetcher.topUp(accountID: accountID, amount: amount)
+        Task {
+            await refreshAccount(id: accountID)
+        }
+    }
+
     // MARK: - Account CRUD
 
     func loadAPIKey(for accountID: UUID) -> String {
-        secretStore.loadSecret(for: accountID) ?? ""
+        activeSecretStore.loadSecret(for: accountID) ?? ""
     }
 
     func upsertAccount(_ account: TrackedAccount, apiKey: String) {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedKey.isEmpty {
             do {
-                try secretStore.saveSecret(trimmedKey, for: account.id)
+                try activeSecretStore.saveSecret(trimmedKey, for: account.id)
             } catch {
                 statusBannerMessage = error.localizedDescription
             }
@@ -166,7 +231,7 @@ final class CreditBarStore {
         accounts.removeAll { $0.id == id }
         snapshots.removeValue(forKey: id)
         history.removeAll { $0.accountID == id }
-        try? secretStore.deleteSecret(for: id)
+        try? activeSecretStore.deleteSecret(for: id)
         if selectedAccountID == id {
             selectedAccountID = sortedAccounts.first?.id
         }
@@ -201,7 +266,9 @@ final class CreditBarStore {
         isRefreshingAll = true
         defer { isRefreshingAll = false }
 
-        let fetcher = self.fetcher
+        let sessionIsDemo = isDemoMode
+        let fetcher = activeFetcher
+        let secretStore = activeSecretStore
         let pairs: [(TrackedAccount, String)] = targets.map { ($0, secretStore.loadSecret(for: $0.id) ?? "") }
 
         for account in targets {
@@ -221,6 +288,12 @@ final class CreditBarStore {
             return results
         }
 
+        // Ignore stale results if user toggled Demo/Live mode mid-flight
+        guard sessionIsDemo == isDemoMode else {
+            refreshingAccountIDs.removeAll()
+            return
+        }
+
         for snap in fetchedSnapshots {
             let previousStatus = snapshots[snap.accountID]?.status
             snapshots[snap.accountID] = snap
@@ -238,12 +311,16 @@ final class CreditBarStore {
 
     func refreshAccount(id: UUID) async {
         guard let account = accounts.first(where: { $0.id == id }) else { return }
+        let sessionIsDemo = isDemoMode
         refreshingAccountIDs.insert(id)
         defer { refreshingAccountIDs.remove(id) }
 
-        let key = secretStore.loadSecret(for: id) ?? ""
+        let key = activeSecretStore.loadSecret(for: id) ?? ""
         let previousStatus = snapshots[id]?.status
-        let snap = await fetcher.fetchBalance(for: account, apiKey: key)
+        let snap = await activeFetcher.fetchBalance(for: account, apiKey: key)
+
+        guard sessionIsDemo == isDemoMode else { return }
+
         snapshots[id] = snap
         history = SharedStore.appendingHistory(from: snap, into: history)
         lastSyncDate = Date()
@@ -252,7 +329,7 @@ final class CreditBarStore {
     }
 
     func testConnection(account: TrackedAccount, apiKey: String) async -> ConnectionTestResult {
-        await fetcher.testConnection(for: account, apiKey: apiKey)
+        await activeFetcher.testConnection(for: account, apiKey: apiKey)
     }
 
     // MARK: - Presets Import / Export
@@ -294,88 +371,6 @@ final class CreditBarStore {
         )
     }
 
-    /// Loads realistic sample accounts & 7-day history so the Dashboard & Widget can be previewed immediately.
-    func loadDemoData() {
-        let now = Date()
-        let presets = allPresets
-        func preset(_ id: String) -> ProviderPreset {
-            presets.first { $0.id == id } ?? presets[0]
-        }
-
-        let ou = TrackedAccount.from(preset: preset("openuncensored"), displayName: "OpenUncensored", sortOrder: 0)
-        var orAcc = TrackedAccount.from(preset: preset("openrouter-credits"), displayName: "OpenRouter Main", sortOrder: 1)
-        orAcc.isPinnedToMenuBar = true
-        let ds = TrackedAccount.from(preset: preset("deepseek"), displayName: "DeepSeek API", sortOrder: 2)
-        let ng = TrackedAccount.from(preset: preset("nanogpt"), displayName: "NanoGPT Prepaid", sortOrder: 3)
-
-        accounts = [ou, orAcc, ds, ng]
-        snapshots = [
-            ou.id: BalanceSnapshot(
-                accountID: ou.id,
-                remaining: 8.42,
-                total: nil,
-                used: nil,
-                currency: "USD",
-                status: .ok,
-                httpStatusCode: 200,
-                matchedRemainingPath: "balance",
-                fetchedAt: now
-            ),
-            orAcc.id: BalanceSnapshot(
-                accountID: orAcc.id,
-                remaining: 31.65,
-                total: 50.0,
-                used: 18.35,
-                currency: "USD",
-                status: .ok,
-                httpStatusCode: 200,
-                matchedRemainingPath: "data.total_credits - data.total_usage",
-                fetchedAt: now
-            ),
-            ds.id: BalanceSnapshot(
-                accountID: ds.id,
-                remaining: 1.38,
-                total: nil,
-                used: nil,
-                currency: "USD",
-                status: .lowBalance,
-                httpStatusCode: 200,
-                matchedRemainingPath: "balance_infos[0].total_balance",
-                fetchedAt: now
-            ),
-            ng.id: BalanceSnapshot(
-                accountID: ng.id,
-                remaining: 14.90,
-                total: nil,
-                used: nil,
-                currency: "USD",
-                status: .ok,
-                httpStatusCode: 200,
-                matchedRemainingPath: "usd_balance",
-                fetchedAt: now
-            )
-        ]
-
-        var demoHistory: [BalanceHistoryPoint] = []
-        let series: [(UUID, [Double])] = [
-            (ou.id, [10.00, 9.75, 9.40, 9.12, 8.85, 8.60, 8.42]),
-            (orAcc.id, [46.20, 43.90, 41.10, 38.45, 35.80, 33.40, 31.65]),
-            (ds.id, [5.00, 4.30, 3.65, 2.95, 2.30, 1.82, 1.38]),
-            (ng.id, [19.40, 18.50, 17.80, 17.10, 16.40, 15.55, 14.90])
-        ]
-        for (id, values) in series {
-            for (idx, val) in values.enumerated() {
-                let dayOffset = -(values.count - 1 - idx)
-                let date = now.addingTimeInterval(Double(dayOffset) * 86_400)
-                demoHistory.append(BalanceHistoryPoint(accountID: id, remaining: val, currency: "USD", timestamp: date))
-            }
-        }
-        history = demoHistory
-        selectedAccountID = ou.id
-        lastSyncDate = now
-        persistState()
-    }
-
     // MARK: - Background Refresh & Notifications
 
     private func startAutoRefreshLoop() {
@@ -385,7 +380,9 @@ final class CreditBarStore {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(intervalSeconds))
                 guard !Task.isCancelled else { break }
-                await self?.refreshAll()
+                if self?.isDemoMode == false {
+                    await self?.refreshAll()
+                }
             }
         }
     }
@@ -395,6 +392,7 @@ final class CreditBarStore {
         previous: SnapshotStatus?,
         current: BalanceSnapshot
     ) {
+        guard !isDemoMode else { return }
         guard preferences.notifyOnLowBalance else { return }
         guard current.status == .lowBalance || current.status == .depleted else { return }
         guard previous != current.status else { return }

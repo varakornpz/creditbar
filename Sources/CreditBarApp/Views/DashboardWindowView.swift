@@ -50,8 +50,27 @@ struct DashboardWindowView: View {
                     } label: {
                         Label("Export presets JSON…", systemImage: "square.and.arrow.up")
                     }
+                    Divider()
+                    if store.isDemoMode {
+                        Button {
+                            store.resetDemoMode()
+                        } label: {
+                            Label("Reset Demo Data", systemImage: "arrow.counterclockwise")
+                        }
+                        Button {
+                            store.exitDemoMode()
+                        } label: {
+                            Label("Exit Demo Mode", systemImage: "xmark.circle")
+                        }
+                    } else {
+                        Button {
+                            store.enterDemoMode()
+                        } label: {
+                            Label("Enter Demo Mode", systemImage: "flask")
+                        }
+                    }
                 } label: {
-                    Label("Presets", systemImage: "doc.badge.gearshape")
+                    Label("More", systemImage: "ellipsis.circle")
                 }
 
                 Button {
@@ -182,31 +201,36 @@ struct DashboardWindowView: View {
 
     @ViewBuilder
     private var detailWorkspace: some View {
-        if store.accounts.isEmpty {
-            emptyOnboardingView
-        } else {
-            HSplitView {
-                VStack(spacing: 0) {
-                    summaryHeroStrip
-                        .padding(16)
-                    Divider()
-                    accountLedgerList
-                }
-                .frame(minWidth: 420)
+        VStack(spacing: 0) {
+            if store.isDemoMode {
+                DemoModeBanner(compact: false)
+            }
+            if store.accounts.isEmpty {
+                emptyOnboardingView
+            } else {
+                HSplitView {
+                    VStack(spacing: 0) {
+                        summaryHeroStrip
+                            .padding(16)
+                        Divider()
+                        accountLedgerList
+                    }
+                    .frame(minWidth: 420)
 
-                if let selected = selectedAccount {
-                    AccountDetailPanel(
-                        account: selected,
-                        onEdit: { editorAccount = selected }
-                    )
-                    .frame(minWidth: 300, idealWidth: 340, maxWidth: 420)
-                } else {
-                    ContentUnavailableView(
-                        "Select a provider",
-                        systemImage: "sidebar.right",
-                        description: Text("Choose an account to inspect balance history, burn rate, and endpoint details.")
-                    )
-                    .frame(minWidth: 300, idealWidth: 340, maxWidth: 420)
+                    if let selected = selectedAccount {
+                        AccountDetailPanel(
+                            account: selected,
+                            onEdit: { editorAccount = selected }
+                        )
+                        .frame(minWidth: 300, idealWidth: 340, maxWidth: 420)
+                    } else {
+                        ContentUnavailableView(
+                            "Select a provider",
+                            systemImage: "sidebar.right",
+                            description: Text("Choose an account to inspect balance history, burn rate, and endpoint details.")
+                        )
+                        .frame(minWidth: 300, idealWidth: 340, maxWidth: 420)
+                    }
                 }
             }
         }
@@ -360,8 +384,8 @@ struct DashboardWindowView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(CreditBarTheme.healthy)
 
-                Button("Load demo data") {
-                    store.loadDemoData()
+                Button("Try Demo Mode") {
+                    store.enterDemoMode()
                 }
                 .buttonStyle(.bordered)
             }

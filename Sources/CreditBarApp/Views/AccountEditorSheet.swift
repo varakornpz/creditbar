@@ -63,9 +63,13 @@ struct AccountEditorSheet: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(existingAccount == nil ? "Add provider" : "Edit provider")
                     .font(.headline)
-                Text("API keys are saved locally in macOS Keychain and never written to JSON.")
+                Text(
+                    store.isDemoMode
+                        ? "Demo mode — offline simulated responses; real Keychain and accounts are untouched."
+                        : "API keys are saved locally in macOS Keychain and never written to JSON."
+                )
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(store.isDemoMode ? CreditBarTheme.warning : .secondary)
             }
             Spacer()
             Button("Cancel") { dismiss() }

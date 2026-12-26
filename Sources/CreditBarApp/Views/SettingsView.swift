@@ -34,6 +34,33 @@ struct SettingsView: View {
                 ))
             }
 
+            Section("Demo & preview") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(store.isDemoMode ? "Demo mode is active" : "Isolated demo mode")
+                            .font(.body)
+                        Text("Test Refresh, JSON Inspector, burn rate, and Desktop Widgets offline without touching real keys.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if store.isDemoMode {
+                        Button("Reset") {
+                            store.resetDemoMode()
+                        }
+                        Button("Exit demo") {
+                            store.exitDemoMode()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(CreditBarTheme.warning)
+                    } else {
+                        Button("Enter demo") {
+                            store.enterDemoMode()
+                        }
+                    }
+                }
+            }
+
             Section("Storage & security") {
                 LabeledContent("API keys") {
                     Text("macOS Keychain (com.creditbar.apikeys)")
@@ -51,6 +78,6 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 320)
+        .frame(width: 480, height: 410)
     }
 }

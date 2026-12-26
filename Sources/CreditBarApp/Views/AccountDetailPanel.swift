@@ -342,7 +342,16 @@ struct AccountDetailPanel: View {
             }
 
             HStack(spacing: 8) {
-                if let docsString = preset?.docsURL, let url = URL(string: docsString) {
+                if store.isDemoMode {
+                    Button {
+                        store.simulateDemoTopUp(accountID: account.id, amount: 10.0)
+                    } label: {
+                        Label("+$10 top-up", systemImage: "plus.circle")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                } else if let docsString = preset?.docsURL, let url = URL(string: docsString) {
                     Link(destination: url) {
                         Label("Top-up / Docs", systemImage: "arrow.up.right.square")
                             .font(.caption)
