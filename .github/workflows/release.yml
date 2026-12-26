@@ -51,7 +51,10 @@ jobs:
           TAG="${{ steps.meta.outputs.tag }}"
           VERSION="${{ steps.meta.outputs.version }}"
           DMG="dist/CreditBar-${VERSION}-universal.dmg"
+          STABLE_DMG="dist/CreditBar-universal.dmg"
           SHA="${DMG}.sha256"
+
+          cp "$DMG" "$STABLE_DMG"
 
           cat > /tmp/release-notes.md <<EOF
           ## CreditBar ${TAG}
@@ -73,9 +76,9 @@ jobs:
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$DMG" "$SHA" --clobber
+            gh release upload "$TAG" "$DMG" "$STABLE_DMG" "$SHA" --clobber
           else
-            gh release create "$TAG" "$DMG" "$SHA" \
+            gh release create "$TAG" "$DMG" "$STABLE_DMG" "$SHA" \
               --title "CreditBar ${TAG}" \
               --notes-file /tmp/release-notes.md
           fi
