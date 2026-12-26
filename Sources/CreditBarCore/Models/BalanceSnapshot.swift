@@ -126,10 +126,18 @@ public struct BalanceSnapshot: Codable, Identifiable, Hashable, Sendable {
     }
 
     /// Compact readout for the macOS top Menu Bar showing both primary (e.g. 5h) and secondary (e.g. 7d) windows.
-    public func compactMenuBarQuotaSummary() -> String? {
-        guard let windows = quotaWindows, !windows.isEmpty else { return nil }
+    public func compactMenuBarQuotaSummary(
+        visibleWindows: [QuotaWindow]? = nil,
+        metricStyle: QuotaMetricStyle = .remaining
+    ) -> String? {
+        let windows = visibleWindows ?? (quotaWindows ?? [])
+        guard !windows.isEmpty else { return nil }
         guard windows.count >= 2 else {
-            return BalanceFormatter.formatPercent(windows[0].remainingPercent)
+            let only = windows[0]
+            let pct = BalanceFormatter.formatPercent(only.displayedPercent(style: metricStyle))
+            return visibleWindows != nil && (quotaWindows?.count ?? 0) > 1
+                ? "\(only.compactTag) \(pct)"
+                : pct
         }
         let first = windows[0]
         let second = windows.dropFirst().first(where: {
@@ -137,7 +145,9 @@ public struct BalanceSnapshot: Codable, Identifiable, Hashable, Sendable {
         }) ?? windows[1]
         let firstTag = first.compactTag
         let secondTag = second.compactTag == firstTag ? second.label : second.compactTag
-        return "\(firstTag) \(BalanceFormatter.formatPercent(first.remainingPercent)) · \(secondTag) \(BalanceFormatter.formatPercent(second.remainingPercent))"
+        let firstPct = BalanceFormatter.formatPercent(first.displayedPercent(style: metricStyle))
+        let secondPct = BalanceFormatter.formatPercent(second.displayedPercent(style: metricStyle))
+        return "\(firstTag) \(firstPct) · \(secondTag) \(secondPct)"
     }
 
     public var isHealthy: Bool {
@@ -195,19 +205,144 @@ public enum MenuBarDisplayMode: String, Codable, CaseIterable, Sendable, Identif
     }
 }
 
+public enum AppThemePreference: String, Codable, CaseIterable, Sendable, Identifiable {
+    case system = "system"
+    case light = "light"
+    case dark = "dark"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .system: return "System"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+}
+
+public enum QuotaMetricStyle: String, Codable, CaseIterable, Sendable, Identifiable {
+    case remaining = "remaining"
+    case used = "used"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .remaining: return "Remaining %"
+        case .used: return "Used %"
+        }
+    }
+
+    public var shortSuffix: String {
+        switch self {
+        case .remaining: return "left"
+        case .used: return "used"
+        }
+    }
+}
+
+public enum PopoverDensity: String, Codable, CaseIterable, Sendable, Identifiable {
+    case comfortable = "comfortable"
+    case compact = "compact"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .comfortable: return "Comfortable"
+        case .compact: return "Compact"
+        }
+    }
+}
+
+public enum GaugeColorStyle: String, Codable, CaseIterable, Sendable, Identifiable {
+    case monochrome = "monochrome"
+    case accent = "accent"
+    case semantic = "semantic"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .monochrome: return "Monochrome"
+        case .accent: return "System accent"
+        case .semantic: return "Status color"
+        }
+    }
+}
+
 public struct AppPreferences: Codable, Hashable, Sendable {
     public var refreshIntervalMinutes: Int
     public var menuBarDisplayMode: MenuBarDisplayMode
     public var notifyOnLowBalance: Bool
 
+    // Info / display fields
+    public var quotaMetricStyle: QuotaMetricStyle
+    public var showResetCountdown: Bool
+    public var showPlanBadge: Bool
+    public var showAccountEmail: Bool
+    public var showExtraSpend: Bool
+    public var showBurnRate: Bool
+    public var showProgressBars: Bool
+
+    // Appearance
+    public var theme: AppThemePreference
+    public var popoverDensity: PopoverDensity
+    public var gaugeColorStyle: GaugeColorStyle
+
     public init(
         refreshIntervalMinutes: Int = 15,
         menuBarDisplayMode: MenuBarDisplayMode = .iconOnly,
-        notifyOnLowBalance: Bool = true
+        notifyOnLowBalance: Bool = true,
+        quotaMetricStyle: QuotaMetricStyle = .remaining,
+        showResetCountdown: Bool = true,
+        showPlanBadge: Bool = true,
+        showAccountEmail: Bool = true,
+        showExtraSpend: Bool = true,
+        showBurnRate: Bool = true,
+        showProgressBars: Bool = true,
+        theme: AppThemePreference = .system,
+        popoverDensity: PopoverDensity = .comfortable,
+        gaugeColorStyle: GaugeColorStyle = .monochrome
     ) {
         self.refreshIntervalMinutes = refreshIntervalMinutes
         self.menuBarDisplayMode = menuBarDisplayMode
         self.notifyOnLowBalance = notifyOnLowBalance
+        self.quotaMetricStyle = quotaMetricStyle
+        self.showResetCountdown = showResetCountdown
+        self.showPlanBadge = showPlanBadge
+        self.showAccountEmail = showAccountEmail
+        self.showExtraSpend = showExtraSpend
+        self.showBurnRate = showBurnRate
+        self.showProgressBars = showProgressBars
+        self.theme = theme
+        self.popoverDensity = popoverDensity
+        self.gaugeColorStyle = gaugeColorStyle
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case refreshIntervalMinutes, menuBarDisplayMode, notifyOnLowBalance
+        case quotaMetricStyle, showResetCountdown, showPlanBadge, showAccountEmail
+        case showExtraSpend, showBurnRate, showProgressBars
+        case theme, popoverDensity, gaugeColorStyle
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        refreshIntervalMinutes = try c.decodeIfPresent(Int.self, forKey: .refreshIntervalMinutes) ?? 15
+        menuBarDisplayMode = try c.decodeIfPresent(MenuBarDisplayMode.self, forKey: .menuBarDisplayMode) ?? .iconOnly
+        notifyOnLowBalance = try c.decodeIfPresent(Bool.self, forKey: .notifyOnLowBalance) ?? true
+        quotaMetricStyle = try c.decodeIfPresent(QuotaMetricStyle.self, forKey: .quotaMetricStyle) ?? .remaining
+        showResetCountdown = try c.decodeIfPresent(Bool.self, forKey: .showResetCountdown) ?? true
+        showPlanBadge = try c.decodeIfPresent(Bool.self, forKey: .showPlanBadge) ?? true
+        showAccountEmail = try c.decodeIfPresent(Bool.self, forKey: .showAccountEmail) ?? true
+        showExtraSpend = try c.decodeIfPresent(Bool.self, forKey: .showExtraSpend) ?? true
+        showBurnRate = try c.decodeIfPresent(Bool.self, forKey: .showBurnRate) ?? true
+        showProgressBars = try c.decodeIfPresent(Bool.self, forKey: .showProgressBars) ?? true
+        theme = try c.decodeIfPresent(AppThemePreference.self, forKey: .theme) ?? .system
+        popoverDensity = try c.decodeIfPresent(PopoverDensity.self, forKey: .popoverDensity) ?? .comfortable
+        gaugeColorStyle = try c.decodeIfPresent(GaugeColorStyle.self, forKey: .gaugeColorStyle) ?? .monochrome
     }
 }
 

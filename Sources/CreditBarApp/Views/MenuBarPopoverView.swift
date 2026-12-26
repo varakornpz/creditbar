@@ -14,9 +14,10 @@ struct MenuBarPopoverView: View {
     }
 
     private var resolvedListHeight: CGFloat {
+        let isCompact = store.preferences.popoverDensity == .compact
         guard listContentHeight > 0 else {
-            let estimatedSubHeight = CGFloat(store.subscriptionAccounts.count) * 92
-            let estimatedAPIHeight = CGFloat(store.apiCreditAccounts.count) * 58
+            let estimatedSubHeight = CGFloat(store.subscriptionAccounts.count) * (isCompact ? 76 : 92)
+            let estimatedAPIHeight = CGFloat(store.apiCreditAccounts.count) * (isCompact ? 48 : 58)
             return min(estimatedSubHeight + estimatedAPIHeight + 24, maxListHeight)
         }
         return min(listContentHeight, maxListHeight)
@@ -113,6 +114,7 @@ struct MenuBarPopoverView: View {
                             MenuBarSubscriptionRow(
                                 account: account,
                                 snapshot: store.snapshots[account.id],
+                                preferences: store.preferences,
                                 isRefreshing: store.refreshingAccountIDs.contains(account.id),
                                 onSelect: {
                                     store.selectedAccountID = account.id
@@ -150,6 +152,7 @@ struct MenuBarPopoverView: View {
                             MenuBarAPIRow(
                                 account: account,
                                 snapshot: store.snapshots[account.id],
+                                preferences: store.preferences,
                                 burnRate: store.dailyBurnRate(for: account.id),
                                 daysRemaining: store.estimatedDaysRemaining(for: account.id),
                                 isRefreshing: store.refreshingAccountIDs.contains(account.id),
@@ -329,6 +332,7 @@ private struct FooterActionButton<Label: View>: View {
 private struct MenuBarSubscriptionRow: View {
     let account: TrackedAccount
     let snapshot: BalanceSnapshot?
+    let preferences: AppPreferences
     let isRefreshing: Bool
     let onSelect: () -> Void
     let onRefresh: () -> Void
@@ -338,16 +342,24 @@ private struct MenuBarSubscriptionRow: View {
 
     @State private var isHovered = false
 
+    private var isCompact: Bool {
+        preferences.popoverDensity == .compact
+    }
+
     private var lowThreshold: Double {
         account.lowBalanceThreshold ?? 15.0
     }
 
+    private var filteredWindows: [QuotaWindow] {
+        account.visibleQuotaWindows(from: snapshot?.quotaWindows)
+    }
+
     private var visibleWindows: [QuotaWindow] {
-        Array((snapshot?.quotaWindows ?? []).prefix(4))
+        Array(filteredWindows.prefix(4))
     }
 
     private var hiddenWindowCount: Int {
-        max(0, (snapshot?.quotaWindows?.count ?? 0) - visibleWindows.count)
+        max(0, filteredWindows.count - visibleWindows.count)
     }
 
     private func percentInk(for window: QuotaWindow) -> Color {
@@ -360,13 +372,18 @@ private struct MenuBarSubscriptionRow: View {
         return .primary
     }
 
+    private func formattedPercent(for window: QuotaWindow) -> String {
+        let pct = BalanceFormatter.formatPercent(window.displayedPercent(style: preferences.quotaMetricStyle))
+        return preferences.quotaMetricStyle == .used ? "\(pct) used" : pct
+    }
+
     var body: some View {
         Button(action: onSelect) {
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: isCompact ? 5 : 7) {
                 HStack(spacing: 8) {
                     ProviderMarkView(
                         account: account,
-                        size: 16,
+                        size: isCompact ? 15 : 16,
                         inset: 0.04,
                         tint: CreditBarTheme.iconInk
                     )
@@ -374,9 +391,9 @@ private struct MenuBarSubscriptionRow: View {
 
                     HStack(spacing: 5) {
                         Text(account.displayName)
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.system(size: isCompact ? 12.5 : 13, weight: .semibold))
                             .lineLimit(1)
-                        if let plan = snapshot?.planName, !plan.isEmpty {
+                        if preferences.showPlanBadge, let plan = snapshot?.planName, !plan.isEmpty {
                             Text(plan)
                                 .font(.system(size: 9.5, weight: .medium))
                                 .foregroundStyle(.secondary)
@@ -403,7 +420,7 @@ private struct MenuBarSubscriptionRow: View {
                                 Text("Error")
                                     .font(.caption2.weight(.medium))
                                     .foregroundStyle(CreditBarTheme.danger)
-                            } else if let email = account.accountEmail, !email.isEmpty {
+                            } else if preferences.showAccountEmail, let email = account.accountEmail, !email.isEmpty {
                                 Text(email)
                                     .font(.caption2)
                                     .foregroundStyle(.tertiary)
@@ -416,24 +433,25 @@ private struct MenuBarSubscriptionRow: View {
                 }
 
                 if !visibleWindows.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: isCompact ? 4.5 : 6) {
                         ForEach(visibleWindows) { window in
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: isCompact ? 2 : 3) {
                                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                                     Text(window.displayTitle)
-                                        .font(.system(size: 11, weight: .medium))
+                                        .font(.system(size: isCompact ? 10.5 : 11, weight: .medium))
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
 
-                                    if let reset = BalanceFormatter.compactResetCountdown(until: window.resetsAt) {
+                                    if preferences.showResetCountdown,
+                                       let reset = BalanceFormatter.compactResetCountdown(until: window.resetsAt) {
                                         Text("· resets \(reset)")
-                                            .font(.system(size: 10.5))
+                                            .font(.system(size: isCompact ? 10 : 10.5))
                                             .foregroundStyle(.tertiary)
                                             .monospacedDigit()
                                             .lineLimit(1)
                                     } else if let detail = window.detailText, !detail.isEmpty {
                                         Text("· \(detail)")
-                                            .font(.system(size: 10.5))
+                                            .font(.system(size: isCompact ? 10 : 10.5))
                                             .foregroundStyle(.tertiary)
                                             .monospacedDigit()
                                             .lineLimit(1)
@@ -441,25 +459,28 @@ private struct MenuBarSubscriptionRow: View {
 
                                     Spacer(minLength: 6)
 
-                                    Text(BalanceFormatter.formatPercent(window.remainingPercent))
-                                        .font(.system(size: 11.5, weight: .semibold))
+                                    Text(formattedPercent(for: window))
+                                        .font(.system(size: isCompact ? 11 : 11.5, weight: .semibold))
                                         .foregroundStyle(percentInk(for: window))
                                         .monospacedDigit()
                                 }
 
-                                GeometryReader { geo in
-                                    ZStack(alignment: .leading) {
-                                        Capsule()
-                                            .fill(Color.primary.opacity(0.08))
-                                        Capsule()
-                                            .fill(CreditBarTheme.quotaGaugeColor(
-                                                remainingPercent: window.remainingPercent,
-                                                lowThreshold: lowThreshold
-                                            ))
-                                            .frame(width: max(3, geo.size.width * window.remainingFraction))
+                                if preferences.showProgressBars {
+                                    GeometryReader { geo in
+                                        ZStack(alignment: .leading) {
+                                            Capsule()
+                                                .fill(Color.primary.opacity(0.08))
+                                            Capsule()
+                                                .fill(CreditBarTheme.quotaGaugeColor(
+                                                    remainingPercent: window.remainingPercent,
+                                                    lowThreshold: lowThreshold,
+                                                    style: preferences.gaugeColorStyle
+                                                ))
+                                                .frame(width: max(3, geo.size.width * window.displayedFraction(style: preferences.quotaMetricStyle)))
+                                        }
                                     }
+                                    .frame(height: isCompact ? 2.5 : 3.5)
                                 }
-                                .frame(height: 3.5)
                             }
                         }
 
@@ -483,7 +504,7 @@ private struct MenuBarSubscriptionRow: View {
                         .padding(.leading, 28)
                 }
 
-                if let extra = snapshot?.extraSpendText, !extra.isEmpty {
+                if preferences.showExtraSpend, let extra = snapshot?.extraSpendText, !extra.isEmpty {
                     Text(extra)
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
@@ -493,7 +514,7 @@ private struct MenuBarSubscriptionRow: View {
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.vertical, isCompact ? 5.5 : 8)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(isHovered ? Color.primary.opacity(0.055) : Color.clear)
@@ -519,6 +540,7 @@ private struct MenuBarSubscriptionRow: View {
 private struct MenuBarAPIRow: View {
     let account: TrackedAccount
     let snapshot: BalanceSnapshot?
+    let preferences: AppPreferences
     let burnRate: Double?
     let daysRemaining: Int?
     let isRefreshing: Bool
@@ -529,6 +551,10 @@ private struct MenuBarAPIRow: View {
     let onDelete: () -> Void
 
     @State private var isHovered = false
+
+    private var isCompact: Bool {
+        preferences.popoverDensity == .compact
+    }
 
     private var currency: String {
         snapshot?.currency ?? account.defaultCurrency
@@ -549,6 +575,7 @@ private struct MenuBarAPIRow: View {
         case .referenceBudget(let ref):
             return "ref \(BalanceFormatter.format(ref, currency: currency, compact: true))"
         case .none:
+            guard preferences.showBurnRate else { return nil }
             return BalanceFormatter.paceSummary(
                 dailyBurnRate: burnRate,
                 daysRemaining: daysRemaining,
@@ -559,11 +586,11 @@ private struct MenuBarAPIRow: View {
 
     var body: some View {
         Button(action: onSelect) {
-            VStack(spacing: 6) {
+            VStack(spacing: isCompact ? 4 : 6) {
                 HStack(spacing: 10) {
                     ProviderMarkView(
                         account: account,
-                        size: 17,
+                        size: isCompact ? 15 : 17,
                         inset: 0.04,
                         tint: CreditBarTheme.iconInk
                     )
@@ -572,7 +599,7 @@ private struct MenuBarAPIRow: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
                             Text(account.displayName)
-                                .font(.system(size: 13, weight: .medium))
+                                .font(.system(size: isCompact ? 12.5 : 13, weight: .medium))
                                 .lineLimit(1)
                             if account.isPinnedToMenuBar {
                                 Image(systemName: "pin.fill")
@@ -597,7 +624,7 @@ private struct MenuBarAPIRow: View {
                     } else {
                         VStack(alignment: .trailing, spacing: 2) {
                             Text(BalanceFormatter.format(snapshot?.remaining, currency: currency))
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: isCompact ? 12.5 : 13, weight: .semibold))
                                 .monospacedDigit()
                                 .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .primary)
                             if let secondary = secondaryMetricText {
@@ -610,21 +637,21 @@ private struct MenuBarAPIRow: View {
                     }
                 }
 
-                if let fraction = gaugeFraction {
+                if preferences.showProgressBars, let fraction = gaugeFraction {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Capsule()
                                 .fill(Color.primary.opacity(0.08))
                             Capsule()
-                                .fill(CreditBarTheme.gaugeColor(for: snapshot?.status))
+                                .fill(CreditBarTheme.gaugeColor(for: snapshot?.status, style: preferences.gaugeColorStyle))
                                 .frame(width: max(3, geo.size.width * fraction))
                         }
                     }
-                    .frame(height: 2.5)
+                    .frame(height: isCompact ? 2 : 2.5)
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.vertical, isCompact ? 5 : 7)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(isHovered ? Color.primary.opacity(0.055) : Color.clear)

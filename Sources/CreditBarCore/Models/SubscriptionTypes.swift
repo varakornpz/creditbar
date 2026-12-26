@@ -199,6 +199,37 @@ public enum SubscriptionProvider: String, Codable, CaseIterable, Hashable, Senda
         }
     }
 
+    /// Default quota windows expected for this provider before its first live sync.
+    public var defaultQuotaWindowSpecs: [(id: String, title: String)] {
+        switch self {
+        case .chatgpt, .claude, .opencode, .minimax, .kimi, .ollama:
+            return [("session", "5h Session"), ("weekly", "Weekly")]
+        case .antigravity:
+            return [
+                ("gemini-5h", "Gemini 5h"),
+                ("gemini-weekly", "Gemini Weekly"),
+                ("3p-5h", "Claude / 3P 5h"),
+                ("3p-weekly", "Claude / 3P Weekly")
+            ]
+        case .cursor:
+            return [("plan", "Plan usage"), ("auto", "Cursor models"), ("api", "Other models")]
+        case .copilot:
+            return [("premium", "Premium"), ("chat", "Chat"), ("completions", "Completions")]
+        case .gemini:
+            return [("gemini-pro", "Gemini Pro"), ("gemini-flash", "Gemini Flash"), ("flash-lite", "Flash Lite")]
+        case .grok:
+            return [("session", "5h Session"), ("weekly", "Weekly")]
+        case .amp:
+            return [("agent", "Agent usage"), ("orb", "Orb hours")]
+        case .devin:
+            return [("daily", "Daily"), ("weekly", "Weekly")]
+        case .kiro:
+            return [("monthly", "Monthly")]
+        case .zai:
+            return [("session-18000", "5h Session"), ("weekly-604800", "Weekly")]
+        }
+    }
+
     public var localSourceDescription: String {
         switch self {
         case .chatgpt: return "Codex CLI (~/.codex/auth.json)"
@@ -403,6 +434,20 @@ public struct QuotaWindow: Codable, Identifiable, Hashable, Sendable {
 
     public var usedFraction: Double {
         min(max(usedPercent / 100.0, 0.0), 1.0)
+    }
+
+    public func displayedPercent(style: QuotaMetricStyle) -> Double {
+        switch style {
+        case .remaining: return remainingPercent
+        case .used: return usedPercent
+        }
+    }
+
+    public func displayedFraction(style: QuotaMetricStyle) -> Double {
+        switch style {
+        case .remaining: return remainingFraction
+        case .used: return usedFraction
+        }
     }
 
     /// Clear window label for meters and popovers, always calling out 5h vs Weekly explicitly.

@@ -701,4 +701,35 @@ struct SubscriptionTests {
         )
         #expect(agySnap.compactMenuBarQuotaSummary() == "5h 100% · 7d 88%")
     }
+
+    @Test("Filters per-provider quota fields and decodes legacy AppPreferences cleanly")
+    func filtersPerProviderFieldsAndDecodesLegacyPreferences() throws {
+        let session = QuotaWindow(id: "session", label: "Session", usedPercent: 9, periodSeconds: 18_000)
+        let weekly = QuotaWindow(id: "weekly", label: "Weekly", usedPercent: 15, periodSeconds: 604_800)
+        let snap = BalanceSnapshot(accountID: UUID(), status: .ok, planName: "Plus", quotaWindows: [session, weekly])
+
+        // Hide 5h -> only Weekly remains, menu bar tags it "7d 85%"
+        var account = TrackedAccount.subscription(provider: .chatgpt, hiddenQuotaWindowIDs: ["session"])
+        let weeklyOnly = account.visibleQuotaWindows(from: snap.quotaWindows)
+        #expect(weeklyOnly.map(\.id) == ["weekly"])
+        #expect(snap.compactMenuBarQuotaSummary(visibleWindows: weeklyOnly, metricStyle: .remaining) == "7d 85%")
+        #expect(snap.compactMenuBarQuotaSummary(visibleWindows: weeklyOnly, metricStyle: .used) == "7d 15%")
+
+        // Guardrail: if all windows hidden, falls back to first window instead of blank
+        account.hiddenQuotaWindowIDs = ["session", "weekly"]
+        #expect(account.visibleQuotaWindows(from: snap.quotaWindows).map(\.id) == ["session"])
+
+        // Legacy AppPreferences JSON with only original 3 keys decodes with safe defaults
+        let legacyJSON = #"{"refreshIntervalMinutes":30,"menuBarDisplayMode":"pinnedAccount","notifyOnLowBalance":false}"#
+        let prefs = try JSONDecoder().decode(AppPreferences.self, from: Data(legacyJSON.utf8))
+        #expect(prefs.refreshIntervalMinutes == 30)
+        #expect(prefs.menuBarDisplayMode == .pinnedAccount)
+        #expect(prefs.notifyOnLowBalance == false)
+        #expect(prefs.quotaMetricStyle == .remaining)
+        #expect(prefs.showResetCountdown == true)
+        #expect(prefs.showProgressBars == true)
+        #expect(prefs.theme == .system)
+        #expect(prefs.popoverDensity == .comfortable)
+        #expect(prefs.gaugeColorStyle == .monochrome)
+    }
 }

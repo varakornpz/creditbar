@@ -571,6 +571,7 @@ struct DashboardWindowView: View {
                     DashboardSubscriptionCard(
                         account: account,
                         snapshot: store.snapshots[account.id],
+                        preferences: store.preferences,
                         isSelected: store.selectedAccountID == account.id,
                         isRefreshing: store.refreshingAccountIDs.contains(account.id),
                         onSelect: { selectAccount(account) },
@@ -911,6 +912,7 @@ struct DashboardWindowView: View {
 private struct DashboardSubscriptionCard: View {
     let account: TrackedAccount
     let snapshot: BalanceSnapshot?
+    let preferences: AppPreferences
     let isSelected: Bool
     let isRefreshing: Bool
     let onSelect: () -> Void
@@ -922,6 +924,10 @@ private struct DashboardSubscriptionCard: View {
 
     private var lowThreshold: Double {
         account.lowBalanceThreshold ?? 15.0
+    }
+
+    private var visibleWindows: [QuotaWindow] {
+        account.visibleQuotaWindows(from: snapshot?.quotaWindows)
     }
 
     var body: some View {
@@ -940,7 +946,7 @@ private struct DashboardSubscriptionCard: View {
                         Text(account.displayName)
                             .font(.system(size: 14, weight: .semibold))
                             .lineLimit(1)
-                        if let plan = snapshot?.planName, !plan.isEmpty {
+                        if preferences.showPlanBadge, let plan = snapshot?.planName, !plan.isEmpty {
                             Text(plan)
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(.secondary)
@@ -974,38 +980,42 @@ private struct DashboardSubscriptionCard: View {
                 }
             }
 
-            if let windows = snapshot?.quotaWindows, !windows.isEmpty {
+            if !visibleWindows.isEmpty {
                 VStack(spacing: 9) {
-                    ForEach(windows.prefix(2)) { window in
+                    ForEach(visibleWindows.prefix(2)) { window in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(alignment: .firstTextBaseline) {
                                 Text(window.displayTitle)
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(.secondary)
-                                if let reset = BalanceFormatter.compactResetCountdown(until: window.resetsAt) {
+                                if preferences.showResetCountdown,
+                                   let reset = BalanceFormatter.compactResetCountdown(until: window.resetsAt) {
                                     Text("· resets \(reset)")
                                         .font(.caption2)
                                         .foregroundStyle(.tertiary)
                                         .monospacedDigit()
                                 }
                                 Spacer()
-                                Text("\(BalanceFormatter.formatPercent(window.remainingPercent)) left")
+                                Text("\(BalanceFormatter.formatPercent(window.displayedPercent(style: preferences.quotaMetricStyle))) \(preferences.quotaMetricStyle.shortSuffix)")
                                     .font(.caption.weight(.semibold))
                                     .monospacedDigit()
                             }
 
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(Color.primary.opacity(0.08))
-                                    Capsule()
-                                        .fill(CreditBarTheme.quotaGaugeColor(
-                                            remainingPercent: window.remainingPercent,
-                                            lowThreshold: lowThreshold
-                                        ))
-                                        .frame(width: max(3, geo.size.width * window.remainingFraction))
+                            if preferences.showProgressBars {
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(Color.primary.opacity(0.08))
+                                        Capsule()
+                                            .fill(CreditBarTheme.quotaGaugeColor(
+                                                remainingPercent: window.remainingPercent,
+                                                lowThreshold: lowThreshold,
+                                                style: preferences.gaugeColorStyle
+                                            ))
+                                            .frame(width: max(3, geo.size.width * window.displayedFraction(style: preferences.quotaMetricStyle)))
+                                    }
                                 }
+                                .frame(height: 4)
                             }
-                            .frame(height: 4)
                         }
                     }
                 }
@@ -1020,14 +1030,14 @@ private struct DashboardSubscriptionCard: View {
                     .foregroundStyle(.secondary)
             }
 
-            if let extra = snapshot?.extraSpendText, !extra.isEmpty {
+            if preferences.showExtraSpend, let extra = snapshot?.extraSpendText, !extra.isEmpty {
                 Text(extra)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
                     .lineLimit(1)
-            } else if let count = snapshot?.quotaWindows?.count, count > 2 {
-                Text("+\(count - 2) more quota window\(count - 2 == 1 ? "" : "s")")
+            } else if visibleWindows.count > 2 {
+                Text("+\(visibleWindows.count - 2) more quota window\(visibleWindows.count - 2 == 1 ? "" : "s")")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)

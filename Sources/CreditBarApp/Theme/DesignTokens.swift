@@ -28,12 +28,19 @@ enum CreditBarTheme {
         }
     }
 
-    /// Quiet neutral fill for healthy gauges/charts; shifts to semantic color only when attention is needed.
-    static func gaugeColor(for status: SnapshotStatus?) -> Color {
+    /// Quiet neutral fill for healthy gauges/charts; adapts to user's chosen Appearance bar style.
+    static func gaugeColor(for status: SnapshotStatus?, style: GaugeColorStyle = .monochrome) -> Color {
         guard let status else { return Color(nsColor: .tertiaryLabelColor) }
         switch status {
         case .ok:
-            return Color.primary.opacity(0.42)
+            switch style {
+            case .monochrome:
+                return Color.primary.opacity(0.42)
+            case .accent:
+                return Color.accentColor.opacity(0.85)
+            case .semantic:
+                return healthy.opacity(0.82)
+            }
         case .lowBalance:
             return warning
         case .depleted, .authError, .networkError, .parseError:
@@ -42,14 +49,27 @@ enum CreditBarTheme {
     }
 
     /// Gauge color for an individual subscription quota window based on its remaining percentage.
-    static func quotaGaugeColor(remainingPercent: Double, lowThreshold: Double = 15.0) -> Color {
+    static func quotaGaugeColor(
+        remainingPercent: Double,
+        lowThreshold: Double = 15.0,
+        style: GaugeColorStyle = .monochrome
+    ) -> Color {
         if remainingPercent <= 0.1 {
             return danger
         }
         if remainingPercent <= lowThreshold {
             return warning
         }
-        return Color.primary.opacity(0.45)
+        switch style {
+        case .monochrome:
+            return Color.primary.opacity(0.45)
+        case .accent:
+            return Color.accentColor.opacity(0.85)
+        case .semantic:
+            return remainingPercent <= max(lowThreshold + 20.0, 35.0)
+                ? warning.opacity(0.9)
+                : healthy.opacity(0.82)
+        }
     }
 
     static func statusLabel(for status: SnapshotStatus?, isSubscription: Bool = false) -> String {

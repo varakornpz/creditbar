@@ -65,38 +65,50 @@ struct WidgetAccountItem: Identifiable {
     }
 
     var compactValueText: String {
+        compactValueText(metricStyle: .remaining)
+    }
+
+    func compactValueText(metricStyle: QuotaMetricStyle) -> String {
         if isSubscription {
             if let first = primaryQuotaWindow, let second = secondaryQuotaWindow {
-                return "\(BalanceFormatter.formatPercent(first.remainingPercent))·\(BalanceFormatter.formatPercent(second.remainingPercent))"
+                return "\(BalanceFormatter.formatPercent(first.displayedPercent(style: metricStyle)))·\(BalanceFormatter.formatPercent(second.displayedPercent(style: metricStyle)))"
             }
-            return BalanceFormatter.formatPercent(primaryQuotaWindow?.remainingPercent)
+            return BalanceFormatter.formatPercent(primaryQuotaWindow?.displayedPercent(style: metricStyle))
         }
         return BalanceFormatter.format(remaining, currency: currency, compact: true)
     }
 
     var fullValueText: String {
+        fullValueText(metricStyle: .remaining)
+    }
+
+    func fullValueText(metricStyle: QuotaMetricStyle) -> String {
         if isSubscription {
             if let first = primaryQuotaWindow, let second = secondaryQuotaWindow {
                 let firstTag = first.compactTag
                 let secondTag = second.compactTag == firstTag ? second.label : second.compactTag
-                return "\(firstTag) \(BalanceFormatter.formatPercent(first.remainingPercent)) · \(secondTag) \(BalanceFormatter.formatPercent(second.remainingPercent))"
+                return "\(firstTag) \(BalanceFormatter.formatPercent(first.displayedPercent(style: metricStyle))) · \(secondTag) \(BalanceFormatter.formatPercent(second.displayedPercent(style: metricStyle)))"
             }
-            return BalanceFormatter.formatPercent(primaryQuotaWindow?.remainingPercent)
+            if let only = primaryQuotaWindow {
+                let pct = BalanceFormatter.formatPercent(only.displayedPercent(style: metricStyle))
+                return metricStyle == .used ? "\(only.compactTag) \(pct) used" : "\(only.compactTag) \(pct)"
+            }
+            return "—"
         }
         return BalanceFormatter.format(remaining, currency: currency)
     }
 
-    var inlineHintText: String? {
+    func inlineHintText(showReset: Bool, showBurnRate: Bool) -> String? {
         if isSubscription {
             if secondaryQuotaWindow != nil {
                 return nil
             }
-            if let reset = BalanceFormatter.compactResetCountdown(until: primaryQuotaWindow?.resetsAt) {
+            if showReset, let reset = BalanceFormatter.compactResetCountdown(until: primaryQuotaWindow?.resetsAt) {
                 return "resets \(reset)"
             }
-            return planName
+            return nil
         }
-        if gaugeFraction == nil {
+        if gaugeFraction == nil, showBurnRate {
             return BalanceFormatter.paceSummary(
                 dailyBurnRate: dailyBurnRate,
                 daysRemaining: daysRemaining,
@@ -110,9 +122,26 @@ struct WidgetAccountItem: Identifiable {
 struct BalanceWidgetEntry: TimelineEntry {
     let date: Date
     let items: [WidgetAccountItem]
+    let preferences: AppPreferences
     let lastUpdated: Date?
     let isDemo: Bool
     let isPlaceholder: Bool
+
+    init(
+        date: Date,
+        items: [WidgetAccountItem],
+        preferences: AppPreferences = AppPreferences(),
+        lastUpdated: Date?,
+        isDemo: Bool,
+        isPlaceholder: Bool
+    ) {
+        self.date = date
+        self.items = items
+        self.preferences = preferences
+        self.lastUpdated = lastUpdated
+        self.isDemo = isDemo
+        self.isPlaceholder = isPlaceholder
+    }
 
     static let preview = BalanceWidgetEntry(
         date: Date(),
@@ -305,7 +334,7 @@ struct BalanceTimelineProvider: TimelineProvider {
                 daysRemaining: runway,
                 currency: snap?.currency ?? account.defaultCurrency,
                 planName: snap?.planName,
-                quotaWindows: snap?.quotaWindows ?? [],
+                quotaWindows: account.visibleQuotaWindows(from: snap?.quotaWindows),
                 status: snap?.status,
                 isPinned: account.isPinnedToMenuBar
             )
@@ -316,6 +345,7 @@ struct BalanceTimelineProvider: TimelineProvider {
         return BalanceWidgetEntry(
             date: Date(),
             items: items,
+            preferences: state.preferences,
             lastUpdated: latest,
             isDemo: isDemo,
             isPlaceholder: false
@@ -513,7 +543,7 @@ struct BalanceWidgetEntryView: View {
                     .fill(statusColor(item.status))
                     .frame(width: 5, height: 5)
             }
-            Text(item.compactValueText)
+            Text(item.compactValueText(metricStyle: entry.preferences.quotaMetricStyle))
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(Color(nsColor: .labelColor))
                 .monospacedDigit()
@@ -523,6 +553,7 @@ struct BalanceWidgetEntryView: View {
     }
 
     private func widgetAccountRow(_ item: WidgetAccountItem, showSubline: Bool, expandedMeters: Bool = false) -> some View {
+        let prefs = entry.preferences
         let windows = item.displayQuotaWindows
         let showStackedMeters = showSubline && expandedMeters && item.isSubscription && windows.count >= 2
 
@@ -542,7 +573,7 @@ struct BalanceWidgetEntryView: View {
                     .foregroundStyle(Color(nsColor: .labelColor))
                     .lineLimit(1)
 
-                if item.isSubscription, let plan = item.planName, !plan.isEmpty {
+                if prefs.showPlanBadge, item.isSubscription, let plan = item.planName, !plan.isEmpty {
                     Text(plan)
                         .font(.system(size: 9, weight: .medium))
                         .foregroundStyle(Color(nsColor: .secondaryLabelColor))
@@ -552,7 +583,7 @@ struct BalanceWidgetEntryView: View {
                 Spacer(minLength: 6)
 
                 if !showStackedMeters {
-                    if showSubline, let hint = item.inlineHintText {
+                    if showSubline, let hint = item.inlineHintText(showReset: prefs.showResetCountdown, showBurnRate: prefs.showBurnRate) {
                         Text(hint)
                             .font(.system(size: 10))
                             .foregroundStyle(Color(nsColor: .secondaryLabelColor))
@@ -566,7 +597,7 @@ struct BalanceWidgetEntryView: View {
                             .frame(width: 5, height: 5)
                     }
 
-                    Text(item.fullValueText)
+                    Text(item.fullValueText(metricStyle: prefs.quotaMetricStyle))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Color(nsColor: .labelColor))
                         .monospacedDigit()
@@ -587,7 +618,8 @@ struct BalanceWidgetEntryView: View {
                                     .font(.system(size: 9.5, weight: .medium))
                                     .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                                     .lineLimit(1)
-                                if let reset = BalanceFormatter.compactResetCountdown(until: window.resetsAt) {
+                                if prefs.showResetCountdown,
+                                   let reset = BalanceFormatter.compactResetCountdown(until: window.resetsAt) {
                                     Text("· \(reset)")
                                         .font(.system(size: 9))
                                         .foregroundStyle(Color(nsColor: .tertiaryLabelColor))
@@ -595,23 +627,31 @@ struct BalanceWidgetEntryView: View {
                                         .lineLimit(1)
                                 }
                                 Spacer(minLength: 4)
-                                Text(BalanceFormatter.formatPercent(window.remainingPercent))
+                                Text(BalanceFormatter.formatPercent(window.displayedPercent(style: prefs.quotaMetricStyle)))
                                     .font(.system(size: 10, weight: .semibold))
                                     .foregroundStyle(Color(nsColor: .labelColor))
                                     .monospacedDigit()
                             }
-                            widgetProgressBar(fraction: window.remainingFraction, color: quotaGaugeColor(window.remainingPercent))
+                            if prefs.showProgressBars {
+                                widgetProgressBar(
+                                    fraction: window.displayedFraction(style: prefs.quotaMetricStyle),
+                                    color: quotaGaugeColor(window.remainingPercent, style: prefs.gaugeColorStyle)
+                                )
+                            }
                         }
                     }
                 }
-            } else if showSubline && item.isSubscription && windows.count >= 2 {
+            } else if showSubline && prefs.showProgressBars && item.isSubscription && windows.count >= 2 {
                 HStack(spacing: 5) {
                     ForEach(windows) { window in
-                        widgetProgressBar(fraction: window.remainingFraction, color: quotaGaugeColor(window.remainingPercent))
+                        widgetProgressBar(
+                            fraction: window.displayedFraction(style: prefs.quotaMetricStyle),
+                            color: quotaGaugeColor(window.remainingPercent, style: prefs.gaugeColorStyle)
+                        )
                     }
                 }
-            } else if showSubline, let fraction = item.gaugeFraction {
-                widgetProgressBar(fraction: fraction, color: gaugeColor(item.status))
+            } else if showSubline && prefs.showProgressBars, let fraction = item.gaugeFraction {
+                widgetProgressBar(fraction: fraction, color: gaugeColor(item.status, style: prefs.gaugeColorStyle))
             }
         }
     }
@@ -628,21 +668,37 @@ struct BalanceWidgetEntryView: View {
         .frame(height: 2.5)
     }
 
-    private func quotaGaugeColor(_ remainingPercent: Double) -> Color {
+    private func quotaGaugeColor(_ remainingPercent: Double, style: GaugeColorStyle) -> Color {
         if remainingPercent <= 0.5 {
             return Color(nsColor: .systemRed)
         }
         if remainingPercent <= 15.0 {
             return Color(nsColor: .systemOrange)
         }
-        return Color.primary.opacity(0.42)
+        switch style {
+        case .monochrome:
+            return Color.primary.opacity(0.42)
+        case .accent:
+            return Color.accentColor.opacity(0.85)
+        case .semantic:
+            return remainingPercent <= 35.0
+                ? Color(nsColor: .systemOrange).opacity(0.9)
+                : Color(nsColor: .systemGreen).opacity(0.82)
+        }
     }
 
-    private func gaugeColor(_ status: SnapshotStatus?) -> Color {
+    private func gaugeColor(_ status: SnapshotStatus?, style: GaugeColorStyle) -> Color {
         guard let status else { return Color.secondary.opacity(0.5) }
         switch status {
         case .ok:
-            return Color.primary.opacity(0.42)
+            switch style {
+            case .monochrome:
+                return Color.primary.opacity(0.42)
+            case .accent:
+                return Color.accentColor.opacity(0.85)
+            case .semantic:
+                return Color(nsColor: .systemGreen).opacity(0.82)
+            }
         case .lowBalance:
             return Color(nsColor: .systemOrange)
         case .depleted, .authError, .networkError, .parseError:

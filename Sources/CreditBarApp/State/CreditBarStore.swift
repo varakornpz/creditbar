@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import UserNotifications
@@ -143,14 +144,22 @@ final class CreditBarStore {
                 return BalanceFormatter.format(primary.total, currency: primary.currency, compact: true)
             }
             if let tight = tightestSubscription,
-               let summary = snapshots[tight.account.id]?.compactMenuBarQuotaSummary() {
+               let snap = snapshots[tight.account.id],
+               let summary = snap.compactMenuBarQuotaSummary(
+                   visibleWindows: tight.account.visibleQuotaWindows(from: snap.quotaWindows),
+                   metricStyle: preferences.quotaMetricStyle
+               ) {
                 return summary
             }
             return ""
         case .pinnedAccount:
             if let pinned = sortedAccounts.first(where: { $0.isPinnedToMenuBar && $0.isEnabled }),
                let snap = snapshots[pinned.id] {
-                if pinned.isSubscription, let summary = snap.compactMenuBarQuotaSummary() {
+                if pinned.isSubscription,
+                   let summary = snap.compactMenuBarQuotaSummary(
+                       visibleWindows: pinned.visibleQuotaWindows(from: snap.quotaWindows),
+                       metricStyle: preferences.quotaMetricStyle
+                   ) {
                     return summary
                 }
                 if let rem = snap.remaining {
@@ -161,7 +170,11 @@ final class CreditBarStore {
                 return BalanceFormatter.format(primary.total, currency: primary.currency, compact: true)
             }
             if let firstSub = subscriptionAccounts.first(where: \.isEnabled),
-               let summary = snapshots[firstSub.id]?.compactMenuBarQuotaSummary() {
+               let snap = snapshots[firstSub.id],
+               let summary = snap.compactMenuBarQuotaSummary(
+                   visibleWindows: firstSub.visibleQuotaWindows(from: snap.quotaWindows),
+                   metricStyle: preferences.quotaMetricStyle
+               ) {
                 return summary
             }
             return ""
@@ -175,7 +188,11 @@ final class CreditBarStore {
                 return BalanceFormatter.format(lowest.remaining, currency: lowest.currency, compact: true)
             }
             if let tight = tightestSubscription,
-               let summary = snapshots[tight.account.id]?.compactMenuBarQuotaSummary() {
+               let snap = snapshots[tight.account.id],
+               let summary = snap.compactMenuBarQuotaSummary(
+                   visibleWindows: tight.account.visibleQuotaWindows(from: snap.quotaWindows),
+                   metricStyle: preferences.quotaMetricStyle
+               ) {
                 return summary
             }
             return ""
@@ -277,6 +294,7 @@ final class CreditBarStore {
         self.customPresets = state.customPresets
         self.preferences = state.preferences
         self.lastSyncDate = state.snapshots.values.map(\.fetchedAt).max()
+        applyThemePreference()
         if let existing = selectedAccountID, state.accounts.contains(where: { $0.id == existing }) {
             self.selectedAccountID = existing
         } else {
@@ -413,8 +431,37 @@ final class CreditBarStore {
 
     func updatePreferences(_ update: (inout AppPreferences) -> Void) {
         update(&preferences)
+        applyThemePreference()
         persistState()
         startAutoRefreshLoop()
+    }
+
+    func applyThemePreference() {
+        switch preferences.theme {
+        case .system:
+            NSApplication.shared.appearance = nil
+        case .light:
+            NSApplication.shared.appearance = NSAppearance(named: .aqua)
+        case .dark:
+            NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    /// Shows or hides a specific quota window (e.g. "session" 5h or "weekly") for a subscription account.
+    func setQuotaWindowVisibility(accountID: UUID, windowID: String, isVisible: Bool) {
+        guard let index = accounts.firstIndex(where: { $0.id == accountID }) else { return }
+        if isVisible {
+            accounts[index].hiddenQuotaWindowIDs.removeAll { $0 == windowID }
+        } else if !accounts[index].hiddenQuotaWindowIDs.contains(windowID) {
+            accounts[index].hiddenQuotaWindowIDs.append(windowID)
+        }
+        persistState()
+    }
+
+    func resetQuotaWindowVisibility(accountID: UUID) {
+        guard let index = accounts.firstIndex(where: { $0.id == accountID }) else { return }
+        accounts[index].hiddenQuotaWindowIDs = []
+        persistState()
     }
 
     // MARK: - Refreshing

@@ -40,6 +40,8 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
     public var lowBalanceThreshold: Double?
     /// Optional user-defined reference budget for open-ended prepaid wallets (used only to draw a gauge bar).
     public var referenceBudget: Double?
+    /// Quota window IDs the user chose to hide on the bar, popover, and widgets (empty = show all).
+    public var hiddenQuotaWindowIDs: [String]
     public var sortOrder: Int
     public var createdAt: Date
 
@@ -70,6 +72,7 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         isPinnedToMenuBar: Bool = false,
         lowBalanceThreshold: Double? = 2.0,
         referenceBudget: Double? = nil,
+        hiddenQuotaWindowIDs: [String] = [],
         sortOrder: Int = 0,
         createdAt: Date = Date()
     ) {
@@ -99,6 +102,7 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         self.isPinnedToMenuBar = isPinnedToMenuBar
         self.lowBalanceThreshold = lowBalanceThreshold
         self.referenceBudget = referenceBudget
+        self.hiddenQuotaWindowIDs = hiddenQuotaWindowIDs
         self.sortOrder = sortOrder
         self.createdAt = createdAt
     }
@@ -108,7 +112,7 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         case kind, subscriptionProvider, subscriptionAuthMode, accountEmail
         case method, endpointURL, authHeaderName, authHeaderPrefix, extraHeaders, requestBody
         case remainingPaths, totalPaths, usedPaths, currencyPaths, defaultCurrency
-        case isEnabled, isPinnedToMenuBar, lowBalanceThreshold, referenceBudget, sortOrder, createdAt
+        case isEnabled, isPinnedToMenuBar, lowBalanceThreshold, referenceBudget, hiddenQuotaWindowIDs, sortOrder, createdAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -139,6 +143,7 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         isPinnedToMenuBar = try c.decodeIfPresent(Bool.self, forKey: .isPinnedToMenuBar) ?? false
         lowBalanceThreshold = try c.decodeIfPresent(Double.self, forKey: .lowBalanceThreshold)
         referenceBudget = try c.decodeIfPresent(Double.self, forKey: .referenceBudget)
+        hiddenQuotaWindowIDs = try c.decodeIfPresent([String].self, forKey: .hiddenQuotaWindowIDs) ?? []
         sortOrder = try c.decodeIfPresent(Int.self, forKey: .sortOrder) ?? 0
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
     }
@@ -177,6 +182,7 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         accountEmail: String? = nil,
         isPinnedToMenuBar: Bool = false,
         lowQuotaThresholdPercent: Double? = 15.0,
+        hiddenQuotaWindowIDs: [String] = [],
         sortOrder: Int = 0
     ) -> TrackedAccount {
         let resolvedName = displayName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
@@ -209,8 +215,23 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
             isPinnedToMenuBar: isPinnedToMenuBar,
             lowBalanceThreshold: lowQuotaThresholdPercent,
             referenceBudget: nil,
+            hiddenQuotaWindowIDs: hiddenQuotaWindowIDs,
             sortOrder: sortOrder
         )
+    }
+
+    /// Returns the quota windows from `windows` that are enabled in Info settings for this account.
+    /// Falls back to the first window if every ID has been hidden so a provider never renders blank.
+    public func visibleQuotaWindows(from windows: [QuotaWindow]?) -> [QuotaWindow] {
+        guard let windows, !windows.isEmpty else { return [] }
+        guard !hiddenQuotaWindowIDs.isEmpty else { return windows }
+        let hidden = Set(hiddenQuotaWindowIDs)
+        let filtered = windows.filter { !hidden.contains($0.id) }
+        return filtered.isEmpty ? [windows[0]] : filtered
+    }
+
+    public func isQuotaWindowVisible(_ windowID: String) -> Bool {
+        !hiddenQuotaWindowIDs.contains(windowID)
     }
 
     public var isSubscription: Bool {

@@ -152,7 +152,7 @@ struct CreditBarApp: App {
                 .environment(store)
         }
         .windowResizability(.contentSize)
-        .defaultSize(width: 520, height: 642)
+        .defaultSize(width: 560, height: 676)
     }
 
     private func wireDeepLinkHandler() {
