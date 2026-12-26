@@ -226,4 +226,149 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         }
         return URL(string: endpointURL)?.host ?? endpointURL
     }
+
+    /// Checks whether adding `candidate` duplicates an existing tracked account.
+    /// Exact matches (same email, same local CLI session, or same endpoint + key) take precedence over
+    /// broader same-provider matches (e.g. a second workspace or second API key).
+    public static func findDuplicate(
+        candidate: TrackedAccount,
+        candidateSecret: String = "",
+        in existingAccounts: [TrackedAccount],
+        secretProvider: (UUID) -> String? = { _ in nil }
+    ) -> DuplicateAccountMatch? {
+        let others = existingAccounts.filter { $0.id != candidate.id }
+        guard !others.isEmpty else { return nil }
+
+        if candidate.isSubscription {
+            guard let provider = candidate.subscriptionProvider else { return nil }
+            let sameProviderAccounts = others.filter { $0.isSubscription && $0.subscriptionProvider == provider }
+            guard !sameProviderAccounts.isEmpty else { return nil }
+
+            let candidateEmail = normalizeOptional(candidate.accountEmail)
+            let candidateToken = SubscriptionTokenBundle.decode(from: candidateSecret)?.accessToken
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            for existing in sameProviderAccounts {
+                let existingEmail = normalizeOptional(existing.accountEmail)
+                if let candidateEmail, let existingEmail, candidateEmail == existingEmail {
+                    return DuplicateAccountMatch(
+                        existing: existing,
+                        severity: .exactAccount,
+                        reason: "same account (\(candidate.accountEmail ?? candidateEmail))"
+                    )
+                }
+
+                if (candidate.subscriptionAuthMode ?? provider.defaultAuthMode) == .localApp,
+                   (existing.subscriptionAuthMode ?? provider.defaultAuthMode) == .localApp {
+                    return DuplicateAccountMatch(
+                        existing: existing,
+                        severity: .exactAccount,
+                        reason: "same local \(provider.localSourceDescription)"
+                    )
+                }
+
+                if let candidateToken, !candidateToken.isEmpty,
+                   let stored = secretProvider(existing.id),
+                   let existingToken = SubscriptionTokenBundle.decode(from: stored)?.accessToken
+                       .trimmingCharacters(in: .whitespacesAndNewlines),
+                   !existingToken.isEmpty,
+                   candidateToken == existingToken {
+                    return DuplicateAccountMatch(
+                        existing: existing,
+                        severity: .exactAccount,
+                        reason: "same \(provider.displayName) credential"
+                    )
+                }
+            }
+
+            let first = sameProviderAccounts[0]
+            return DuplicateAccountMatch(
+                existing: first,
+                severity: .sameProvider,
+                reason: "\(provider.displayName) is already tracked as “\(first.displayName)”"
+            )
+        } else {
+            let apiAccounts = others.filter { !$0.isSubscription }
+            guard !apiAccounts.isEmpty else { return nil }
+
+            let candidateURL = normalizeURL(candidate.endpointURL)
+            let candidateName = candidate.displayName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let candidateKey = candidateSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            for existing in apiAccounts {
+                let existingURL = normalizeURL(existing.endpointURL)
+                let sameEndpoint = !candidateURL.isEmpty && candidateURL == existingURL
+
+                if sameEndpoint, !candidateKey.isEmpty,
+                   let existingKey = secretProvider(existing.id)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !existingKey.isEmpty,
+                   candidateKey == existingKey {
+                    return DuplicateAccountMatch(
+                        existing: existing,
+                        severity: .exactAccount,
+                        reason: "same endpoint and API key"
+                    )
+                }
+
+                let existingName = existing.displayName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if sameEndpoint && !candidateName.isEmpty && candidateName == existingName {
+                    return DuplicateAccountMatch(
+                        existing: existing,
+                        severity: .exactAccount,
+                        reason: "same endpoint and name"
+                    )
+                }
+            }
+
+            for existing in apiAccounts {
+                let existingURL = normalizeURL(existing.endpointURL)
+                let samePreset = candidate.presetID != "custom-json" && existing.presetID == candidate.presetID
+                let sameEndpoint = !candidateURL.isEmpty && candidateURL == existingURL
+                if samePreset || sameEndpoint {
+                    return DuplicateAccountMatch(
+                        existing: existing,
+                        severity: .sameProvider,
+                        reason: "already tracked as “\(existing.displayName)”"
+                    )
+                }
+            }
+            return nil
+        }
+    }
+
+    private static func normalizeOptional(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    private static func normalizeURL(_ raw: String) -> String {
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        while cleaned.hasSuffix("/") {
+            cleaned.removeLast()
+        }
+        return cleaned
+    }
+}
+
+/// Result of checking a new account draft against already-tracked accounts.
+public struct DuplicateAccountMatch: Equatable, Sendable {
+    public enum Severity: Equatable, Sendable {
+        /// Same email/workspace, same local CLI session, or exact same endpoint + API key.
+        case exactAccount
+        /// Same subscription service or API preset, possibly a second account/key.
+        case sameProvider
+    }
+
+    public let existing: TrackedAccount
+    public let severity: Severity
+    public let reason: String
+
+    public init(existing: TrackedAccount, severity: Severity, reason: String) {
+        self.existing = existing
+        self.severity = severity
+        self.reason = reason
+    }
 }

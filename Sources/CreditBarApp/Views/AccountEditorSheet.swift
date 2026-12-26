@@ -56,6 +56,9 @@ struct AccountEditorSheet: View {
     @State private var isTesting: Bool = false
     @State private var testResult: ConnectionTestResult?
 
+    // Duplicate confirmation state
+    @State private var pendingDuplicateSave: (draft: TrackedAccount, secret: String, match: DuplicateAccountMatch)?
+
     init(existingAccount: TrackedAccount?, draftRequest: NewAccountDraftRequest? = nil) {
         self.existingAccount = existingAccount
         self.draftRequest = draftRequest
@@ -95,6 +98,45 @@ struct AccountEditorSheet: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear(perform: populateInitialValues)
         .onDisappear(perform: cancelActiveSignIn)
+        .alert(
+            duplicateAlertTitle,
+            isPresented: Binding(
+                get: { pendingDuplicateSave != nil },
+                set: { if !$0 { pendingDuplicateSave = nil } }
+            ),
+            presenting: pendingDuplicateSave
+        ) { payload in
+            if payload.match.severity == .exactAccount {
+                Button("Update Existing") {
+                    var updated = payload.draft
+                    updated.id = payload.match.existing.id
+                    updated.sortOrder = payload.match.existing.sortOrder
+                    updated.createdAt = payload.match.existing.createdAt
+                    store.upsertAccount(updated, apiKey: payload.secret)
+                    pendingDuplicateSave = nil
+                    dismiss()
+                }
+                Button("Add Duplicate") {
+                    store.upsertAccount(payload.draft, apiKey: payload.secret)
+                    pendingDuplicateSave = nil
+                    dismiss()
+                }
+                Button("Cancel", role: .cancel) {
+                    pendingDuplicateSave = nil
+                }
+            } else {
+                Button("Add Anyway") {
+                    store.upsertAccount(payload.draft, apiKey: payload.secret)
+                    pendingDuplicateSave = nil
+                    dismiss()
+                }
+                Button("Cancel", role: .cancel) {
+                    pendingDuplicateSave = nil
+                }
+            }
+        } message: { payload in
+            Text(duplicateAlertMessage(for: payload.match))
+        }
     }
 
     // MARK: - Header & Full-Width Type Switcher
@@ -976,18 +1018,55 @@ struct AccountEditorSheet: View {
 
     // MARK: - Footer
 
+    private var currentDuplicateMatch: DuplicateAccountMatch? {
+        guard existingAccount == nil else { return nil }
+        let draft = buildDraftAccount()
+        return store.findDuplicate(for: draft, secret: resolvedSecretToSave())
+    }
+
+    private var duplicateAlertTitle: String {
+        guard let match = pendingDuplicateSave?.match else { return "Duplicate Provider" }
+        if match.severity == .exactAccount {
+            return "Duplicate Account Detected"
+        }
+        let name = accountKind == .subscription
+            ? subscriptionProvider.displayName
+            : (currentPreset?.name ?? displayName)
+        return "\(name) Already Added"
+    }
+
+    private func duplicateAlertMessage(for match: DuplicateAccountMatch) -> String {
+        if match.severity == .exactAccount {
+            return "You already track “\(match.existing.displayName)” (\(match.reason)). Adding it again will create a duplicate card tracking the same quota. Are you sure you want to add another copy, or update the existing one?"
+        }
+        return "You already have “\(match.existing.displayName)” in CreditBar. If this is a separate account, workspace, or API key, you can add it alongside the existing one. Are you sure you want to continue?"
+    }
+
     private var sheetFooter: some View {
-        HStack {
+        HStack(spacing: 8) {
             if accountKind == .subscription && !canSave && !isSigningIn {
                 Text(subscriptionFooterHint)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else if let dup = currentDuplicateMatch {
+                HStack(spacing: 5) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption2)
+                        .foregroundStyle(CreditBarTheme.warning)
+                    Text(
+                        dup.severity == .exactAccount
+                            ? "Already added as “\(dup.existing.displayName)”"
+                            : "You already track “\(dup.existing.displayName)”"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                }
             }
             Spacer()
             Button("Save Provider") {
-                let account = buildDraftAccount()
-                store.upsertAccount(account, apiKey: resolvedSecretToSave())
-                dismiss()
+                handleSaveAction()
             }
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
@@ -995,6 +1074,17 @@ struct AccountEditorSheet: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
+    }
+
+    private func handleSaveAction() {
+        let account = buildDraftAccount()
+        let secret = resolvedSecretToSave()
+        if existingAccount == nil, let match = store.findDuplicate(for: account, secret: secret) {
+            pendingDuplicateSave = (draft: account, secret: secret, match: match)
+            return
+        }
+        store.upsertAccount(account, apiKey: secret)
+        dismiss()
     }
 
     private var subscriptionFooterHint: String {

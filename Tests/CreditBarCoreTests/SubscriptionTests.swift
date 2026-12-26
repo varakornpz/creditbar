@@ -567,4 +567,99 @@ struct SubscriptionTests {
         #expect(ollamaSnap.primaryQuotaWindow?.remainingPercent == 82)
         #expect(ollamaSnap.extraSpendText?.contains("$14.50") == true)
     }
+
+    @Test("Detects exact duplicates vs multi-account same-provider additions cleanly")
+    func detectsDuplicateAccounts() {
+        let existingCG = TrackedAccount.subscription(
+            provider: .chatgpt,
+            displayName: "ChatGPT",
+            authMode: .localApp,
+            accountEmail: "dev@example.com"
+        )
+        let existingAPI = TrackedAccount(
+            displayName: "OpenUncensored",
+            presetID: "openuncensored",
+            endpointURL: "https://api.openuncensored.com/v1/credits"
+        )
+        let secrets: [UUID: String] = [
+            existingCG.id: SubscriptionTokenBundle(accessToken: "tok_cg_1", accountLabel: "dev@example.com").encodedString(),
+            existingAPI.id: "sk-ou-same-key"
+        ]
+
+        // 1. Exact duplicate subscription (same email, case-insensitive)
+        let dupSameEmail = TrackedAccount.subscription(
+            provider: .chatgpt,
+            displayName: "ChatGPT Copy",
+            authMode: .oauth,
+            accountEmail: "DEV@example.com"
+        )
+        let emailMatch = TrackedAccount.findDuplicate(
+            candidate: dupSameEmail,
+            candidateSecret: "tok_other",
+            in: [existingCG, existingAPI],
+            secretProvider: { secrets[$0] }
+        )
+        #expect(emailMatch?.severity == .exactAccount)
+        #expect(emailMatch?.existing.id == existingCG.id)
+
+        // 2. Exact duplicate subscription (both using local CLI)
+        let dupLocal = TrackedAccount.subscription(
+            provider: .chatgpt,
+            displayName: "ChatGPT Local",
+            authMode: .localApp,
+            accountEmail: nil
+        )
+        let localMatch = TrackedAccount.findDuplicate(
+            candidate: dupLocal,
+            in: [existingCG],
+            secretProvider: { secrets[$0] }
+        )
+        #expect(localMatch?.severity == .exactAccount)
+
+        // 3. Same provider, different email + different token -> softer .sameProvider warning
+        let secondWorkspace = TrackedAccount.subscription(
+            provider: .chatgpt,
+            displayName: "ChatGPT Work",
+            authMode: .oauth,
+            accountEmail: "work@company.com"
+        )
+        let workMatch = TrackedAccount.findDuplicate(
+            candidate: secondWorkspace,
+            candidateSecret: "tok_cg_work",
+            in: [existingCG],
+            secretProvider: { secrets[$0] }
+        )
+        #expect(workMatch?.severity == .sameProvider)
+
+        // 4. Editing existing account never flags itself
+        let selfMatch = TrackedAccount.findDuplicate(
+            candidate: existingCG,
+            candidateSecret: secrets[existingCG.id] ?? "",
+            in: [existingCG],
+            secretProvider: { secrets[$0] }
+        )
+        #expect(selfMatch == nil)
+
+        // 5. Exact API duplicate (same endpoint + same API key) vs second API key
+        let dupAPI = TrackedAccount(
+            displayName: "OpenUncensored 2",
+            presetID: "openuncensored",
+            endpointURL: "https://api.openuncensored.com/v1/credits/"
+        )
+        let exactAPI = TrackedAccount.findDuplicate(
+            candidate: dupAPI,
+            candidateSecret: "sk-ou-same-key",
+            in: [existingAPI],
+            secretProvider: { secrets[$0] }
+        )
+        #expect(exactAPI?.severity == .exactAccount)
+
+        let secondAPIKey = TrackedAccount.findDuplicate(
+            candidate: dupAPI,
+            candidateSecret: "sk-ou-different-key",
+            in: [existingAPI],
+            secretProvider: { secrets[$0] }
+        )
+        #expect(secondAPIKey?.severity == .sameProvider)
+    }
 }

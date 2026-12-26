@@ -196,11 +196,13 @@ final class CreditBarStore {
     }
 
     /// One-click connect for an auto-detected local CLI/app subscription.
+    /// Idempotent if the same local session is already tracked.
     func connectDetectedSubscription(_ detected: DetectedSubscription) {
         if isDemoMode {
             exitDemoMode()
         }
-        let account = TrackedAccount.subscription(
+        let secret = detected.tokenBundle.encodedString()
+        let draft = TrackedAccount.subscription(
             provider: detected.provider,
             displayName: detected.provider.displayName,
             authMode: .localApp,
@@ -209,7 +211,26 @@ final class CreditBarStore {
             lowQuotaThresholdPercent: 15.0,
             sortOrder: (accounts.map(\.sortOrder).max() ?? -1) + 1
         )
-        upsertAccount(account, apiKey: detected.tokenBundle.encodedString())
+        if let match = findDuplicate(for: draft, secret: secret), match.severity == .exactAccount {
+            var updated = match.existing
+            updated.subscriptionAuthMode = .localApp
+            if let label = detected.accountLabel, !label.isEmpty {
+                updated.accountEmail = label
+            }
+            upsertAccount(updated, apiKey: secret)
+            return
+        }
+        upsertAccount(draft, apiKey: secret)
+    }
+
+    /// Checks whether `candidate` matches an already-tracked account in the active session.
+    func findDuplicate(for candidate: TrackedAccount, secret: String) -> DuplicateAccountMatch? {
+        TrackedAccount.findDuplicate(
+            candidate: candidate,
+            candidateSecret: secret,
+            in: accounts,
+            secretProvider: { activeSecretStore.loadSecret(for: $0) }
+        )
     }
 
     // MARK: - Persistence & Session Mode
