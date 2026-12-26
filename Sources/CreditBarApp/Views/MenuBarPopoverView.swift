@@ -5,6 +5,19 @@ struct MenuBarPopoverView: View {
     @Environment(CreditBarStore.self) private var store
     @Environment(\.openWindow) private var openWindow
     @State private var showingAddSheet = false
+    @State private var listContentHeight: CGFloat = 0
+
+    private var maxListHeight: CGFloat {
+        let visibleHeight = NSScreen.main?.visibleFrame.height ?? 840
+        return max(360, min(visibleHeight - 160, 720))
+    }
+
+    private var resolvedListHeight: CGFloat {
+        guard listContentHeight > 0 else {
+            return min(CGFloat(store.sortedAccounts.count) * 54 + 16, maxListHeight)
+        }
+        return min(listContentHeight, maxListHeight)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -52,8 +65,8 @@ struct MenuBarPopoverView: View {
             .padding(20)
             .frame(maxWidth: .infinity)
         } else {
-            ScrollView {
-                LazyVStack(spacing: 3) {
+            ScrollView(.vertical) {
+                VStack(spacing: 3) {
                     ForEach(store.sortedAccounts) { account in
                         MenuBarAccountRow(
                             account: account,
@@ -73,8 +86,20 @@ struct MenuBarPopoverView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 8)
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: PopoverContentHeightKey.self, value: proxy.size.height)
+                    }
+                )
             }
-            .frame(maxHeight: 400)
+            .scrollIndicators(.never)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: resolvedListHeight)
+            .onPreferenceChange(PopoverContentHeightKey.self) { height in
+                if abs(listContentHeight - height) > 0.5 {
+                    listContentHeight = height
+                }
+            }
         }
     }
 
@@ -289,5 +314,13 @@ private struct MenuBarAccountRow: View {
             return error
         }
         return account.hostDisplay
+    }
+}
+
+private struct PopoverContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
