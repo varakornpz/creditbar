@@ -54,11 +54,17 @@ See [SECURITY.md](SECURITY.md) for full details.
 
 ## Getting Started
 
-### Requirements
-- macOS 14.0 (Sonoma) or newer
-- Xcode 16+ / Swift 6 (when building from source)
+### Option 1: Download Pre-Built `.dmg` (No Xcode Needed)
 
-### Build & Run Locally (Free — No Paid Developer Account Needed)
+1. Download the latest `CreditBar-*-universal.dmg` (supports both Apple Silicon and Intel Macs, macOS 14.0+) from [GitHub Releases](https://github.com/varakornpz/creditbar/releases).
+2. Open the `.dmg` and drag **CreditBar.app** into **Applications**.
+3. **Gatekeeper note (unsigned builds):** Until notarized with a paid Apple Developer ID certificate, macOS may block the first launch. Allow it via **System Settings -> Privacy & Security -> Open Anyway**, or run:
+   ```bash
+   xattr -cr /Applications/CreditBar.app
+   ```
+4. Once launched, right-click your macOS desktop -> **Edit Widgets…** -> search **CreditBar** to add a Small, Medium, or Large Desktop Widget.
+
+### Option 2: Build & Run Locally (Xcode 16+ / Swift 6)
 
 ```bash
 git clone https://github.com/varakornpz/creditbar.git
@@ -66,28 +72,22 @@ cd creditbar
 open CreditBar.xcodeproj
 ```
 
-Select the **CreditBar** scheme and press **Cmd + R**.
+Select the **CreditBar** scheme and press **Cmd + R** (uses ad-hoc signing — no paid Apple Developer account required).
 
-Once launched, right-click your macOS desktop -> **Edit Widgets…** -> search **CreditBar** to place a Small, Medium, or Large Desktop Widget.
-
-### Command Line Testing & Build
+### Command Line Testing, Build & DMG Packaging
 
 ```bash
 # Run all Swift Testing unit tests (Core, JSONPath, Fetcher, SVG Marks, Demo Isolation)
 swift test
 
-# Build CreditBar.app + embedded CreditBarWidgetExtension.appex
-xcodebuild -project CreditBar.xcodeproj -scheme CreditBar -configuration Debug build
+# Package a Universal (arm64 + x86_64) Release .dmg locally into dist/
+./scripts/package_dmg.sh 0.1.0
+
+# Cut an automated GitHub Release with Universal .dmg + SHA-256 via GitHub Actions
+git tag v0.1.0 && git push origin v0.1.0
 
 # Regenerate CreditBar.xcodeproj after adding/removing Swift or SVG files
 python3 scripts/generate_xcodeproj.py
-```
-
-### Gatekeeper Note for Unsigned Releases
-Until builds are notarized with a paid Apple Developer ID certificate, downloaded `.dmg` builds from GitHub Releases may trigger macOS Gatekeeper. You can allow the app via **System Settings -> Privacy & Security -> Open Anyway**, or run:
-
-```bash
-xattr -cr /Applications/CreditBar.app
 ```
 
 ---
@@ -97,7 +97,10 @@ xattr -cr /Applications/CreditBar.app
 ```text
 ├── Package.swift                                  # SwiftPM manifest for CreditBarCore + tests
 ├── CreditBar.xcodeproj                            # Native macOS App + WidgetKit Extension project
-├── scripts/generate_xcodeproj.py                  # Deterministic Xcode project generator
+├── scripts/
+│   ├── generate_xcodeproj.py                      # Deterministic Xcode project generator
+│   ├── generate_app_icon.swift                    # Compiles AppIcon.svg into multi-size AppIcon.icns
+│   └── package_dmg.sh                             # Builds Universal Release .dmg + SHA-256 checksum
 ├── Sources/
 │   ├── CreditBarCore/
 │   │   ├── Assets/ProviderMarks.swift             # Optical-bounds monochrome SVG template renderer
