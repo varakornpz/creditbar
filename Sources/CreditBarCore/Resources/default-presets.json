@@ -1,0 +1,299 @@
+[
+  {
+    "id": "openuncensored",
+    "name": "OpenUncensored",
+    "category": "Prepaid API",
+    "iconSymbol": "bolt.shield",
+    "accentHex": "#10B981",
+    "method": "GET",
+    "endpointURL": "https://api.openuncensored.com/v1/credits",
+    "authHeaderName": "Authorization",
+    "authHeaderPrefix": "Bearer ",
+    "extraHeaders": {
+      "Accept": "application/json"
+    },
+    "remainingPaths": [
+      "balance",
+      "credits",
+      "remaining",
+      "usd_balance",
+      "data.balance",
+      "data.credits",
+      "data.remaining"
+    ],
+    "totalPaths": [
+      "total_credits",
+      "total",
+      "data.total_credits"
+    ],
+    "usedPaths": [
+      "used",
+      "total_usage",
+      "data.total_usage"
+    ],
+    "currencyPaths": [
+      "currency",
+      "data.currency"
+    ],
+    "defaultCurrency": "USD",
+    "apiKeyPlaceholder": "ou-...",
+    "docsURL": "https://openuncensored.com/credits",
+    "notes": "Endpoint and JSONPath are fully editable. Use Test Connection to inspect the live response and fine-tune field mapping if needed."
+  },
+  {
+    "id": "openrouter-credits",
+    "name": "OpenRouter (Credits)",
+    "category": "Router",
+    "iconSymbol": "point.3.connected.trianglepath.dotted",
+    "accentHex": "#0EA5E9",
+    "method": "GET",
+    "endpointURL": "https://openrouter.ai/api/v1/credits",
+    "authHeaderName": "Authorization",
+    "authHeaderPrefix": "Bearer ",
+    "extraHeaders": {
+      "Accept": "application/json"
+    },
+    "remainingPaths": [],
+    "totalPaths": [
+      "data.total_credits"
+    ],
+    "usedPaths": [
+      "data.total_usage"
+    ],
+    "currencyPaths": [],
+    "defaultCurrency": "USD",
+    "apiKeyPlaceholder": "sk-or-v1-...",
+    "docsURL": "https://openrouter.ai/docs/api/api-reference/credits/get-credits",
+    "notes": "Requires an OpenRouter Management API key. Remaining balance is computed as total_credits - total_usage."
+  },
+  {
+    "id": "openrouter-key",
+    "name": "OpenRouter (Key Limit)",
+    "category": "Router",
+    "iconSymbol": "key.horizontal",
+    "accentHex": "#0284C7",
+    "method": "GET",
+    "endpointURL": "https://openrouter.ai/api/v1/key",
+    "authHeaderName": "Authorization",
+    "authHeaderPrefix": "Bearer ",
+    "extraHeaders": {
+      "Accept": "application/json"
+    },
+    "remainingPaths": [
+      "data.limit_remaining"
+    ],
+    "totalPaths": [
+      "data.limit"
+    ],
+    "usedPaths": [
+      "data.usage"
+    ],
+    "currencyPaths": [],
+    "defaultCurrency": "USD",
+    "apiKeyPlaceholder": "sk-or-v1-...",
+    "docsURL": "https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key",
+    "notes": "Works with any standard OpenRouter API key that has a credit limit configured."
+  },
+  {
+    "id": "deepseek",
+    "name": "DeepSeek",
+    "category": "Model Provider",
+    "iconSymbol": "cpu",
+    "accentHex": "#2563EB",
+    "method": "GET",
+    "endpointURL": "https://api.deepseek.com/user/balance",
+    "authHeaderName": "Authorization",
+    "authHeaderPrefix": "Bearer ",
+    "extraHeaders": {
+      "Accept": "application/json"
+    },
+    "remainingPaths": [
+      "balance_infos[0].total_balance"
+    ],
+    "totalPaths": [],
+    "usedPaths": [],
+    "currencyPaths": [
+      "balance_infos[0].currency"
+    ],
+    "defaultCurrency": "USD",
+    "apiKeyPlaceholder": "sk-...",
+    "docsURL": "https://api-docs.deepseek.com/api/get-user-balance",
+    "notes": "Automatically detects USD or CNY from balance_infos[0].currency."
+  },
+  {
+    "id": "siliconflow-global",
+    "name": "SiliconFlow (Global)",
+    "category": "Model Provider",
+    "iconSymbol": "waveform.path.ecg",
+    "accentHex": "#14B8A6",
+    "method": "GET",
+    "endpointURL": "https://api.siliconflow.com/v1/user/info",
+    "authHeaderName": "Authorization",
+    "authHeaderPrefix": "Bearer ",
+    "extraHeaders": {
+      "Accept": "application/json"
+    },
+    "remainingPaths": [
+      "data.totalBalance",
+      "data.balance"
+    ],
+    "totalPaths": [],
+    "usedPaths": [],
+    "currencyPaths": [],
+    "defaultCurrency": "USD",
+    "apiKeyPlaceholder": "sk-...",
+    "docsURL": "https://docs.siliconflow.com/en/api-reference/userinfo/get-user-info",
+    "notes": "Reads data.totalBalance from SiliconFlow international endpoint."
+  },
+  {
+    "id": "siliconflow-cn",
+    "name": "SiliconFlow (CN)",
+    "category": "Model Provider",
+    "iconSymbol": "waveform.path.ecg",
+    "accentHex": "#0D9488",
+    "method": "GET",
+    "endpointURL": "https://api.siliconflow.cn/v1/user/info",
+    "authHeaderName": "Authorization",
+    "authHeaderPrefix": "Bearer ",
+    "extraHeaders": {
+      "Accept": "application/json"
+    },
+    "remainingPaths": [
+      "data.totalBalance",
+      "data.balance"
+    ],
+    "totalPaths": [],
+    "usedPaths": [],
+    "currencyPaths": [],
+    "defaultCurrency": "CNY",
+    "apiKeyPlaceholder": "sk-...",
+    "docsURL": "https://docs.siliconflow.cn/cn/api-reference/userinfo/get-user-info",
+    "notes": "Reads data.totalBalance from SiliconFlow China endpoint in CNY."
+  },
+  {
+    "id": "moonshot-ai",
+    "name": "Moonshot / Kimi (Global)",
+    "category": "Model Provider",
+    "iconSymbol": "moon.stars",
+    "accentHex": "#475569",
+    "method": "GET",
+    "endpointURL": "https://api.moonshot.ai/v1/users/me/balance",
+    "authHeaderName": "Authorization",
+    "authHeaderPrefix": "Bearer ",
+    "extraHeaders": {
+      "Accept": "application/json"
+    },
+    "remainingPaths": [
+      "data.available_balance"
+    ],
+    "totalPaths": [],
+    "usedPaths": [],
+    "currencyPaths": [],
+    "defaultCurrency": "USD",
+    "apiKeyPlaceholder": "sk-...",
+    "docsURL": "https://platform.moonshot.ai/docs/api/balance",
+    "notes": "Tracks available_balance (cash + voucher) from Moonshot global API."
+  },
+  {
+    "id": "moonshot-cn",
+    "name": "Moonshot / Kimi (CN)",
+    "category": "Model Provider",
+    "iconSymbol": "moon.stars",
+    "accentHex": "#334155",
+    "method": "GET",
+    "endpointURL": "https://api.moonshot.cn/v1/users/me/balance",
+    "authHeaderName": "Authorization",
+    "authHeaderPrefix": "Bearer ",
+    "extraHeaders": {
+      "Accept": "application/json"
+    },
+    "remainingPaths": [
+      "data.available_balance"
+    ],
+    "totalPaths": [],
+    "usedPaths": [],
+    "currencyPaths": [],
+    "defaultCurrency": "CNY",
+    "apiKeyPlaceholder": "sk-...",
+    "docsURL": "https://platform.moonshot.cn/docs/api/balance",
+    "notes": "Tracks available_balance from Moonshot CN API in CNY."
+  },
+  {
+    "id": "nanogpt",
+    "name": "NanoGPT",
+    "category": "Prepaid API",
+    "iconSymbol": "sparkles.rectangle.stack",
+    "accentHex": "#F59E0B",
+    "method": "POST",
+    "endpointURL": "https://nano-gpt.com/api/check-balance",
+    "authHeaderName": "x-api-key",
+    "authHeaderPrefix": "",
+    "extraHeaders": {
+      "Accept": "application/json",
+      "Content-Type": "application/json"
+    },
+    "requestBody": "{}",
+    "remainingPaths": [
+      "usd_balance"
+    ],
+    "totalPaths": [],
+    "usedPaths": [],
+    "currencyPaths": [],
+    "defaultCurrency": "USD",
+    "apiKeyPlaceholder": "your-nanogpt-key",
+    "docsURL": "https://docs.nano-gpt.com",
+    "notes": "Uses POST with x-api-key header and reads usd_balance."
+  },
+  {
+    "id": "oneapi-proxy",
+    "name": "OneAPI / NewAPI Proxy",
+    "category": "Self-Hosted Proxy",
+    "iconSymbol": "server.rack",
+    "accentHex": "#059669",
+    "method": "GET",
+    "endpointURL": "https://your-proxy.example.com/v1/dashboard/billing/credit_grants",
+    "authHeaderName": "Authorization",
+    "authHeaderPrefix": "Bearer ",
+    "extraHeaders": {
+      "Accept": "application/json"
+    },
+    "remainingPaths": [
+      "total_available"
+    ],
+    "totalPaths": [
+      "total_granted"
+    ],
+    "usedPaths": [
+      "total_used"
+    ],
+    "currencyPaths": [],
+    "defaultCurrency": "USD",
+    "apiKeyPlaceholder": "sk-...",
+    "docsURL": null,
+    "notes": "Replace the host with your OneAPI, NewAPI, or OpenAI-compatible gateway URL."
+  },
+  {
+    "id": "custom-json",
+    "name": "Custom JSON Endpoint",
+    "category": "Custom",
+    "iconSymbol": "curlybraces",
+    "accentHex": "#64748B",
+    "method": "GET",
+    "endpointURL": "https://api.example.com/v1/balance",
+    "authHeaderName": "Authorization",
+    "authHeaderPrefix": "Bearer ",
+    "extraHeaders": {
+      "Accept": "application/json"
+    },
+    "remainingPaths": [
+      "balance"
+    ],
+    "totalPaths": [],
+    "usedPaths": [],
+    "currencyPaths": [],
+    "defaultCurrency": "USD",
+    "apiKeyPlaceholder": "your-api-key",
+    "docsURL": null,
+    "notes": "Connect any REST API that returns JSON. Configure HTTP method, header, and JSONPath expressions freely."
+  }
+]

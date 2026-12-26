@@ -1,0 +1,216 @@
+import Foundation
+
+/// Lightweight, dependency-free JSONPath extractor supporting dot-notation and array indices.
+/// Examples:
+/// - `balance`
+/// - `$.data.total_credits`
+/// - `balance_infos[0].total_balance`
+/// - `items[1].meta.amount`
+public enum JSONPathExtractor {
+    public struct DiscoveredNumericField: Identifiable, Hashable, Sendable {
+        public var id: String { path }
+        public var path: String
+        public var value: Double
+        public var rawDisplay: String
+
+        public init(path: String, value: Double, rawDisplay: String) {
+            self.path = path
+            self.value = value
+            self.rawDisplay = rawDisplay
+        }
+    }
+
+    public static func extractValue(from jsonObject: Any, path rawPath: String) -> Any? {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let normalized: String
+        if trimmed.hasPrefix("$.") {
+            normalized = String(trimmed.dropFirst(2))
+        } else if trimmed == "$" {
+            return jsonObject
+        } else {
+            normalized = trimmed
+        }
+
+        let tokens = tokenize(normalized)
+        var current: Any = jsonObject
+
+        for token in tokens {
+            switch token {
+            case .key(let key):
+                guard let dict = current as? [String: Any], let next = dict[key] else {
+                    return nil
+                }
+                if next is NSNull { return nil }
+                current = next
+            case .index(let idx):
+                guard let array = current as? [Any], idx >= 0, idx < array.count else {
+                    return nil
+                }
+                let next = array[idx]
+                if next is NSNull { return nil }
+                current = next
+            }
+        }
+        return current
+    }
+
+    public static func extractDouble(from jsonObject: Any, path: String) -> Double? {
+        guard let value = extractValue(from: jsonObject, path: path) else { return nil }
+        return coerceToDouble(value)
+    }
+
+    public static func extractFirstDouble(from jsonObject: Any, paths: [String]) -> (value: Double, path: String)? {
+        for path in paths {
+            let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if let value = extractDouble(from: jsonObject, path: trimmed) {
+                return (value, trimmed)
+            }
+        }
+        return nil
+    }
+
+    public static func extractString(from jsonObject: Any, path: String) -> String? {
+        guard let value = extractValue(from: jsonObject, path: path) else { return nil }
+        if let str = value as? String {
+            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        if let num = value as? NSNumber {
+            return num.stringValue
+        }
+        return nil
+    }
+
+    public static func extractFirstString(from jsonObject: Any, paths: [String]) -> (value: String, path: String)? {
+        for path in paths {
+            let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if let value = extractString(from: jsonObject, path: trimmed) {
+                return (value, trimmed)
+            }
+        }
+        return nil
+    }
+
+    /// Walks a JSON object and returns all leaf paths that parse as numbers (including numeric strings),
+    /// useful for one-click field mapping in the Live JSON Inspector.
+    public static func discoverNumericFields(in jsonObject: Any, maxDepth: Int = 5) -> [DiscoveredNumericField] {
+        var results: [DiscoveredNumericField] = []
+        walk(node: jsonObject, prefix: "", depth: 0, maxDepth: maxDepth, results: &results)
+        return results
+    }
+
+    public static func prettyPrint(data: Data, maxCharacters: Int = 2000) -> String {
+        if let obj = try? JSONSerialization.jsonObject(with: data),
+           let prettyData = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
+           let pretty = String(data: prettyData, encoding: .utf8) {
+            return truncate(pretty, limit: maxCharacters)
+        }
+        let raw = String(data: data, encoding: .utf8) ?? "<binary response: \(data.count) bytes>"
+        return truncate(raw, limit: maxCharacters)
+    }
+
+    // MARK: - Private helpers
+
+    private enum PathToken {
+        case key(String)
+        case index(Int)
+    }
+
+    private static func tokenize(_ path: String) -> [PathToken] {
+        var tokens: [PathToken] = []
+        let segments = path.split(separator: ".", omittingEmptySubsequences: true)
+
+        for segment in segments {
+            let text = String(segment)
+            if !text.contains("[") {
+                tokens.append(.key(text))
+                continue
+            }
+
+            var cursor = text.startIndex
+            while cursor < text.endIndex {
+                if text[cursor] == "[" {
+                    let afterBracket = text.index(after: cursor)
+                    guard let closeBracket = text[afterBracket...].firstIndex(of: "]") else {
+                        break
+                    }
+                    let indexStr = String(text[afterBracket..<closeBracket])
+                    if let idx = Int(indexStr) {
+                        tokens.append(.index(idx))
+                    }
+                    cursor = text.index(after: closeBracket)
+                } else {
+                    let nextBracket = text[cursor...].firstIndex(of: "[") ?? text.endIndex
+                    let keyPart = String(text[cursor..<nextBracket])
+                    if !keyPart.isEmpty {
+                        tokens.append(.key(keyPart))
+                    }
+                    cursor = nextBracket
+                }
+            }
+        }
+        return tokens
+    }
+
+    private static func coerceToDouble(_ value: Any) -> Double? {
+        // Avoid interpreting JSON booleans as 0.0 / 1.0 (NSNumber wraps Bool in Objective-C bridging)
+        if let number = value as? NSNumber {
+            if CFGetTypeID(number) == CFBooleanGetTypeID() {
+                return nil
+            }
+            return number.doubleValue
+        }
+        if let str = value as? String {
+            let cleaned = str
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: ",", with: "")
+                .replacingOccurrences(of: "$", with: "")
+                .replacingOccurrences(of: "¥", with: "")
+                .replacingOccurrences(of: "€", with: "")
+            return Double(cleaned)
+        }
+        return nil
+    }
+
+    private static func walk(
+        node: Any,
+        prefix: String,
+        depth: Int,
+        maxDepth: Int,
+        results: inout [DiscoveredNumericField]
+    ) {
+        guard depth <= maxDepth else { return }
+
+        if let dict = node as? [String: Any] {
+            for key in dict.keys.sorted() {
+                guard let child = dict[key], !(child is NSNull) else { continue }
+                let nextPath = prefix.isEmpty ? key : "\(prefix).\(key)"
+                walk(node: child, prefix: nextPath, depth: depth + 1, maxDepth: maxDepth, results: &results)
+            }
+        } else if let array = node as? [Any] {
+            for (idx, child) in array.prefix(5).enumerated() {
+                guard !(child is NSNull) else { continue }
+                let nextPath = "\(prefix)[\(idx)]"
+                walk(node: child, prefix: nextPath, depth: depth + 1, maxDepth: maxDepth, results: &results)
+            }
+        } else if !prefix.isEmpty, let numeric = coerceToDouble(node) {
+            let display: String
+            if let str = node as? String {
+                display = "\"\(str)\""
+            } else {
+                display = String(numeric)
+            }
+            results.append(DiscoveredNumericField(path: prefix, value: numeric, rawDisplay: display))
+        }
+    }
+
+    private static func truncate(_ text: String, limit: Int) -> String {
+        guard text.count > limit else { return text }
+        let idx = text.index(text.startIndex, offsetBy: limit)
+        return String(text[..<idx]) + "\n… (truncated)"
+    }
+}
