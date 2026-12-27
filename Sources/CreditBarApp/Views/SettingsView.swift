@@ -4,6 +4,7 @@ import CreditBarCore
 
 enum SettingsTab: String, CaseIterable, Identifiable {
     case general
+    case providers
     case info
     case appearance
 
@@ -12,6 +13,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .general: return "General"
+        case .providers: return "Providers"
         case .info: return "Info"
         case .appearance: return "Appearance"
         }
@@ -20,6 +22,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .general: return "gearshape"
+        case .providers: return "square.grid.2x2"
         case .info: return "list.bullet.rectangle.portrait"
         case .appearance: return "paintbrush"
         }
@@ -32,6 +35,7 @@ struct SettingsView: View {
 
     @State private var selectedTab: SettingsTab
     @State private var copiedPath = false
+    @State private var pendingDeleteAccount: TrackedAccount?
 
     init(initialTab: SettingsTab = .general) {
         _selectedTab = State(initialValue: initialTab)
@@ -47,6 +51,8 @@ struct SettingsView: View {
                     switch selectedTab {
                     case .general:
                         generalTab
+                    case .providers:
+                        providersTab
                     case .info:
                         infoTab
                     case .appearance:
@@ -65,6 +71,24 @@ struct SettingsView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             store.scanLocalSubscriptions()
+        }
+        .alert(
+            "Remove \(pendingDeleteAccount?.displayName ?? "Provider")?",
+            isPresented: Binding(
+                get: { pendingDeleteAccount != nil },
+                set: { if !$0 { pendingDeleteAccount = nil } }
+            ),
+            presenting: pendingDeleteAccount
+        ) { account in
+            Button("Remove", role: .destructive) {
+                store.deleteAccount(id: account.id)
+                pendingDeleteAccount = nil
+            }
+            Button("Cancel", role: .cancel) {
+                pendingDeleteAccount = nil
+            }
+        } message: { account in
+            Text("This removes \(account.displayName) and its stored credentials from CreditBar.")
         }
     }
 
@@ -118,84 +142,6 @@ struct SettingsView: View {
                         set: { newValue in store.updatePreferences { $0.notifyOnLowBalance = newValue } }
                     )
                 )
-            }
-        }
-
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Text("Local Subscriptions on This Mac")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-                Spacer()
-                Button {
-                    store.scanLocalSubscriptions()
-                } label: {
-                    Label("Rescan", systemImage: "arrow.clockwise")
-                        .font(.caption.weight(.medium))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-            .frame(height: 22)
-            .padding(.horizontal, 2)
-
-            SettingsCard {
-                if store.detectedLocalSubscriptions.isEmpty {
-                    SettingsRow {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("No local CLI or desktop app sessions found")
-                                .font(.body)
-                            Text("You can connect Antigravity (agy), ChatGPT, Claude, Cursor, Copilot, Gemini, Grok, and more directly in Add Provider.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 12)
-                        Button("Scan again") {
-                            store.scanLocalSubscriptions()
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-                } else {
-                    ForEach(Array(store.detectedLocalSubscriptions.enumerated()), id: \.element.id) { index, detected in
-                        let alreadyAdded = store.accounts.contains { $0.subscriptionProvider == detected.provider }
-                        SettingsRow {
-                            ProviderMarkView(
-                                presetID: detected.provider.presetID,
-                                iconName: detected.provider.iconName,
-                                fallbackSymbol: detected.provider.iconSymbol,
-                                size: 16,
-                                inset: 0.04,
-                                tint: CreditBarTheme.iconInk
-                            )
-                            .frame(width: 20, height: 20)
-
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(detected.provider.displayName)
-                                    .font(.body)
-                                Text(detected.accountLabel ?? detected.sourceDescription)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 12)
-                            if alreadyAdded && !store.isDemoMode {
-                                Label("Connected", systemImage: "checkmark.circle.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(CreditBarTheme.healthy)
-                            } else {
-                                Button("Connect") {
-                                    store.connectDetectedSubscription(detected)
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                            }
-                        }
-                        if index < store.detectedLocalSubscriptions.count - 1 {
-                            SettingsRowDivider()
-                        }
-                    }
-                }
             }
         }
 
@@ -272,6 +218,252 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Providers Tab (Add, Manage & Auto-Detect Providers)
+
+    @ViewBuilder
+    private var providersTab: some View {
+        settingsSection(title: "Add Provider") {
+            HStack(spacing: 10) {
+                SettingsQuickAddCard(
+                    symbol: "gauge.with.dots.needle.67percent",
+                    title: "Add Subscription",
+                    subtitle: "\(SubscriptionProvider.allCases.count) AI plans · ChatGPT, Claude, Antigravity…",
+                    action: {
+                        store.prepareStandaloneAdd(NewAccountDraftRequest(kind: .subscription))
+                        WindowLauncher.openAddProvider(using: openWindow)
+                    }
+                )
+
+                SettingsQuickAddCard(
+                    symbol: "key",
+                    title: "Add API Credits",
+                    subtitle: "Pay-as-you-go · Prepaid wallets & JSON",
+                    action: {
+                        store.prepareStandaloneAdd(NewAccountDraftRequest(kind: .apiCredit))
+                        WindowLauncher.openAddProvider(using: openWindow)
+                    }
+                )
+            }
+        }
+
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Text("Connected Providers")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                if !store.sortedAccounts.isEmpty {
+                    Text("· \(store.sortedAccounts.count)")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .monospacedDigit()
+                }
+                Spacer()
+            }
+            .frame(height: 22)
+            .padding(.horizontal, 2)
+
+            SettingsCard {
+                if store.sortedAccounts.isEmpty {
+                    SettingsRow {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("No providers connected yet")
+                                .font(.body)
+                            Text("Add a Subscription or Pay-as-you-go API above, or connect a detected app below.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                } else {
+                    ForEach(Array(store.sortedAccounts.enumerated()), id: \.element.id) { index, account in
+                        connectedProviderRow(for: account)
+                        if index < store.sortedAccounts.count - 1 {
+                            SettingsRowDivider()
+                        }
+                    }
+                }
+            }
+        }
+
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text("Detected on This Mac")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Spacer()
+                Button {
+                    store.scanLocalSubscriptions()
+                } label: {
+                    Label("Rescan", systemImage: "arrow.clockwise")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .frame(height: 22)
+            .padding(.horizontal, 2)
+
+            SettingsCard {
+                if store.detectedLocalSubscriptions.isEmpty {
+                    SettingsRow {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("No local CLI or desktop app sessions found")
+                                .font(.body)
+                            Text("Sign in to Antigravity (agy), Codex CLI, Claude Code, Cursor, or Gemini CLI, then click Rescan.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 12)
+                        Button("Scan again") {
+                            store.scanLocalSubscriptions()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                } else {
+                    ForEach(Array(store.detectedLocalSubscriptions.enumerated()), id: \.element.id) { index, detected in
+                        let alreadyAdded = store.accounts.contains { $0.subscriptionProvider == detected.provider }
+                        SettingsRow {
+                            ProviderMarkView(
+                                presetID: detected.provider.presetID,
+                                iconName: detected.provider.iconName,
+                                fallbackSymbol: detected.provider.iconSymbol,
+                                size: 16,
+                                inset: 0.04,
+                                tint: CreditBarTheme.iconInk
+                            )
+                            .frame(width: 20, height: 20)
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(detected.provider.displayName)
+                                    .font(.body)
+                                Text(detected.accountLabel ?? detected.sourceDescription)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 12)
+                            if alreadyAdded && !store.isDemoMode {
+                                Label("Connected", systemImage: "checkmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(CreditBarTheme.healthy)
+                            } else {
+                                Button("Connect") {
+                                    store.connectDetectedSubscription(detected)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+                        if index < store.detectedLocalSubscriptions.count - 1 {
+                            SettingsRowDivider()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func connectedProviderRow(for account: TrackedAccount) -> some View {
+        let snapshot = store.snapshots[account.id]
+        let badgeText = providerKindBadge(for: account, snapshot: snapshot)
+        let subtitle = providerRowSummary(for: account, snapshot: snapshot)
+
+        SettingsRow {
+            ProviderMarkView(
+                account: account,
+                size: 16,
+                inset: 0.04,
+                tint: account.isEnabled ? CreditBarTheme.iconInk : .secondary
+            )
+            .frame(width: 20, height: 20)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(account.displayName)
+                        .font(.body)
+                        .foregroundStyle(account.isEnabled ? .primary : .secondary)
+                        .lineLimit(1)
+
+                    Text(badgeText)
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+
+                    if !account.isEnabled {
+                        Text("Hidden")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            Button("Edit…") {
+                store.prepareStandaloneEdit(account)
+                WindowLauncher.openAddProvider(using: openWindow)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            SettingsDeleteIconButton(helpText: "Remove \(account.displayName)") {
+                pendingDeleteAccount = account
+            }
+        }
+    }
+
+    private func providerKindBadge(for account: TrackedAccount, snapshot: BalanceSnapshot?) -> String {
+        if account.isSubscription {
+            if let plan = snapshot?.planName, !plan.isEmpty {
+                return plan
+            }
+            return "Subscription"
+        }
+        return "Pay-as-you-go"
+    }
+
+    private func providerRowSummary(for account: TrackedAccount, snapshot: BalanceSnapshot?) -> String {
+        var parts: [String] = []
+        if account.isSubscription {
+            if let email = account.accountEmail?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty {
+                parts.append(email)
+            } else if let auth = account.subscriptionAuthMode {
+                parts.append(auth.label)
+            }
+            if let windows = snapshot?.quotaWindows, !windows.isEmpty {
+                let visible = account.visibleQuotaWindows(from: windows)
+                let style = store.preferences.quotaMetricStyle
+                let metrics = visible.prefix(2).map { window in
+                    "\(window.compactTag) \(BalanceFormatter.formatPercent(window.displayedPercent(style: style)))"
+                }.joined(separator: " · ")
+                if !metrics.isEmpty {
+                    parts.append(metrics)
+                }
+            }
+        } else {
+            if let remaining = snapshot?.remaining {
+                parts.append("\(BalanceFormatter.format(remaining, currency: snapshot?.currency ?? account.defaultCurrency)) left")
+            }
+            if !account.hostDisplay.isEmpty {
+                parts.append(account.hostDisplay)
+            }
+        }
+        return parts.joined(separator: " · ")
     }
 
     // MARK: - Info Tab (Global Defaults + Per-Service OpenUsage-Style Switches)
@@ -817,6 +1009,92 @@ private struct SettingsRowDivider: View {
         Divider()
             .opacity(0.6)
             .padding(.horizontal, 14)
+    }
+}
+
+// MARK: - Quick-Add Provider Action Card & Delete Icon Button
+
+private struct SettingsQuickAddCard: View {
+    let symbol: String
+    let title: String
+    let subtitle: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 7) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(isHovered ? Color.accentColor : CreditBarTheme.iconInk)
+                        .frame(width: 18, height: 18)
+
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(isHovered ? Color.accentColor : .secondary)
+                        .frame(width: 20, height: 20)
+                        .background(
+                            Circle()
+                                .fill(isHovered ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06))
+                        )
+                }
+
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isHovered ? Color.primary.opacity(0.05) : Color(nsColor: .controlBackgroundColor))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        isHovered ? Color.accentColor.opacity(0.45) : CreditBarTheme.cardBorder,
+                        lineWidth: 1
+                    )
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct SettingsDeleteIconButton: View {
+    let helpText: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "trash")
+                .font(.system(size: 11.5))
+                .foregroundStyle(isHovered ? CreditBarTheme.danger : .secondary)
+                .frame(width: 24, height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(isHovered ? CreditBarTheme.danger.opacity(0.12) : Color.clear)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(helpText)
     }
 }
 
