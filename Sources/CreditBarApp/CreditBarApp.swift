@@ -55,6 +55,7 @@ enum WindowLauncher {
 @MainActor
 final class CreditBarAppDelegate: NSObject, NSApplicationDelegate {
     private var pendingURLs: [URL] = []
+    var onReopenApp: (() -> Void)?
     var onOpenDeepLink: ((URL) -> Void)? {
         didSet {
             guard let handler = onOpenDeepLink, !pendingURLs.isEmpty else { return }
@@ -64,6 +65,17 @@ final class CreditBarAppDelegate: NSObject, NSApplicationDelegate {
                 handler(url)
             }
         }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            onReopenApp?()
+        }
+        return true
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -104,6 +116,9 @@ struct CreditBarApp: App {
                 }
             }
             .accessibilityLabel("CreditBar")
+            .onAppear {
+                wireDeepLinkHandler()
+            }
         }
         .menuBarExtraStyle(.window)
 
@@ -158,6 +173,9 @@ struct CreditBarApp: App {
     private func wireDeepLinkHandler() {
         appDelegate.onOpenDeepLink = { [self] url in
             handleDeepLink(url)
+        }
+        appDelegate.onReopenApp = { [self] in
+            WindowLauncher.openDashboard(using: openWindow)
         }
     }
 

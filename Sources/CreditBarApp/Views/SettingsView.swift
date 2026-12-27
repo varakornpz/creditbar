@@ -115,7 +115,7 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var generalTab: some View {
-        settingsSection(title: "Refresh & Alerts") {
+        settingsSection(title: "Behavior & Alerts") {
             SettingsCard {
                 SettingsRow {
                     Text("Auto-refresh interval")
@@ -140,6 +140,17 @@ struct SettingsView: View {
                     isOn: Binding(
                         get: { store.preferences.notifyOnLowBalance },
                         set: { newValue in store.updatePreferences { $0.notifyOnLowBalance = newValue } }
+                    )
+                )
+
+                SettingsRowDivider()
+
+                SettingsToggleRow(
+                    title: "Show icon in Dock",
+                    subtitle: "When off, CreditBar stays quietly in the Menu Bar even after closing windows.",
+                    isOn: Binding(
+                        get: { store.preferences.showDockIcon },
+                        set: { newValue in store.updatePreferences { $0.showDockIcon = newValue } }
                     )
                 )
             }

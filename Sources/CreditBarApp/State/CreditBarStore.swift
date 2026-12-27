@@ -303,6 +303,7 @@ final class CreditBarStore {
         self.preferences = state.preferences
         self.lastSyncDate = state.snapshots.values.map(\.fetchedAt).max()
         applyThemePreference()
+        applyDockIconPreference()
         if let existing = selectedAccountID, state.accounts.contains(where: { $0.id == existing }) {
             self.selectedAccountID = existing
         } else {
@@ -464,8 +465,24 @@ final class CreditBarStore {
     func updatePreferences(_ update: (inout AppPreferences) -> Void) {
         update(&preferences)
         applyThemePreference()
+        applyDockIconPreference()
         persistState()
         startAutoRefreshLoop()
+    }
+
+    func applyDockIconPreference() {
+        let target: NSApplication.ActivationPolicy = preferences.showDockIcon ? .regular : .accessory
+        guard NSApplication.shared.activationPolicy() != target else { return }
+        let activeWindow = NSApplication.shared.keyWindow ?? NSApplication.shared.mainWindow
+        NSApplication.shared.setActivationPolicy(target)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        if let activeWindow {
+            DispatchQueue.main.async {
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                activeWindow.makeKeyAndOrderFront(nil)
+                activeWindow.orderFrontRegardless()
+            }
+        }
     }
 
     func applyThemePreference() {

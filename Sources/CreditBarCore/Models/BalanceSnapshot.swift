@@ -276,6 +276,7 @@ public struct AppPreferences: Codable, Hashable, Sendable {
     public var refreshIntervalMinutes: Int
     public var menuBarDisplayMode: MenuBarDisplayMode
     public var notifyOnLowBalance: Bool
+    public var showDockIcon: Bool
 
     // Info / display fields
     public var quotaMetricStyle: QuotaMetricStyle
@@ -295,6 +296,7 @@ public struct AppPreferences: Codable, Hashable, Sendable {
         refreshIntervalMinutes: Int = 15,
         menuBarDisplayMode: MenuBarDisplayMode = .iconOnly,
         notifyOnLowBalance: Bool = true,
+        showDockIcon: Bool = false,
         quotaMetricStyle: QuotaMetricStyle = .remaining,
         showResetCountdown: Bool = true,
         showPlanBadge: Bool = true,
@@ -309,6 +311,7 @@ public struct AppPreferences: Codable, Hashable, Sendable {
         self.refreshIntervalMinutes = refreshIntervalMinutes
         self.menuBarDisplayMode = menuBarDisplayMode
         self.notifyOnLowBalance = notifyOnLowBalance
+        self.showDockIcon = showDockIcon
         self.quotaMetricStyle = quotaMetricStyle
         self.showResetCountdown = showResetCountdown
         self.showPlanBadge = showPlanBadge
@@ -322,7 +325,7 @@ public struct AppPreferences: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case refreshIntervalMinutes, menuBarDisplayMode, notifyOnLowBalance
+        case refreshIntervalMinutes, menuBarDisplayMode, notifyOnLowBalance, showDockIcon
         case quotaMetricStyle, showResetCountdown, showPlanBadge, showAccountEmail
         case showExtraSpend, showBurnRate, showProgressBars
         case theme, popoverDensity, gaugeColorStyle
@@ -333,6 +336,7 @@ public struct AppPreferences: Codable, Hashable, Sendable {
         refreshIntervalMinutes = try c.decodeIfPresent(Int.self, forKey: .refreshIntervalMinutes) ?? 15
         menuBarDisplayMode = try c.decodeIfPresent(MenuBarDisplayMode.self, forKey: .menuBarDisplayMode) ?? .iconOnly
         notifyOnLowBalance = try c.decodeIfPresent(Bool.self, forKey: .notifyOnLowBalance) ?? true
+        showDockIcon = try c.decodeIfPresent(Bool.self, forKey: .showDockIcon) ?? false
         quotaMetricStyle = try c.decodeIfPresent(QuotaMetricStyle.self, forKey: .quotaMetricStyle) ?? .remaining
         showResetCountdown = try c.decodeIfPresent(Bool.self, forKey: .showResetCountdown) ?? true
         showPlanBadge = try c.decodeIfPresent(Bool.self, forKey: .showPlanBadge) ?? true
