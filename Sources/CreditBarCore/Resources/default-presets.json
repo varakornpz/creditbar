@@ -14,6 +14,10 @@
       "Accept": "application/json"
     },
     "remainingPaths": [
+      "balance_usd",
+      "remaining_usd",
+      "data.balance_usd",
+      "data.remaining_usd",
       "balance",
       "credits",
       "remaining",
@@ -31,7 +35,7 @@
     "defaultCurrency": "USD",
     "apiKeyPlaceholder": "ou-...",
     "docsURL": "https://openuncensored.com/credits",
-    "notes": "Open-ended prepaid wallet (no fixed cap). Set an optional Reference Budget if you want a progress bar, or use Test Connection to inspect the live response."
+    "notes": "Open-ended prepaid wallet (no fixed cap). Reads balance_usd / remaining_usd from /v1/credits. Set an optional Reference Budget if you want a progress bar."
   },
   {
     "id": "openrouter-credits",
@@ -87,7 +91,7 @@
     "defaultCurrency": "USD",
     "apiKeyPlaceholder": "sk-or-v1-...",
     "docsURL": "https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key",
-    "notes": "Works with any standard OpenRouter API key that has a credit limit configured."
+    "notes": "Works with any standard OpenRouter API key that has a credit limit set (unlimited keys return limit_remaining: null — use OpenRouter Credits for account-wide balance)."
   },
   {
     "id": "deepseek",
@@ -104,7 +108,8 @@
       "Accept": "application/json"
     },
     "remainingPaths": [
-      "balance_infos[0].total_balance"
+      "balance_infos[0].total_balance",
+      "balance_infos[0].topped_up_balance"
     ],
     "totalPaths": [],
     "usedPaths": [],
@@ -115,32 +120,6 @@
     "apiKeyPlaceholder": "sk-...",
     "docsURL": "https://api-docs.deepseek.com/api/get-user-balance",
     "notes": "Automatically detects USD or CNY from balance_infos[0].currency."
-  },
-  {
-    "id": "siliconflow-global",
-    "name": "SiliconFlow (Global)",
-    "category": "Model Provider",
-    "iconName": "siliconflow",
-    "iconSymbol": "waveform.path.ecg",
-    "accentHex": "#14B8A6",
-    "method": "GET",
-    "endpointURL": "https://api.siliconflow.com/v1/user/info",
-    "authHeaderName": "Authorization",
-    "authHeaderPrefix": "Bearer ",
-    "extraHeaders": {
-      "Accept": "application/json"
-    },
-    "remainingPaths": [
-      "data.totalBalance",
-      "data.balance"
-    ],
-    "totalPaths": [],
-    "usedPaths": [],
-    "currencyPaths": [],
-    "defaultCurrency": "USD",
-    "apiKeyPlaceholder": "sk-...",
-    "docsURL": "https://docs.siliconflow.com/en/api-reference/userinfo/get-user-info",
-    "notes": "Reads data.totalBalance from SiliconFlow international endpoint."
   },
   {
     "id": "siliconflow-cn",
@@ -158,7 +137,8 @@
     },
     "remainingPaths": [
       "data.totalBalance",
-      "data.balance"
+      "data.balance",
+      "data.chargeBalance"
     ],
     "totalPaths": [],
     "usedPaths": [],
@@ -166,7 +146,7 @@
     "defaultCurrency": "CNY",
     "apiKeyPlaceholder": "sk-...",
     "docsURL": "https://docs.siliconflow.cn/cn/api-reference/userinfo/get-user-info",
-    "notes": "Reads data.totalBalance from SiliconFlow China endpoint in CNY."
+    "notes": "Reads data.totalBalance from SiliconFlow China endpoint in CNY (SiliconFlow Global retired /v1/user/info with HTTP 410)."
   },
   {
     "id": "moonshot-ai",
@@ -183,7 +163,8 @@
       "Accept": "application/json"
     },
     "remainingPaths": [
-      "data.available_balance"
+      "data.available_balance",
+      "data.cash_balance"
     ],
     "totalPaths": [],
     "usedPaths": [],
@@ -208,7 +189,8 @@
       "Accept": "application/json"
     },
     "remainingPaths": [
-      "data.available_balance"
+      "data.available_balance",
+      "data.cash_balance"
     ],
     "totalPaths": [],
     "usedPaths": [],
@@ -226,7 +208,7 @@
     "iconSymbol": "sparkles.rectangle.stack",
     "accentHex": "#F59E0B",
     "method": "POST",
-    "endpointURL": "https://nano-gpt.com/api/check-balance",
+    "endpointURL": "https://api.nano-gpt.com/api/check-balance",
     "authHeaderName": "x-api-key",
     "authHeaderPrefix": "",
     "extraHeaders": {
@@ -235,7 +217,8 @@
     },
     "requestBody": "{}",
     "remainingPaths": [
-      "usd_balance"
+      "usd_balance",
+      "data.usd_balance"
     ],
     "totalPaths": [],
     "usedPaths": [],
@@ -243,7 +226,7 @@
     "defaultCurrency": "USD",
     "apiKeyPlaceholder": "your-nanogpt-key",
     "docsURL": "https://docs.nano-gpt.com",
-    "notes": "Uses POST with x-api-key header and reads usd_balance."
+    "notes": "Uses POST to api.nano-gpt.com with x-api-key header and reads usd_balance."
   },
   {
     "id": "oneapi-proxy",
@@ -260,19 +243,25 @@
       "Accept": "application/json"
     },
     "remainingPaths": [
-      "total_available"
+      "total_available",
+      "data.total_available",
+      "data.quota"
     ],
     "totalPaths": [
-      "total_granted"
+      "total_granted",
+      "data.total_granted",
+      "hard_limit_usd"
     ],
     "usedPaths": [
-      "total_used"
+      "total_used",
+      "data.total_used",
+      "data.used_quota"
     ],
     "currencyPaths": [],
     "defaultCurrency": "USD",
     "apiKeyPlaceholder": "sk-...",
     "docsURL": null,
-    "notes": "Replace the host with your OneAPI, NewAPI, or OpenAI-compatible gateway URL."
+    "notes": "Replace the host with your OneAPI, NewAPI, or OpenAI-compatible gateway URL. Supports both /v1/dashboard/billing/credit_grants and NewAPI /api/usage/token."
   },
   {
     "id": "custom-json",

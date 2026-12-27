@@ -81,9 +81,10 @@ public final class SharedStore: @unchecked Sendable {
     private func load(from url: URL) -> SharedAppState {
         guard fileManager.fileExists(atPath: url.path),
               let data = try? Data(contentsOf: url),
-              let decoded = try? decoder.decode(SharedAppState.self, from: data) else {
+              var decoded = try? decoder.decode(SharedAppState.self, from: data) else {
             return SharedAppState()
         }
+        decoded.accounts = PresetCatalog.migrateLegacyAccounts(decoded.accounts)
         return decoded
     }
 

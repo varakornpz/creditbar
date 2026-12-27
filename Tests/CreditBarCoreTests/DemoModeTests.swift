@@ -59,7 +59,8 @@ struct DemoModeTests {
         let testResult = await fetcher.testConnection(for: openUncensored, apiKey: "")
         #expect(testResult.snapshot.status == .ok)
         #expect(!testResult.prettyJSON.isEmpty)
-        #expect(testResult.discoveredNumericFields.contains { $0.path == "balance" })
+        #expect(testResult.discoveredNumericFields.contains { $0.path == "balance_usd" })
+        #expect(testResult.discoveredNumericFields.contains { $0.path == "remaining_usd" })
     }
 
     @Test("SharedStore keeps real live state strictly isolated from demo state file")

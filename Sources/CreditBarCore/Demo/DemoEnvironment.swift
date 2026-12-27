@@ -691,8 +691,9 @@ public final class DemoBalanceFetcher: BalanceFetching, @unchecked Sendable {
             ]
         case "openuncensored":
             object = [
-                "balance": roundedRemaining,
-                "currency": currency
+                "balance_usd": roundedRemaining,
+                "remaining_usd": roundedRemaining,
+                "currency": currency.lowercased()
             ]
         default:
             if let firstPath = account.remainingPaths.first, !firstPath.isEmpty, !firstPath.contains("[") {

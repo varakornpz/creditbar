@@ -48,6 +48,51 @@ public enum PresetCatalog {
         return try encoder.encode(presets)
     }
 
+    /// Safely upgrades untouched legacy built-in API preset configurations on existing saved accounts
+    /// (for example adding `balance_usd` / `remaining_usd` for OpenUncensored or canonical NanoGPT host)
+    /// without overwriting custom JSONPaths edited by the user.
+    public static func migrateLegacyAccounts(_ accounts: [TrackedAccount]) -> [TrackedAccount] {
+        let legacyOpenUncensoredSet: Set<String> = [
+            "balance", "credits", "remaining", "usd_balance",
+            "data.balance", "data.credits", "data.remaining"
+        ]
+        return accounts.map { account in
+            guard account.kind == .apiCredit else { return account }
+            var copy = account
+            switch account.presetID {
+            case "openuncensored":
+                if !copy.remainingPaths.contains("balance_usd")
+                    && !copy.remainingPaths.isEmpty
+                    && Set(copy.remainingPaths).isSubset(of: legacyOpenUncensoredSet) {
+                    copy.remainingPaths = [
+                        "balance_usd", "remaining_usd",
+                        "data.balance_usd", "data.remaining_usd"
+                    ] + copy.remainingPaths
+                }
+            case "nanogpt":
+                if copy.endpointURL == "https://nano-gpt.com/api/check-balance" {
+                    copy.endpointURL = "https://api.nano-gpt.com/api/check-balance"
+                }
+                if copy.remainingPaths == ["usd_balance"] {
+                    copy.remainingPaths = ["usd_balance", "data.usd_balance"]
+                }
+            case "oneapi-proxy":
+                if copy.remainingPaths == ["total_available"] {
+                    copy.remainingPaths = ["total_available", "data.total_available", "data.quota"]
+                }
+                if copy.totalPaths == ["total_granted"] {
+                    copy.totalPaths = ["total_granted", "data.total_granted", "hard_limit_usd"]
+                }
+                if copy.usedPaths == ["total_used"] {
+                    copy.usedPaths = ["total_used", "data.total_used", "data.used_quota"]
+                }
+            default:
+                break
+            }
+            return copy
+        }
+    }
+
     private static func locateDefaultPresetsURL() -> URL? {
         #if SWIFT_PACKAGE
         if let url = Bundle.module.url(forResource: "default-presets", withExtension: "json") {
@@ -75,9 +120,12 @@ public enum PresetCatalog {
             accentHex: "#10B981",
             method: .get,
             endpointURL: "https://api.openuncensored.com/v1/credits",
-            remainingPaths: ["balance", "credits", "remaining", "usd_balance", "data.balance", "data.credits"],
-            totalPaths: ["total_credits", "total", "data.total_credits"],
-            usedPaths: ["used", "total_usage", "data.total_usage"],
+            remainingPaths: [
+                "balance_usd", "remaining_usd", "data.balance_usd", "data.remaining_usd",
+                "balance", "credits", "remaining", "usd_balance", "data.balance", "data.credits", "data.remaining"
+            ],
+            totalPaths: [],
+            usedPaths: [],
             currencyPaths: ["currency", "data.currency"],
             defaultCurrency: "USD",
             apiKeyPlaceholder: "ou-...",

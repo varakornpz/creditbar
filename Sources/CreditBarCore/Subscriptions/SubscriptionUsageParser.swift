@@ -970,12 +970,17 @@ public enum SubscriptionUsageParser {
 
         if parseBool(root["success"]) == false {
             let msg = (root["msg"] as? String) ?? "Z.AI rejected the quota request."
-            if parseInt(root["code"]) == 401 {
+            let code = parseInt(root["code"])
+            let isAuthFailure = code == 401
+                || (code.map { (1001...1004).contains($0) } ?? false)
+                || msg.localizedCaseInsensitiveContains("auth")
+                || msg.localizedCaseInsensitiveContains("token")
+            if isAuthFailure {
                 return BalanceSnapshot(
                     accountID: account.id,
                     status: .authError,
-                    errorMessage: "Z.AI API key was rejected (401).",
-                    httpStatusCode: 401,
+                    errorMessage: "Z.AI API key rejected (\(code.map(String.init) ?? "auth error")): \(msg)",
+                    httpStatusCode: code == 401 ? 401 : httpStatusCode,
                     rawResponsePreview: pretty,
                     fetchedAt: now,
                     planName: planName

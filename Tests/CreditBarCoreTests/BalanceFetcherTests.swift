@@ -122,4 +122,143 @@ struct BalanceFetcherTests {
         #expect(depletedSnap.status == .depleted)
         #expect(depletedSnap.remaining == 0)
     }
+
+    @Test("All built-in API presets parse their real-world live JSON payloads")
+    func allBuiltInPresetsParseRealPayloads() async {
+        let presets = Dictionary(uniqueKeysWithValues: PresetCatalog.loadBuiltInPresets().map { ($0.id, $0) })
+        let fetcher = makeFetcher()
+
+        // 1. OpenUncensored (flat balance_usd AND nested data.balance_usd / remaining_usd)
+        let ou = TrackedAccount.from(preset: presets["openuncensored"]!)
+        MockURLProtocol.handler = { req in
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (resp, #"{"balance_usd":12.34,"remaining_usd":12.30,"currency":"usd"}"#.data(using: .utf8)!)
+        }
+        let ouFlat = await fetcher.fetchBalance(for: ou, apiKey: "ou-test")
+        #expect(ouFlat.status == .ok)
+        #expect(ouFlat.remaining == 12.34)
+        #expect(ouFlat.matchedRemainingPath == "balance_usd")
+        #expect(ouFlat.currency == "USD")
+
+        MockURLProtocol.handler = { req in
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (resp, #"{"object":"credits","data":{"remaining_usd":4.18,"balance_usd":4.20,"currency":"usd"}}"#.data(using: .utf8)!)
+        }
+        let ouNested = await fetcher.fetchBalance(for: ou, apiKey: "ou-test")
+        #expect(ouNested.status == .ok)
+        #expect(ouNested.remaining == 4.20)
+        #expect(ouNested.matchedRemainingPath == "data.balance_usd")
+
+        // 2. OpenRouter Key Limit (capped vs uncapped)
+        let orKey = TrackedAccount.from(preset: presets["openrouter-key"]!)
+        MockURLProtocol.handler = { req in
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (resp, #"{"data":{"limit":10.0,"limit_remaining":6.42,"usage":3.58}}"#.data(using: .utf8)!)
+        }
+        let orKeySnap = await fetcher.fetchBalance(for: orKey, apiKey: "sk-or-test")
+        #expect(orKeySnap.status == .ok)
+        #expect(orKeySnap.remaining == 6.42)
+        #expect(orKeySnap.total == 10.0)
+
+        MockURLProtocol.handler = { req in
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (resp, #"{"data":{"limit":null,"limit_remaining":null,"usage":3.58}}"#.data(using: .utf8)!)
+        }
+        let orKeyUnlimited = await fetcher.fetchBalance(for: orKey, apiKey: "sk-or-test")
+        #expect(orKeyUnlimited.status == .parseError)
+        #expect(orKeyUnlimited.errorMessage?.contains("data.usage") == true)
+
+        // 3. DeepSeek
+        let ds = TrackedAccount.from(preset: presets["deepseek"]!)
+        MockURLProtocol.handler = { req in
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (resp, #"{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"110.00","granted_balance":"10.00","topped_up_balance":"100.00"}]}"#.data(using: .utf8)!)
+        }
+        let dsSnap = await fetcher.fetchBalance(for: ds, apiKey: "sk-ds")
+        #expect(dsSnap.status == .ok)
+        #expect(dsSnap.remaining == 110.0)
+        #expect(dsSnap.currency == "CNY")
+
+        // 4. SiliconFlow CN (and siliconflow-global is retired)
+        #expect(presets["siliconflow-global"] == nil)
+        let sf = TrackedAccount.from(preset: presets["siliconflow-cn"]!)
+        MockURLProtocol.handler = { req in
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (resp, #"{"code":20000,"status":true,"data":{"balance":"0.88","chargeBalance":"88.00","totalBalance":"88.88"}}"#.data(using: .utf8)!)
+        }
+        let sfSnap = await fetcher.fetchBalance(for: sf, apiKey: "sk-sf")
+        #expect(sfSnap.status == .ok)
+        #expect(sfSnap.remaining == 88.88)
+        #expect(sfSnap.currency == "CNY")
+
+        // 5. Moonshot Global & CN
+        let ms = TrackedAccount.from(preset: presets["moonshot-ai"]!)
+        MockURLProtocol.handler = { req in
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (resp, #"{"code":0,"status":true,"data":{"available_balance":49.58894,"voucher_balance":46.58893,"cash_balance":3.00001}}"#.data(using: .utf8)!)
+        }
+        let msSnap = await fetcher.fetchBalance(for: ms, apiKey: "sk-ms")
+        #expect(msSnap.status == .ok)
+        #expect(abs((msSnap.remaining ?? 0) - 49.58894) < 0.0001)
+
+        // 6. NanoGPT canonical api.nano-gpt.com host
+        let ng = TrackedAccount.from(preset: presets["nanogpt"]!)
+        #expect(ng.endpointURL == "https://api.nano-gpt.com/api/check-balance")
+        MockURLProtocol.handler = { req in
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (resp, #"{"usd_balance":"129.46956147","nano_balance":"26.71801147"}"#.data(using: .utf8)!)
+        }
+        let ngSnap = await fetcher.fetchBalance(for: ng, apiKey: "ng-key")
+        #expect(ngSnap.status == .ok)
+        #expect(abs((ngSnap.remaining ?? 0) - 129.46956147) < 0.0001)
+
+        // 7. OneAPI / NewAPI (modern data.* response)
+        let oa = TrackedAccount.from(preset: presets["oneapi-proxy"]!)
+        MockURLProtocol.handler = { req in
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (resp, #"{"code":true,"message":"ok","data":{"total_granted":100,"total_used":25,"total_available":75}}"#.data(using: .utf8)!)
+        }
+        let oaSnap = await fetcher.fetchBalance(for: oa, apiKey: "sk-oa")
+        #expect(oaSnap.status == .ok)
+        #expect(oaSnap.remaining == 75)
+        #expect(oaSnap.total == 100)
+        #expect(oaSnap.used == 25)
+    }
+
+    @Test("Auto-migrates untouched legacy saved accounts without overwriting custom JSONPaths")
+    func legacyAccountMigration() {
+        let oldOpenUncensored = TrackedAccount(
+            displayName: "OpenUncensored",
+            presetID: "openuncensored",
+            endpointURL: "https://api.openuncensored.com/v1/credits",
+            remainingPaths: ["balance", "credits", "remaining", "usd_balance", "data.balance", "data.credits", "data.remaining"]
+        )
+        let customOpenUncensored = TrackedAccount(
+            displayName: "OpenUncensored Custom",
+            presetID: "openuncensored",
+            endpointURL: "https://api.openuncensored.com/v1/credits",
+            remainingPaths: ["custom_field"]
+        )
+        let oldNanoGPT = TrackedAccount(
+            displayName: "NanoGPT",
+            presetID: "nanogpt",
+            method: .post,
+            endpointURL: "https://nano-gpt.com/api/check-balance",
+            remainingPaths: ["usd_balance"]
+        )
+
+        let migrated = PresetCatalog.migrateLegacyAccounts([oldOpenUncensored, customOpenUncensored, oldNanoGPT])
+        #expect(migrated[0].remainingPaths.first == "balance_usd")
+        #expect(migrated[0].remainingPaths.contains("remaining_usd"))
+        #expect(migrated[1].remainingPaths == ["custom_field"])
+        #expect(migrated[2].endpointURL == "https://api.nano-gpt.com/api/check-balance")
+    }
+
+    @Test("Classifies Z.AI HTTP 200 auth error codes (1001-1004) as authError")
+    func zaiAuthCodeClassification() {
+        let account = TrackedAccount.subscription(provider: .zai, authMode: .manualToken)
+        let payload = #"{"code":1001,"msg":"Authentication parameter not received in Header, unable to authenticate","success":false}"#.data(using: .utf8)!
+        let snap = SubscriptionUsageParser.parseZAIUsage(data: payload, httpStatusCode: 200, account: account)
+        #expect(snap.status == .authError)
+    }
 }

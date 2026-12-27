@@ -125,11 +125,14 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
             }
 
             guard (200...299).contains(statusCode) else {
+                let message = statusCode == 410
+                    ? "Endpoint deprecated or removed (HTTP 410) at \(account.hostDisplay)."
+                    : "HTTP \(statusCode) from \(account.hostDisplay)."
                 let snap = BalanceSnapshot(
                     accountID: account.id,
                     currency: account.defaultCurrency,
                     status: .networkError,
-                    errorMessage: "HTTP \(statusCode) from \(account.hostDisplay).",
+                    errorMessage: message,
                     httpStatusCode: statusCode,
                     rawResponsePreview: pretty,
                     fetchedAt: now
@@ -168,13 +171,19 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
             }
 
             guard let remaining = resolvedRemaining else {
+                let parseMessage: String
+                if let used = usedMatch, totalMatch == nil {
+                    parseMessage = "Connected (HTTP \(statusCode)), matched usage (\(used.path)) but no remaining balance or credit limit was returned. If this key has no cap, set a limit or pick a field from the inspector below."
+                } else {
+                    parseMessage = "Connected (HTTP \(statusCode)), but none of the configured JSONPaths matched a balance field. Pick one from the inspector below."
+                }
                 let snap = BalanceSnapshot(
                     accountID: account.id,
                     total: totalMatch?.value,
                     used: usedMatch?.value,
                     currency: resolvedCurrency,
                     status: .parseError,
-                    errorMessage: "Connected (HTTP \(statusCode)), but none of the configured JSONPaths matched a balance field. Pick one from the inspector below.",
+                    errorMessage: parseMessage,
                     httpStatusCode: statusCode,
                     rawResponsePreview: pretty,
                     fetchedAt: now
