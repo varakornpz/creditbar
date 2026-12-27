@@ -269,6 +269,9 @@ struct AccountEditorSheet: View {
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                     if !detectedSubscriptionProviders.isEmpty {
+                        Text("·")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
                         HStack(spacing: 4) {
                             Circle()
                                 .fill(CreditBarTheme.healthy)
@@ -277,11 +280,6 @@ struct AccountEditorSheet: View {
                                 .font(.caption2.weight(.medium))
                                 .foregroundStyle(.secondary)
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            Capsule().fill(CreditBarTheme.healthy.opacity(0.12))
-                        )
                     }
                     Spacer(minLength: 8)
                     HStack(spacing: 5) {
@@ -368,10 +366,10 @@ struct AccountEditorSheet: View {
         let isTracked = trackedSubscriptionProviders.contains(provider)
         let tileFill: Color = isSelected
             ? Color.accentColor.opacity(0.10)
-            : (isDetected && !isTracked ? CreditBarTheme.healthy.opacity(0.055) : Color(nsColor: .controlBackgroundColor))
+            : Color(nsColor: .controlBackgroundColor)
         let tileBorder: Color = isSelected
             ? Color.accentColor.opacity(0.55)
-            : (isDetected && !isTracked ? CreditBarTheme.healthy.opacity(0.32) : CreditBarTheme.cardBorder)
+            : CreditBarTheme.cardBorder
 
         return Button {
             subscriptionProvider = provider
