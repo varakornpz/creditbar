@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import Charts
 import UniformTypeIdentifiers
@@ -12,20 +13,58 @@ enum DashboardFilter: Hashable {
     case category(String)
 }
 
+enum DashboardSortOrder: String, CaseIterable, Identifiable {
+    case manual
+    case lowestRemaining
+    case highestRemaining
+    case soonestReset
+    case nameAZ
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .manual: return "Default (Pinned)"
+        case .lowestRemaining: return "Lowest Remaining"
+        case .highestRemaining: return "Highest Remaining"
+        case .soonestReset: return "Soonest Reset"
+        case .nameAZ: return "Name (A–Z)"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .manual: return "Default"
+        case .lowestRemaining: return "Lowest"
+        case .highestRemaining: return "Highest"
+        case .soonestReset: return "Soonest Reset"
+        case .nameAZ: return "A–Z"
+        }
+    }
+}
+
+enum DashboardLayoutMode: String, CaseIterable, Identifiable {
+    case cards
+    case compact
+
+    var id: String { rawValue }
+}
+
 struct DashboardWindowView: View {
     @Environment(CreditBarStore.self) private var store
     @Environment(\.openWindow) private var openWindow
 
     @State private var selectedFilter: DashboardFilter = .all
+    @State private var sortOrder: DashboardSortOrder = .manual
+    @State private var layoutMode: DashboardLayoutMode = .cards
     @State private var searchText: String = ""
-    @State private var editorAccount: TrackedAccount?
     @State private var showingImportPresets = false
     @State private var showingExportPresets = false
+    @State private var showingExportCSV = false
     @State private var importExportAlert: String?
+    @State private var pendingDeleteAccount: TrackedAccount?
 
     var body: some View {
-        @Bindable var bindableStore = store
-
         NavigationSplitView {
             sidebarContent
                 .navigationSplitViewColumnWidth(min: 186, ideal: 200, max: 230)
@@ -37,12 +76,43 @@ struct DashboardWindowView: View {
             set: { store.showInspector = $0 }
         )) {
             inspectorContent
-                .inspectorColumnWidth(min: 296, ideal: 318, max: 360)
+                .inspectorColumnWidth(min: 296, ideal: 322, max: 368)
         }
-        .frame(minWidth: 900, minHeight: 560)
+        .frame(minWidth: 920, minHeight: 580)
         .searchable(text: $searchText, placement: .toolbar, prompt: "Search providers")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                if !store.accounts.isEmpty {
+                    Menu {
+                        ForEach(DashboardSortOrder.allCases) { option in
+                            Button {
+                                sortOrder = option
+                            } label: {
+                                if sortOrder == option {
+                                    Label(option.label, systemImage: "checkmark")
+                                } else {
+                                    Text(option.label)
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("Sort: \(sortOrder.shortLabel)", systemImage: "arrow.up.arrow.down")
+                    }
+                    .help("Sort providers (\(sortOrder.label))")
+
+                    Picker("Layout", selection: $layoutMode) {
+                        Image(systemName: "square.grid.2x2")
+                            .tag(DashboardLayoutMode.cards)
+                            .help("Card view")
+                        Image(systemName: "list.bullet")
+                            .tag(DashboardLayoutMode.compact)
+                            .help("Compact table view")
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 68)
+                    .help("Switch between Card view and Compact list")
+                }
+
                 Button {
                     Task { await store.refreshAll() }
                 } label: {
@@ -52,11 +122,11 @@ struct DashboardWindowView: View {
                 .help("Refresh all enabled providers")
 
                 Button {
-                    store.requestAddAccount(defaultDraftForCurrentFilter())
+                    openAddProvider(defaultDraftForCurrentFilter())
                 } label: {
                     Label("Add Provider", systemImage: "plus")
                 }
-                .help("Add subscription or API credit provider")
+                .help("Add subscription or API credit provider (⌘N)")
 
                 Menu {
                     Button {
@@ -64,6 +134,13 @@ struct DashboardWindowView: View {
                     } label: {
                         Label("Scan Local Subscriptions", systemImage: "magnifyingglass")
                     }
+                    Divider()
+                    Button {
+                        showingExportCSV = true
+                    } label: {
+                        Label("Export Balance History CSV…", systemImage: "tablecells")
+                    }
+                    .disabled(store.apiCreditAccounts.isEmpty)
                     Divider()
                     Button {
                         showingImportPresets = true
@@ -116,19 +193,6 @@ struct DashboardWindowView: View {
                 .help(store.showInspector ? "Hide Inspector" : "Show Inspector")
             }
         }
-        .sheet(isPresented: $bindableStore.shouldPresentAddSheet, onDismiss: {
-            store.pendingNewAccountRequest = nil
-        }) {
-            AccountEditorSheet(
-                existingAccount: nil,
-                draftRequest: store.pendingNewAccountRequest
-            )
-            .environment(store)
-        }
-        .sheet(item: $editorAccount) { account in
-            AccountEditorSheet(existingAccount: account)
-                .environment(store)
-        }
         .fileImporter(
             isPresented: $showingImportPresets,
             allowedContentTypes: [.json],
@@ -146,6 +210,19 @@ struct DashboardWindowView: View {
                 importExportAlert = "Export failed: \(error.localizedDescription)"
             }
         }
+        .fileExporter(
+            isPresented: $showingExportCSV,
+            document: UsageCSVDocument(data: store.exportHistoryCSVData()),
+            contentType: .commaSeparatedText,
+            defaultFilename: "creditbar-usage-history"
+        ) { result in
+            switch result {
+            case .success:
+                store.statusBannerMessage = "Exported balance history CSV."
+            case .failure(let error):
+                importExportAlert = "CSV export failed: \(error.localizedDescription)"
+            }
+        }
         .alert("Presets", isPresented: Binding(
             get: { importExportAlert != nil },
             set: { if !$0 { importExportAlert = nil } }
@@ -154,8 +231,34 @@ struct DashboardWindowView: View {
         } message: {
             Text(importExportAlert ?? "")
         }
+        .alert(
+            "Remove \(pendingDeleteAccount?.displayName ?? "Provider")?",
+            isPresented: Binding(
+                get: { pendingDeleteAccount != nil },
+                set: { if !$0 { pendingDeleteAccount = nil } }
+            ),
+            presenting: pendingDeleteAccount
+        ) { account in
+            Button("Remove", role: .destructive) {
+                store.deleteAccount(id: account.id)
+                pendingDeleteAccount = nil
+            }
+            Button("Cancel", role: .cancel) {
+                pendingDeleteAccount = nil
+            }
+        } message: { account in
+            Text("This removes \(account.displayName) and its stored credentials from CreditBar.")
+        }
         .onAppear {
             store.scanLocalSubscriptions()
+        }
+        .onChange(of: store.shouldPresentAddSheet) { _, shouldOpen in
+            if shouldOpen {
+                let req = store.pendingNewAccountRequest ?? NewAccountDraftRequest()
+                store.shouldPresentAddSheet = false
+                store.pendingNewAccountRequest = nil
+                openAddProvider(req)
+            }
         }
     }
 
@@ -264,6 +367,9 @@ struct DashboardWindowView: View {
             if store.isDemoMode {
                 DemoModeBanner(compact: false)
             }
+            if let message = store.statusBannerMessage, !message.isEmpty {
+                statusBannerStrip(message)
+            }
             if store.accounts.isEmpty {
                 emptyOnboardingView
             } else {
@@ -296,7 +402,7 @@ struct DashboardWindowView: View {
                         }
                     }
                     .padding(20)
-                    .frame(maxWidth: 960, alignment: .leading)
+                    .frame(maxWidth: 980, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .top)
                     .suppressAppKitScrollBars()
                 }
@@ -308,7 +414,35 @@ struct DashboardWindowView: View {
         .navigationTitle(currentTitle)
     }
 
-    // MARK: - Overview Header Cards (Proportional 2-Up Bento)
+    private func statusBannerStrip(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "info.circle.fill")
+                .font(.caption)
+                .foregroundStyle(Color.accentColor)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Button {
+                store.dismissStatusBanner()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Dismiss")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color.accentColor.opacity(0.08))
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
+    }
+
+    // MARK: - Overview Header Cards (Clickable 2-Up Bento)
 
     private var shouldShowOverviewHeader: Bool {
         switch selectedFilter {
@@ -331,171 +465,225 @@ struct DashboardWindowView: View {
     }
 
     private var subscriptionsSummaryCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text("Subscriptions")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .layoutPriority(1)
-                Spacer(minLength: 4)
-                Text("\(store.subscriptionAccounts.filter(\.isEnabled).count) active")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .monospacedDigit()
-                    .lineLimit(1)
-            }
-            .frame(height: 20)
+        let activeCount = store.subscriptionAccounts.filter(\.isEnabled).count
+        let subAlerts = store.subscriptionAttentionCount
+        let tight = store.tightestSubscription
+        let nextReset = store.nextSubscriptionReset
 
-            if let tight = store.tightestSubscription {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(BalanceFormatter.formatPercent(tight.window.remainingPercent))
-                        .font(.system(size: 26, weight: .semibold))
-                        .monospacedDigit()
-                        .tracking(-0.3)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    Text("lowest \(tight.window.label.lowercased())")
-                        .font(.caption)
+        return Button {
+            if let tight {
+                selectAccount(tight.account)
+            } else {
+                selectedFilter = .subscriptions
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Text("Subscriptions")
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                }
-
-                HStack(spacing: 6) {
-                    ProviderMarkView(
-                        account: tight.account,
-                        size: 12,
-                        inset: 0.04,
-                        tint: CreditBarTheme.iconInk
-                    )
-                    Text(tight.account.displayName)
-                        .font(.caption.weight(.medium))
-                    if let reset = BalanceFormatter.resetCountdown(until: tight.window.resetsAt) {
-                        Text("· \(reset)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        .layoutPriority(1)
+                    Spacer(minLength: 4)
+                    if subAlerts > 0 {
+                        Text("\(subAlerts) alert\(subAlerts == 1 ? "" : "s")")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(CreditBarTheme.warning)
                             .monospacedDigit()
+                            .lineLimit(1)
+                        Text("·")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
                     }
-                }
-                .lineLimit(1)
-            } else if !store.subscriptionAccounts.isEmpty {
-                Text("—")
-                    .font(.system(size: 26, weight: .semibold))
-                Text("Refresh to load active quota windows")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            } else {
-                Text("Not connected")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Button {
-                    store.requestAddAccount(NewAccountDraftRequest(kind: .subscription, subscriptionProvider: .chatgpt))
-                } label: {
-                    Label("Connect ChatGPT, Claude, or Antigravity", systemImage: "plus")
-                        .font(.caption.weight(.medium))
-                }
-                .buttonStyle(.link)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .frame(maxWidth: .infinity, minHeight: 108, maxHeight: 108, alignment: .topLeading)
-        .hairlineSurface(cornerRadius: 10)
-    }
-
-    private var apiCreditsSummaryCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 6) {
-                Text("API Credits")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .layoutPriority(1)
-
-                Spacer(minLength: 4)
-
-                if combinedTrendPoints.count >= 2 {
-                    Chart(combinedTrendPoints, id: \.day) { item in
-                        AreaMark(
-                            x: .value("Day", item.day),
-                            y: .value("Balance", item.total)
-                        )
-                        .foregroundStyle(
-                            LinearGradient(
-                                colors: [Color.primary.opacity(0.11), Color.primary.opacity(0.0)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .interpolationMethod(.monotone)
-
-                        LineMark(
-                            x: .value("Day", item.day),
-                            y: .value("Balance", item.total)
-                        )
-                        .foregroundStyle(Color.primary.opacity(0.5))
-                        .lineStyle(StrokeStyle(lineWidth: 1.4))
-                        .interpolationMethod(.monotone)
-                    }
-                    .chartXAxis(.hidden)
-                    .chartYAxis(.hidden)
-                    .frame(width: 56, height: 18)
-                } else {
-                    Text("\(store.apiCreditAccounts.filter(\.isEnabled).count) wallets")
+                    Text("\(activeCount) active")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .monospacedDigit()
                         .lineLimit(1)
                 }
-            }
-            .frame(height: 20)
+                .frame(height: 20)
 
-            if let primary = store.totalsByCurrency.first {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(BalanceFormatter.format(primary.total, currency: primary.currency))
+                if let tight {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(BalanceFormatter.formatPercent(tight.window.remainingPercent))
+                            .font(.system(size: 26, weight: .semibold))
+                            .monospacedDigit()
+                            .tracking(-0.3)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Text("lowest \(tight.window.displayTitle.lowercased())")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    HStack(spacing: 6) {
+                        ProviderMarkView(
+                            account: tight.account,
+                            size: 12,
+                            inset: 0.04,
+                            tint: CreditBarTheme.iconInk
+                        )
+                        Text(tight.account.displayName)
+                            .font(.caption.weight(.medium))
+                        if let exact = BalanceFormatter.exactResetTime(tight.window.resetsAt),
+                           let short = BalanceFormatter.compactResetCountdown(until: tight.window.resetsAt) {
+                            Text("· resets \(short) (\(exact))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        } else if let nextReset, nextReset.account.id != tight.account.id,
+                                  let short = BalanceFormatter.compactResetCountdown(until: nextReset.resetsAt) {
+                            Text("· next \(nextReset.account.displayName) \(short)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                    }
+                    .lineLimit(1)
+                } else if !store.subscriptionAccounts.isEmpty {
+                    Text("—")
                         .font(.system(size: 26, weight: .semibold))
-                        .monospacedDigit()
-                        .tracking(-0.3)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    Text(primary.currency)
+                    Text("Refresh to load active quota windows")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                } else {
+                    Text("Not connected")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text("Click + Add to connect ChatGPT, Claude, or Antigravity")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
                 }
-            } else {
-                Text(store.apiCreditAccounts.isEmpty ? "No wallets" : "—")
-                    .font(.system(size: store.apiCreditAccounts.isEmpty ? 18 : 26, weight: .medium))
-                    .foregroundStyle(.secondary)
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, minHeight: 108, maxHeight: 108, alignment: .topLeading)
+            .hairlineSurface(cornerRadius: 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(tight != nil ? "Click to inspect \(tight!.account.displayName)" : "View Subscriptions")
+    }
 
-            HStack(spacing: 8) {
-                Text("\(store.apiCreditAccounts.filter(\.isEnabled).count) active")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+    private var apiCreditsSummaryCard: some View {
+        let activeWallets = store.apiCreditAccounts.filter(\.isEnabled).count
+        let apiAlerts = store.apiCreditAttentionCount
+        let primaryBurn = store.totalDailyBurnByCurrency.first
 
-                if store.totalsByCurrency.count > 1 {
-                    ForEach(store.totalsByCurrency.dropFirst(), id: \.currency) { extra in
-                        Text("· \(BalanceFormatter.format(extra.total, currency: extra.currency))")
+        return Button {
+            if let lowestAPI = store.apiCreditAccounts
+                .filter({ $0.isEnabled && store.snapshots[$0.id]?.remaining != nil })
+                .min(by: { (store.snapshots[$0.id]?.remaining ?? .greatestFiniteMagnitude) < (store.snapshots[$1.id]?.remaining ?? .greatestFiniteMagnitude) }) {
+                selectAccount(lowestAPI)
+            } else {
+                selectedFilter = .apiCredits
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text("API Credits")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+
+                    Spacer(minLength: 4)
+
+                    if combinedTrendPoints.count >= 2 {
+                        Chart(combinedTrendPoints, id: \.day) { item in
+                            AreaMark(
+                                x: .value("Day", item.day),
+                                y: .value("Balance", item.total)
+                            )
+                            .foregroundStyle(
+                                LinearGradient(
+                                    colors: [Color.primary.opacity(0.11), Color.primary.opacity(0.0)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            .interpolationMethod(.monotone)
+
+                            LineMark(
+                                x: .value("Day", item.day),
+                                y: .value("Balance", item.total)
+                            )
+                            .foregroundStyle(Color.primary.opacity(0.5))
+                            .lineStyle(StrokeStyle(lineWidth: 1.4))
+                            .interpolationMethod(.monotone)
+                        }
+                        .chartXAxis(.hidden)
+                        .chartYAxis(.hidden)
+                        .frame(width: 56, height: 18)
+                    } else {
+                        Text("\(activeWallets) wallet\(activeWallets == 1 ? "" : "s")")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+                }
+                .frame(height: 20)
+
+                if let primary = store.totalsByCurrency.first {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(BalanceFormatter.format(primary.total, currency: primary.currency))
+                            .font(.system(size: 26, weight: .semibold))
+                            .monospacedDigit()
+                            .tracking(-0.3)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Text(primary.currency)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                } else {
+                    Text(store.apiCreditAccounts.isEmpty ? "No wallets" : "—")
+                        .font(.system(size: store.apiCreditAccounts.isEmpty ? 18 : 26, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+
+                HStack(spacing: 6) {
+                    Text("\(activeWallets) active")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    if let burn = primaryBurn {
+                        Text("· -\(BalanceFormatter.format(burn.dailyRate, currency: burn.currency, compact: true))/d")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                     }
-                }
 
-                if store.attentionCount > 0 {
-                    Text("· \(store.attentionCount) alert\(store.attentionCount == 1 ? "" : "s")")
-                        .font(.caption)
-                        .foregroundStyle(CreditBarTheme.warning)
+                    if store.totalsByCurrency.count > 1 {
+                        ForEach(store.totalsByCurrency.dropFirst(), id: \.currency) { extra in
+                            Text("· \(BalanceFormatter.format(extra.total, currency: extra.currency))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                    }
+
+                    if apiAlerts > 0 {
+                        Text("· \(apiAlerts) alert\(apiAlerts == 1 ? "" : "s")")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(CreditBarTheme.warning)
+                    }
                 }
+                .lineLimit(1)
             }
-            .lineLimit(1)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, minHeight: 108, maxHeight: 108, alignment: .topLeading)
+            .hairlineSurface(cornerRadius: 10)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .frame(maxWidth: .infinity, minHeight: 108, maxHeight: 108, alignment: .topLeading)
-        .hairlineSurface(cornerRadius: 10)
+        .buttonStyle(.plain)
+        .help("Click to inspect lowest-balance API wallet")
     }
 
     // MARK: - Detected Local Subscriptions Banner
@@ -546,17 +734,21 @@ struct DashboardWindowView: View {
         .hairlineSurface(cornerRadius: 10)
     }
 
-    // MARK: - Subscriptions Grid Section
+    // MARK: - Subscriptions Section (Cards or Compact List)
 
     private var subscriptionsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 6) {
                 Text("Subscriptions")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
+                Text("· \(filteredSubscriptions.count)")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
                 Spacer()
                 Button {
-                    store.requestAddAccount(NewAccountDraftRequest(kind: .subscription, subscriptionProvider: .chatgpt))
+                    openAddProvider(NewAccountDraftRequest(kind: .subscription))
                 } label: {
                     Label("Add", systemImage: "plus")
                         .font(.caption.weight(.medium))
@@ -565,39 +757,71 @@ struct DashboardWindowView: View {
                 .controlSize(.small)
             }
 
-            let columns = [
-                GridItem(.adaptive(minimum: 250, maximum: 520), spacing: 12)
-            ]
+            if layoutMode == .compact {
+                VStack(spacing: 0) {
+                    ForEach(Array(filteredSubscriptions.enumerated()), id: \.element.id) { index, account in
+                        DashboardCompactSubscriptionRow(
+                            account: account,
+                            snapshot: store.snapshots[account.id],
+                            preferences: store.preferences,
+                            isSelected: store.selectedAccountID == account.id,
+                            isRefreshing: store.refreshingAccountIDs.contains(account.id),
+                            docsURL: account.subscriptionProvider?.docsURL,
+                            onSelect: { selectAccount(account) },
+                            onRefresh: { Task { await store.refreshAccount(id: account.id) } },
+                            onEdit: { openEditProvider(account) },
+                            onTogglePin: { store.togglePin(for: account.id) },
+                            onToggleEnabled: { store.toggleEnabled(for: account.id) },
+                            onDelete: { pendingDeleteAccount = account }
+                        )
+                        if index < filteredSubscriptions.count - 1 {
+                            Divider().padding(.leading, 46)
+                        }
+                    }
+                }
+                .hairlineSurface(cornerRadius: 10)
+            } else {
+                let columns = [
+                    GridItem(.adaptive(minimum: 250, maximum: 520), spacing: 12)
+                ]
 
-            LazyVGrid(columns: columns, spacing: 12) {
-                ForEach(filteredSubscriptions) { account in
-                    DashboardSubscriptionCard(
-                        account: account,
-                        snapshot: store.snapshots[account.id],
-                        preferences: store.preferences,
-                        isSelected: store.selectedAccountID == account.id,
-                        isRefreshing: store.refreshingAccountIDs.contains(account.id),
-                        onSelect: { selectAccount(account) },
-                        onRefresh: { Task { await store.refreshAccount(id: account.id) } },
-                        onEdit: { editorAccount = account },
-                        onTogglePin: { store.togglePin(for: account.id) }
-                    )
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(filteredSubscriptions) { account in
+                        DashboardSubscriptionCard(
+                            account: account,
+                            snapshot: store.snapshots[account.id],
+                            preferences: store.preferences,
+                            isSelected: store.selectedAccountID == account.id,
+                            isRefreshing: store.refreshingAccountIDs.contains(account.id),
+                            docsURL: account.subscriptionProvider?.docsURL,
+                            onSelect: { selectAccount(account) },
+                            onRefresh: { Task { await store.refreshAccount(id: account.id) } },
+                            onEdit: { openEditProvider(account) },
+                            onTogglePin: { store.togglePin(for: account.id) },
+                            onToggleEnabled: { store.toggleEnabled(for: account.id) },
+                            onDelete: { pendingDeleteAccount = account }
+                        )
+                    }
                 }
             }
         }
     }
 
-    // MARK: - API Credits Inset List Section
+    // MARK: - API Credits Section (Ledger or Compact List)
 
     private var apiCreditsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 6) {
                 Text("API Credits")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
+                Text("· \(filteredAPIAccounts.count)")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
                 Spacer()
                 Button {
-                    store.requestAddAccount(NewAccountDraftRequest(kind: .apiCredit, presetID: "openuncensored"))
+                    openAddProvider(NewAccountDraftRequest(kind: .apiCredit, presetID: "openuncensored"))
                 } label: {
                     Label("Add", systemImage: "plus")
                         .font(.caption.weight(.medium))
@@ -608,27 +832,31 @@ struct DashboardWindowView: View {
 
             VStack(spacing: 0) {
                 ForEach(Array(filteredAPIAccounts.enumerated()), id: \.element.id) { index, account in
+                    let presetDocs = store.allPresets.first(where: { $0.id == account.presetID })?.docsURL
                     DashboardAPICreditRow(
                         account: account,
                         snapshot: store.snapshots[account.id],
                         history: store.historyPoints(for: account.id, days: 7),
                         burnRate: store.dailyBurnRate(for: account.id),
                         daysRemaining: store.estimatedDaysRemaining(for: account.id),
+                        compact: layoutMode == .compact,
                         isSelected: store.selectedAccountID == account.id,
                         isRefreshing: store.refreshingAccountIDs.contains(account.id),
+                        docsURL: presetDocs,
                         onSelect: { selectAccount(account) },
                         onRefresh: { Task { await store.refreshAccount(id: account.id) } },
-                        onEdit: { editorAccount = account },
-                        onTogglePin: { store.togglePin(for: account.id) }
+                        onEdit: { openEditProvider(account) },
+                        onTogglePin: { store.togglePin(for: account.id) },
+                        onToggleEnabled: { store.toggleEnabled(for: account.id) },
+                        onDelete: { pendingDeleteAccount = account }
                     )
 
                     if index < filteredAPIAccounts.count - 1 {
                         Divider()
-                            .padding(.leading, 48)
+                            .padding(.leading, layoutMode == .compact ? 46 : 48)
                     }
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .hairlineSurface(cornerRadius: 10)
         }
     }
@@ -640,7 +868,7 @@ struct DashboardWindowView: View {
         if let selected = selectedAccount {
             AccountDetailPanel(
                 account: selected,
-                onEdit: { editorAccount = selected }
+                onEdit: { openEditProvider(selected) }
             )
         } else {
             ContentUnavailableView(
@@ -720,7 +948,7 @@ struct DashboardWindowView: View {
 
             HStack(spacing: 10) {
                 Button {
-                    store.requestAddAccount(NewAccountDraftRequest(kind: .subscription, subscriptionProvider: .chatgpt))
+                    openAddProvider(NewAccountDraftRequest(kind: .subscription))
                 } label: {
                     Label("Add Provider", systemImage: "plus")
                 }
@@ -740,7 +968,7 @@ struct DashboardWindowView: View {
 
     private func quickStartSubscriptionChip(_ provider: SubscriptionProvider) -> some View {
         Button {
-            store.requestAddAccount(NewAccountDraftRequest(kind: .subscription, subscriptionProvider: provider))
+            openAddProvider(NewAccountDraftRequest(kind: .subscription, subscriptionProvider: provider))
         } label: {
             HStack(spacing: 6) {
                 ProviderMarkView(
@@ -762,7 +990,7 @@ struct DashboardWindowView: View {
 
     private func quickStartAPIChip(_ title: String, presetID: String) -> some View {
         Button {
-            store.requestAddAccount(NewAccountDraftRequest(kind: .apiCredit, presetID: presetID))
+            openAddProvider(NewAccountDraftRequest(kind: .apiCredit, presetID: presetID))
         } label: {
             HStack(spacing: 6) {
                 ProviderMarkView(
@@ -782,6 +1010,16 @@ struct DashboardWindowView: View {
 
     // MARK: - Helpers & Derived Data
 
+    private func openAddProvider(_ request: NewAccountDraftRequest) {
+        store.prepareStandaloneAdd(request)
+        WindowLauncher.openAddProvider(using: openWindow)
+    }
+
+    private func openEditProvider(_ account: TrackedAccount) {
+        store.prepareStandaloneEdit(account)
+        WindowLauncher.openAddProvider(using: openWindow)
+    }
+
     private func selectAccount(_ account: TrackedAccount) {
         store.selectedAccountID = account.id
         if !store.showInspector {
@@ -796,7 +1034,7 @@ struct DashboardWindowView: View {
         case .apiCredits, .category:
             return NewAccountDraftRequest(kind: .apiCredit, presetID: "openuncensored")
         default:
-            return NewAccountDraftRequest(kind: .subscription, subscriptionProvider: .chatgpt)
+            return NewAccountDraftRequest(kind: .subscription)
         }
     }
 
@@ -816,7 +1054,7 @@ struct DashboardWindowView: View {
     }
 
     private var filteredAccounts: [TrackedAccount] {
-        store.sortedAccounts.filter { account in
+        let base = store.sortedAccounts.filter { account in
             let matchesFilter: Bool
             switch selectedFilter {
             case .all:
@@ -842,6 +1080,46 @@ struct DashboardWindowView: View {
                 || account.category.localizedCaseInsensitiveContains(query)
                 || (store.snapshots[account.id]?.planName?.localizedCaseInsensitiveContains(query) ?? false)
         }
+        return sortAccounts(base)
+    }
+
+    private func sortAccounts(_ list: [TrackedAccount]) -> [TrackedAccount] {
+        switch sortOrder {
+        case .manual:
+            return list
+        case .nameAZ:
+            return list.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+        case .lowestRemaining:
+            return list.sorted { remainingSortKey($0) < remainingSortKey($1) }
+        case .highestRemaining:
+            return list.sorted { remainingSortKey($0) > remainingSortKey($1) }
+        case .soonestReset:
+            return list.sorted { soonestResetSortKey($0) < soonestResetSortKey($1) }
+        }
+    }
+
+    private func remainingSortKey(_ account: TrackedAccount) -> Double {
+        guard let snap = store.snapshots[account.id] else {
+            return sortOrder == .lowestRemaining ? .greatestFiniteMagnitude : -.greatestFiniteMagnitude
+        }
+        if account.isSubscription {
+            let visible = account.visibleQuotaWindows(from: snap.quotaWindows)
+            return visible.map(\.remainingPercent).min() ?? snap.lowestRemainingPercent ?? 100
+        }
+        return snap.remaining ?? 0
+    }
+
+    private func soonestResetSortKey(_ account: TrackedAccount) -> Date {
+        if account.isSubscription, let snap = store.snapshots[account.id] {
+            let visible = account.visibleQuotaWindows(from: snap.quotaWindows)
+            if let earliest = visible.compactMap(\.resetsAt).min() {
+                return earliest
+            }
+        }
+        if let days = store.estimatedDaysRemaining(for: account.id) {
+            return Date().addingTimeInterval(Double(days) * 86_400)
+        }
+        return Date.distantFuture
     }
 
     private var filteredSubscriptions: [TrackedAccount] {
@@ -900,7 +1178,7 @@ struct DashboardWindowView: View {
             do {
                 let data = try Data(contentsOf: url)
                 let count = try store.importPresets(from: data)
-                importExportAlert = "Imported \(count) provider preset\(count == 1 ? "" : "s")."
+                store.statusBannerMessage = "Imported \(count) provider preset\(count == 1 ? "" : "s")."
             } catch {
                 importExportAlert = "Invalid preset JSON: \(error.localizedDescription)"
             }
@@ -918,10 +1196,13 @@ private struct DashboardSubscriptionCard: View {
     let preferences: AppPreferences
     let isSelected: Bool
     let isRefreshing: Bool
+    let docsURL: String?
     let onSelect: () -> Void
     let onRefresh: () -> Void
     let onEdit: () -> Void
     let onTogglePin: () -> Void
+    let onToggleEnabled: () -> Void
+    let onDelete: () -> Void
 
     @State private var isHovered = false
 
@@ -940,7 +1221,7 @@ private struct DashboardSubscriptionCard: View {
                     account: account,
                     size: 19,
                     inset: 0.04,
-                    tint: CreditBarTheme.iconInk
+                    tint: account.isEnabled ? CreditBarTheme.iconInk : .secondary
                 )
                 .frame(width: 24, height: 24)
 
@@ -948,6 +1229,7 @@ private struct DashboardSubscriptionCard: View {
                     HStack(spacing: 6) {
                         Text(account.displayName)
                             .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(account.isEnabled ? .primary : .secondary)
                             .lineLimit(1)
                         if preferences.showPlanBadge, let plan = snapshot?.planName, !plan.isEmpty {
                             Text(plan)
@@ -958,6 +1240,14 @@ private struct DashboardSubscriptionCard: View {
                                 .background(
                                     Capsule().fill(Color.primary.opacity(0.06))
                                 )
+                        }
+                        if !account.isEnabled {
+                            Text("Hidden")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.primary.opacity(0.05)))
                         }
                         if account.isPinnedToMenuBar {
                             Image(systemName: "pin.fill")
@@ -1023,10 +1313,18 @@ private struct DashboardSubscriptionCard: View {
                     }
                 }
             } else if snapshot?.isError == true {
-                Text(snapshot?.errorMessage ?? "Unable to fetch quota.")
-                    .font(.caption)
-                    .foregroundStyle(CreditBarTheme.danger)
-                    .lineLimit(2)
+                HStack(spacing: 8) {
+                    Text(snapshot?.errorMessage ?? "Unable to fetch quota.")
+                        .font(.caption)
+                        .foregroundStyle(CreditBarTheme.danger)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    if snapshot?.status == .authError {
+                        Button("Re-sign in", action: onEdit)
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                    }
+                }
             } else {
                 Text("Waiting for first sync…")
                     .font(.caption)
@@ -1070,6 +1368,140 @@ private struct DashboardSubscriptionCard: View {
             Button("Refresh Now", action: onRefresh)
             Button("Edit / Re-authenticate…", action: onEdit)
             Button(account.isPinnedToMenuBar ? "Unpin from Menu Bar" : "Pin to Menu Bar", action: onTogglePin)
+            Button(account.isEnabled ? "Hide from Menu Bar" : "Show in Menu Bar", action: onToggleEnabled)
+            if let docsURL, let url = URL(string: docsURL) {
+                Divider()
+                Button("Open Usage & Plan…") { NSWorkspace.shared.open(url) }
+            }
+            Divider()
+            Button("Remove…", role: .destructive, action: onDelete)
+        }
+    }
+}
+
+// MARK: - Compact Subscription Table Row
+
+private struct DashboardCompactSubscriptionRow: View {
+    let account: TrackedAccount
+    let snapshot: BalanceSnapshot?
+    let preferences: AppPreferences
+    let isSelected: Bool
+    let isRefreshing: Bool
+    let docsURL: String?
+    let onSelect: () -> Void
+    let onRefresh: () -> Void
+    let onEdit: () -> Void
+    let onTogglePin: () -> Void
+    let onToggleEnabled: () -> Void
+    let onDelete: () -> Void
+
+    @State private var isHovered = false
+
+    private var visibleWindows: [QuotaWindow] {
+        account.visibleQuotaWindows(from: snapshot?.quotaWindows)
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ProviderMarkView(
+                account: account,
+                size: 16,
+                inset: 0.04,
+                tint: account.isEnabled ? CreditBarTheme.iconInk : .secondary
+            )
+            .frame(width: 20, height: 20)
+
+            StatusDot(status: snapshot?.status, size: 6)
+
+            Text(account.displayName)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(account.isEnabled ? .primary : .secondary)
+                .lineLimit(1)
+
+            if preferences.showPlanBadge, let plan = snapshot?.planName, !plan.isEmpty {
+                Text(plan)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+            }
+
+            if !account.isEnabled {
+                Text("Hidden")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(.tertiary)
+            }
+
+            if account.isPinnedToMenuBar {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 8.5))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 8)
+
+            if isRefreshing {
+                ProgressView().controlSize(.small)
+            } else if !visibleWindows.isEmpty {
+                HStack(spacing: 12) {
+                    ForEach(visibleWindows.prefix(2)) { window in
+                        HStack(spacing: 4) {
+                            Text(window.compactTag)
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                            Text(BalanceFormatter.formatPercent(window.displayedPercent(style: preferences.quotaMetricStyle)))
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(
+                                    window.remainingPercent <= (account.lowBalanceThreshold ?? 15.0)
+                                        ? CreditBarTheme.warning
+                                        : .primary
+                                )
+                        }
+                    }
+
+                    if let soonest = visibleWindows.compactMap(\.resetsAt).min(),
+                       let countdown = BalanceFormatter.compactResetCountdown(until: soonest) {
+                        Text("↻ \(countdown)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .frame(minWidth: 52, alignment: .trailing)
+                    }
+                }
+            } else if snapshot?.status == .authError {
+                Button("Re-sign in", action: onEdit)
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+            } else {
+                Text(snapshot?.errorMessage ?? "—")
+                    .font(.caption2)
+                    .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8.5)
+        .background(
+            isSelected
+                ? Color.accentColor.opacity(0.10)
+                : (isHovered ? Color.primary.opacity(0.035) : Color.clear)
+        )
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .onTapGesture(perform: onSelect)
+        .contextMenu {
+            Button("Refresh Now", action: onRefresh)
+            Button("Edit / Re-authenticate…", action: onEdit)
+            Button(account.isPinnedToMenuBar ? "Unpin from Menu Bar" : "Pin to Menu Bar", action: onTogglePin)
+            Button(account.isEnabled ? "Hide from Menu Bar" : "Show in Menu Bar", action: onToggleEnabled)
+            if let docsURL, let url = URL(string: docsURL) {
+                Divider()
+                Button("Open Usage & Plan…") { NSWorkspace.shared.open(url) }
+            }
+            Divider()
+            Button("Remove…", role: .destructive, action: onDelete)
         }
     }
 }
@@ -1082,12 +1514,16 @@ private struct DashboardAPICreditRow: View {
     let history: [BalanceHistoryPoint]
     let burnRate: Double?
     let daysRemaining: Int?
+    let compact: Bool
     let isSelected: Bool
     let isRefreshing: Bool
+    let docsURL: String?
     let onSelect: () -> Void
     let onRefresh: () -> Void
     let onEdit: () -> Void
     let onTogglePin: () -> Void
+    let onToggleEnabled: () -> Void
+    let onDelete: () -> Void
 
     @State private var isHovered = false
 
@@ -1117,21 +1553,31 @@ private struct DashboardAPICreditRow: View {
         }
     }
 
+    private var needsTopUpAction: Bool {
+        guard let status = snapshot?.status else { return false }
+        return (status == .lowBalance || status == .depleted) && docsURL != nil
+    }
+
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 12) {
+        VStack(spacing: compact ? 0 : 8) {
+            HStack(spacing: compact ? 10 : 12) {
                 ProviderMarkView(
                     account: account,
-                    size: 19,
+                    size: compact ? 16 : 19,
                     inset: 0.04,
-                    tint: CreditBarTheme.iconInk
+                    tint: account.isEnabled ? CreditBarTheme.iconInk : .secondary
                 )
-                .frame(width: 24, height: 24)
+                .frame(width: compact ? 20 : 24, height: compact ? 20 : 24)
 
-                VStack(alignment: .leading, spacing: 2) {
+                if compact {
+                    StatusDot(status: snapshot?.status, size: 6)
+                }
+
+                VStack(alignment: .leading, spacing: compact ? 0 : 2) {
                     HStack(spacing: 6) {
                         Text(account.displayName)
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .font(.system(size: compact ? 13 : 13.5, weight: .semibold))
+                            .foregroundStyle(account.isEnabled ? .primary : .secondary)
                             .lineLimit(1)
                         if account.isPinnedToMenuBar {
                             Image(systemName: "pin.fill")
@@ -1139,24 +1585,48 @@ private struct DashboardAPICreditRow: View {
                                 .foregroundStyle(.secondary)
                         }
                         if !account.isEnabled {
-                            Text("Paused")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                            Text("Hidden")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.primary.opacity(0.05)))
                         }
                     }
 
-                    HStack(spacing: 5) {
-                        StatusDot(status: snapshot?.status, size: 6)
-                        Text(snapshot?.isError == true ? (snapshot?.errorMessage ?? "Error") : account.hostDisplay)
-                            .font(.caption)
-                            .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .secondary)
-                            .lineLimit(1)
+                    if !compact {
+                        HStack(spacing: 5) {
+                            StatusDot(status: snapshot?.status, size: 6)
+                            Text(snapshot?.isError == true ? (snapshot?.errorMessage ?? "Error") : account.hostDisplay)
+                                .font(.caption)
+                                .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .secondary)
+                                .lineLimit(1)
+                        }
                     }
                 }
 
                 Spacer(minLength: 10)
 
-                if history.count >= 2 {
+                if snapshot?.status == .parseError {
+                    Button("Fix mapping", action: onEdit)
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                } else if snapshot?.status == .authError {
+                    Button("Fix key", action: onEdit)
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                } else if needsTopUpAction, let docsURL, let url = URL(string: docsURL) {
+                    Button {
+                        NSWorkspace.shared.open(url)
+                    } label: {
+                        Label("Top up", systemImage: "arrow.up.right")
+                            .font(.caption2.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+
+                if !compact && history.count >= 2 {
                     Chart(history) { pt in
                         LineMark(
                             x: .value("T", pt.timestamp),
@@ -1171,26 +1641,46 @@ private struct DashboardAPICreditRow: View {
                     .frame(width: 72, height: 22)
                 }
 
-                VStack(alignment: .trailing, spacing: 2) {
-                    if isRefreshing {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Text(BalanceFormatter.format(snapshot?.remaining, currency: currency))
-                            .font(.system(size: 14.5, weight: .semibold))
+                if compact {
+                    HStack(spacing: 10) {
+                        Text(secondaryMetricText)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                             .monospacedDigit()
-                            .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .primary)
-                    }
+                            .lineLimit(1)
 
-                    Text(secondaryMetricText)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
+                        if isRefreshing {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text(BalanceFormatter.format(snapshot?.remaining, currency: currency))
+                                .font(.system(size: 13, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .primary)
+                                .frame(minWidth: 74, alignment: .trailing)
+                        }
+                    }
+                } else {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        if isRefreshing {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Text(BalanceFormatter.format(snapshot?.remaining, currency: currency))
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .primary)
+                        }
+
+                        Text(secondaryMetricText)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    .frame(minWidth: 102, alignment: .trailing)
                 }
-                .frame(minWidth: 102, alignment: .trailing)
             }
 
-            if let fraction = snapshot?.remainingFraction(referenceBudget: account.referenceBudget) {
+            if !compact, let fraction = snapshot?.remainingFraction(referenceBudget: account.referenceBudget) {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.primary.opacity(0.07))
@@ -1204,7 +1694,7 @@ private struct DashboardAPICreditRow: View {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 11)
+        .padding(.vertical, compact ? 8.5 : 11)
         .background(
             isSelected
                 ? Color.accentColor.opacity(0.10)
@@ -1217,12 +1707,36 @@ private struct DashboardAPICreditRow: View {
             Button("Refresh Now", action: onRefresh)
             Button("Edit Endpoint & Key…", action: onEdit)
             Button(account.isPinnedToMenuBar ? "Unpin from Menu Bar" : "Pin to Menu Bar", action: onTogglePin)
+            Button(account.isEnabled ? "Hide from Menu Bar" : "Show in Menu Bar", action: onToggleEnabled)
+            if let docsURL, let url = URL(string: docsURL) {
+                Divider()
+                Button("Open Top-Up / Docs…") { NSWorkspace.shared.open(url) }
+            }
+            Divider()
+            Button("Remove…", role: .destructive, action: onDelete)
         }
     }
 }
 
 struct PresetJSONDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.json] }
+    var data: Data
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        self.data = configuration.file.regularFileContents ?? Data()
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
+
+struct UsageCSVDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.commaSeparatedText] }
     var data: Data
 
     init(data: Data) {

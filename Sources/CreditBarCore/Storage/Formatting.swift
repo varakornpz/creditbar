@@ -80,6 +80,96 @@ public enum BalanceFormatter {
         return "\(prefix)\(short)"
     }
 
+    /// Formats a future reset timestamp as a readable local wall-clock time
+    /// (e.g. "Today 16:30", "Tomorrow 09:00", "Thu 10:00", or "Jan 28 09:00").
+    public static func exactResetTime(
+        _ date: Date?,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        timeZone: TimeZone = .current
+    ) -> String? {
+        guard let date, date.timeIntervalSince(now) > 0 else { return nil }
+        var cal = calendar
+        cal.timeZone = timeZone
+
+        let timeFormatter = DateFormatter()
+        timeFormatter.locale = Locale(identifier: "en_US_POSIX")
+        timeFormatter.timeZone = timeZone
+        timeFormatter.dateFormat = "HH:mm"
+        let clock = timeFormatter.string(from: date)
+
+        if cal.isDate(date, inSameDayAs: now) {
+            return "Today \(clock)"
+        }
+        if let tomorrow = cal.date(byAdding: .day, value: 1, to: now),
+           cal.isDate(date, inSameDayAs: tomorrow) {
+            return "Tomorrow \(clock)"
+        }
+        if date.timeIntervalSince(now) < 6 * 86_400 {
+            let dayFormatter = DateFormatter()
+            dayFormatter.locale = Locale(identifier: "en_US_POSIX")
+            dayFormatter.timeZone = timeZone
+            dayFormatter.dateFormat = "EEE"
+            return "\(dayFormatter.string(from: date)) \(clock)"
+        }
+        let dateFormatter = DateFormatter()
+        dateFormatter.locale = Locale(identifier: "en_US_POSIX")
+        dateFormatter.timeZone = timeZone
+        dateFormatter.dateFormat = "MMM d"
+        return "\(dateFormatter.string(from: date)) \(clock)"
+    }
+
+    /// Generates an RFC-4180 CSV export of balance history (plus latest snapshot readings for accounts without history).
+    public static func exportHistoryCSV(
+        accounts: [TrackedAccount],
+        snapshots: [UUID: BalanceSnapshot],
+        history: [BalanceHistoryPoint]
+    ) -> Data {
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime]
+
+        let accountMap = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0) })
+        var rows: [(Date, String)] = []
+        var recordedIDs: Set<UUID> = []
+
+        for point in history {
+            guard let account = accountMap[point.accountID] else { continue }
+            recordedIDs.insert(account.id)
+            let line = [
+                csvEscape(iso.string(from: point.timestamp)),
+                csvEscape(account.displayName),
+                csvEscape(account.category),
+                csvEscape(point.currency.uppercased()),
+                String(format: "%.4f", point.remaining)
+            ].joined(separator: ",")
+            rows.append((point.timestamp, line))
+        }
+
+        for account in accounts where !account.isSubscription && !recordedIDs.contains(account.id) {
+            guard let snap = snapshots[account.id], let remaining = snap.remaining else { continue }
+            let line = [
+                csvEscape(iso.string(from: snap.fetchedAt)),
+                csvEscape(account.displayName),
+                csvEscape(account.category),
+                csvEscape(snap.currency.uppercased()),
+                String(format: "%.4f", remaining)
+            ].joined(separator: ",")
+            rows.append((snap.fetchedAt, line))
+        }
+
+        rows.sort { $0.0 < $1.0 }
+        var lines = ["timestamp,provider,category,currency,remaining"]
+        lines.append(contentsOf: rows.map(\.1))
+        return Data((lines.joined(separator: "\n") + "\n").utf8)
+    }
+
+    private static func csvEscape(_ raw: String) -> String {
+        if raw.contains(",") || raw.contains("\"") || raw.contains("\n") {
+            return "\"\(raw.replacingOccurrences(of: "\"", with: "\"\""))\""
+        }
+        return raw
+    }
+
     public static func paceSummary(
         dailyBurnRate: Double?,
         daysRemaining: Int?,

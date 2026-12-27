@@ -92,4 +92,28 @@ struct SharedStoreTests {
         #expect(!resolved.path.contains("Group Containers"))
         #expect(resolved.path.hasSuffix("/Library/Application Support/CreditBar/creditbar-state.json"))
     }
+
+    @Test("Formats exact local reset times and exports valid balance history CSV")
+    func exactResetAndCSVExport() {
+        var cal = Calendar(identifier: .gregorian)
+        let utc = TimeZone(secondsFromGMT: 0)!
+        cal.timeZone = utc
+
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 27, hour: 10, minute: 0))!
+        let laterToday = cal.date(from: DateComponents(year: 2026, month: 12, day: 27, hour: 16, minute: 30))!
+        let tomorrow = cal.date(from: DateComponents(year: 2026, month: 12, day: 28, hour: 9, minute: 15))!
+        let nextWeek = cal.date(from: DateComponents(year: 2027, month: 1, day: 5, hour: 8, minute: 0))!
+
+        #expect(BalanceFormatter.exactResetTime(laterToday, now: now, calendar: cal, timeZone: utc) == "Today 16:30")
+        #expect(BalanceFormatter.exactResetTime(tomorrow, now: now, calendar: cal, timeZone: utc) == "Tomorrow 09:15")
+        #expect(BalanceFormatter.exactResetTime(nextWeek, now: now, calendar: cal, timeZone: utc) == "Jan 5 08:00")
+        #expect(BalanceFormatter.exactResetTime(now.addingTimeInterval(-60), now: now, calendar: cal, timeZone: utc) == nil)
+
+        let preset = PresetCatalog.loadBuiltInPresets().first { $0.id == "openuncensored" }!
+        let account = TrackedAccount.from(preset: preset, displayName: "OpenUncensored, Personal")
+        let point = BalanceHistoryPoint(accountID: account.id, remaining: 14.25, currency: "USD", timestamp: now)
+        let csv = String(decoding: BalanceFormatter.exportHistoryCSV(accounts: [account], snapshots: [:], history: [point]), as: UTF8.self)
+        #expect(csv.hasPrefix("timestamp,provider,category,currency,remaining\n"))
+        #expect(csv.contains("\"OpenUncensored, Personal\",Prepaid API,USD,14.2500"))
+    }
 }

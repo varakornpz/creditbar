@@ -120,10 +120,62 @@ final class CreditBarStore {
     }
 
     var attentionCount: Int {
-        accounts.filter { account in
+        subscriptionAttentionCount + apiCreditAttentionCount
+    }
+
+    var subscriptionAttentionCount: Int {
+        subscriptionAccounts.filter { account in
             guard account.isEnabled, let snap = snapshots[account.id] else { return false }
             return snap.status != .ok
         }.count
+    }
+
+    var apiCreditAttentionCount: Int {
+        apiCreditAccounts.filter { account in
+            guard account.isEnabled, let snap = snapshots[account.id] else { return false }
+            return snap.status != .ok
+        }.count
+    }
+
+    /// Soonest upcoming quota reset across enabled subscriptions.
+    var nextSubscriptionReset: (account: TrackedAccount, window: QuotaWindow, resetsAt: Date)? {
+        let now = Date()
+        var soonest: (TrackedAccount, QuotaWindow, Date)?
+        for account in subscriptionAccounts where account.isEnabled {
+            guard let snap = snapshots[account.id], let windows = snap.quotaWindows else { continue }
+            for window in account.visibleQuotaWindows(from: windows) {
+                guard let resetDate = window.resetsAt, resetDate > now else { continue }
+                if let current = soonest {
+                    if resetDate < current.2 {
+                        soonest = (account, window, resetDate)
+                    }
+                } else {
+                    soonest = (account, window, resetDate)
+                }
+            }
+        }
+        return soonest
+    }
+
+    /// Combined 7-day daily burn rate grouped by currency across enabled API credit wallets.
+    var totalDailyBurnByCurrency: [(currency: String, dailyRate: Double)] {
+        var totals: [String: Double] = [:]
+        for account in apiCreditAccounts where account.isEnabled {
+            guard let rate = dailyBurnRate(for: account.id), rate > 0.001 else { continue }
+            let currency = (snapshots[account.id]?.currency ?? account.defaultCurrency).uppercased()
+            totals[currency, default: 0] += rate
+        }
+        return totals
+            .map { ($0.key, $0.value) }
+            .sorted { lhs, rhs in
+                if lhs.0 == "USD" { return true }
+                if rhs.0 == "USD" { return false }
+                return lhs.1 > rhs.1
+            }
+    }
+
+    func dismissStatusBanner() {
+        statusBannerMessage = nil
     }
 
     /// The enabled subscription currently tightest on quota (lowest remaining %).
@@ -476,6 +528,28 @@ final class CreditBarStore {
         guard let index = accounts.firstIndex(where: { $0.id == accountID }) else { return }
         accounts[index].showBurnRate = show
         persistState()
+    }
+
+    func updateQuickThresholds(
+        accountID: UUID,
+        lowBalanceThreshold: Double?,
+        referenceBudget: Double? = nil,
+        updateReferenceBudget: Bool = false
+    ) {
+        guard let index = accounts.firstIndex(where: { $0.id == accountID }) else { return }
+        accounts[index].lowBalanceThreshold = lowBalanceThreshold
+        if updateReferenceBudget {
+            accounts[index].referenceBudget = referenceBudget
+        }
+        persistState()
+    }
+
+    func exportHistoryCSVData() -> Data {
+        BalanceFormatter.exportHistoryCSV(
+            accounts: accounts,
+            snapshots: snapshots,
+            history: history
+        )
     }
 
     func updatePreferences(_ update: (inout AppPreferences) -> Void) {
