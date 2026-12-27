@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 public enum SharedConstants {
     /// App Group used to share non-secret balance snapshots between the main macOS app and WidgetKit extension.
@@ -193,7 +194,8 @@ public final class SharedStore: @unchecked Sendable {
     }
 
     public static func resolveDefaultStateURL(fileManager: FileManager = .default) -> URL {
-        if let groupContainer = fileManager.containerURL(forSecurityApplicationGroupIdentifier: SharedConstants.appGroupID) {
+        if hasAppGroupEntitlement(SharedConstants.appGroupID),
+           let groupContainer = fileManager.containerURL(forSecurityApplicationGroupIdentifier: SharedConstants.appGroupID) {
             return groupContainer.appendingPathComponent(SharedConstants.stateFileName)
         }
         if let pw = getpwuid(getuid()), let homeDir = pw.pointee.pw_dir {
@@ -209,5 +211,24 @@ public final class SharedStore: @unchecked Sendable {
         return appSupport
             .appendingPathComponent("CreditBar", isDirectory: true)
             .appendingPathComponent(SharedConstants.stateFileName)
+    }
+
+    /// Verifies that the running binary actually carries the App Group entitlement before
+    /// attempting to read or write `~/Library/Group Containers/`. On macOS 15+, calling
+    /// `containerURL(forSecurityApplicationGroupIdentifier:)` returns a non-nil path even
+    /// for ad-hoc signed builds without the entitlement, whose writes then fail with EPERM.
+    public static func hasAppGroupEntitlement(_ groupID: String) -> Bool {
+        guard let task = SecTaskCreateFromSelf(nil),
+              let raw = SecTaskCopyValueForEntitlement(
+                task,
+                "com.apple.security.application-groups" as CFString,
+                nil
+              ) else {
+            return false
+        }
+        guard let groups = raw as? [String] else {
+            return false
+        }
+        return groups.contains(groupID)
     }
 }

@@ -84,4 +84,12 @@ struct SharedStoreTests {
         let pace = BalanceFormatter.paceSummary(dailyBurnRate: 0.26, daysRemaining: days, currency: "USD")
         #expect(pace == "-$0.26/d · ~32d")
     }
+
+    @Test("Resolves writable Application Support path when App Group entitlement is absent")
+    func defaultStateURLAvoidsUnentitledGroupContainer() {
+        #expect(SharedStore.hasAppGroupEntitlement(SharedConstants.appGroupID) == false)
+        let resolved = SharedStore.resolveDefaultStateURL()
+        #expect(!resolved.path.contains("Group Containers"))
+        #expect(resolved.path.hasSuffix("/Library/Application Support/CreditBar/creditbar-state.json"))
+    }
 }

@@ -47,6 +47,7 @@ final class CreditBarStore {
     private let liveFetcher: BalanceFetching
     private var demoSecretStore: InMemorySecretStore = InMemorySecretStore()
     private let demoFetcher: DemoBalanceFetcher = DemoBalanceFetcher()
+    private var stashedLiveState: SharedAppState?
     private var autoRefreshTask: Task<Void, Never>?
 
     private var activeSecretStore: SecretStoreProtocol {
@@ -316,8 +317,8 @@ final class CreditBarStore {
         apply(state: state)
     }
 
-    func persistState() {
-        let state = SharedAppState(
+    private func currentStateSnapshot() -> SharedAppState {
+        SharedAppState(
             accounts: accounts,
             snapshots: snapshots,
             history: history,
@@ -325,6 +326,10 @@ final class CreditBarStore {
             preferences: preferences,
             updatedAt: Date()
         )
+    }
+
+    func persistState() {
+        let state = currentStateSnapshot()
         do {
             if isDemoMode {
                 try sharedStore.saveDemoState(state)
@@ -339,6 +344,10 @@ final class CreditBarStore {
 
     /// Switches into a completely isolated Demo Mode without touching real accounts or Keychain keys.
     func enterDemoMode() {
+        guard !isDemoMode else { return }
+        let liveSnapshot = currentStateSnapshot()
+        stashedLiveState = liveSnapshot
+        try? sharedStore.saveState(liveSnapshot)
         isDemoMode = true
         resetDemoMode()
     }
@@ -360,7 +369,14 @@ final class CreditBarStore {
         sharedStore.clearDemoState()
         demoSecretStore = InMemorySecretStore()
         demoFetcher.seed(from: [:])
-        apply(state: sharedStore.loadState())
+        let persistedLive = sharedStore.loadState()
+        if !persistedLive.accounts.isEmpty || stashedLiveState == nil {
+            apply(state: persistedLive)
+        } else if let stashed = stashedLiveState {
+            apply(state: stashed)
+            persistState()
+        }
+        stashedLiveState = nil
         WidgetCenter.shared.reloadAllTimelines()
     }
 
