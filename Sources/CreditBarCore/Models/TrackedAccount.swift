@@ -250,6 +250,17 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         kind == .subscription
     }
 
+    /// Whether this account stores and loads credentials in macOS Keychain.
+    /// Local CLI/app subscriptions (e.g. Antigravity `agy`, Codex CLI `~/.codex/auth.json`)
+    /// read live credentials directly from their local tool without duplicating them in Keychain.
+    public var usesKeychainSecret: Bool {
+        if isSubscription {
+            if subscriptionProvider == .antigravity { return false }
+            if subscriptionAuthMode == .localApp { return false }
+        }
+        return true
+    }
+
     public var hostDisplay: String {
         if isSubscription {
             if let email = accountEmail?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty {

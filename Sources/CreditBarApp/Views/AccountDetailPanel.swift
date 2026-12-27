@@ -813,6 +813,7 @@ struct AccountDetailPanel: View {
             }
 
             HStack(spacing: 8) {
+                #if CREDITBAR_DEMO
                 if store.isDemoMode {
                     if account.isSubscription {
                         Button {
@@ -842,6 +843,17 @@ struct AccountDetailPanel: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
+                #else
+                if let docsString = (account.isSubscription ? account.subscriptionProvider?.docsURL : preset?.docsURL),
+                   let url = URL(string: docsString) {
+                    Link(destination: url) {
+                        Label(account.isSubscription ? "Usage & Plan" : "Top up / Docs", systemImage: "arrow.up.right.square")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                #endif
 
                 Spacer()
 

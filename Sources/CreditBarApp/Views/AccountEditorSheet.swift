@@ -1290,7 +1290,7 @@ struct AccountEditorSheet: View {
     private var currentDuplicateMatch: DuplicateAccountMatch? {
         guard existingAccount == nil else { return nil }
         let draft = buildDraftAccount()
-        return store.findDuplicate(for: draft, secret: resolvedSecretToSave())
+        return store.findDuplicate(for: draft, secret: resolvedSecretToSave(), checkStoredSecrets: false)
     }
 
     private var duplicateAlertTitle: String {

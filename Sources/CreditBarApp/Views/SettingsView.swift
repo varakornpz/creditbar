@@ -156,6 +156,7 @@ struct SettingsView: View {
             }
         }
 
+        #if CREDITBAR_DEMO
         settingsSection(title: "Demo & Preview") {
             SettingsCard {
                 SettingsRow {
@@ -190,6 +191,7 @@ struct SettingsView: View {
                 }
             }
         }
+        #endif
 
         settingsSection(title: "Storage & Security") {
             SettingsCard {

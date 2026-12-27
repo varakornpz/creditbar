@@ -3,8 +3,9 @@ set -euo pipefail
 
 # Builds a Release Universal (arm64 + x86_64) CreditBar.app and packages it into a compressed macOS .dmg.
 # Usage:
-#   ./scripts/package_dmg.sh                 # defaults to version in Info.plist
+#   ./scripts/package_dmg.sh                 # production build (no Demo Mode)
 #   ./scripts/package_dmg.sh 0.1.0           # explicit version tag
+#   ENABLE_DEMO=1 ./scripts/package_dmg.sh   # internal demo-enabled build (-D CREDITBAR_DEMO)
 #
 # Optional signing/notarization environment variables (for future Apple Developer ID builds):
 #   CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)"
@@ -19,6 +20,14 @@ VERSION="${VERSION#v}"
 SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
 ARCH_LIST="${BUILD_ARCHS:-arm64 x86_64}"
 EXTRA_SWIFT_FLAGS="${EXTRA_SWIFT_FLAGS:-}"
+ENABLE_DEMO="${ENABLE_DEMO:-0}"
+
+if [[ "$ENABLE_DEMO" == "1" || "$ENABLE_DEMO" == "true" ]]; then
+  DEMO_SUFFIX="-demo"
+  EXTRA_SWIFT_FLAGS="${EXTRA_SWIFT_FLAGS:+$EXTRA_SWIFT_FLAGS }-D CREDITBAR_DEMO"
+else
+  DEMO_SUFFIX=""
+fi
 
 DIST_DIR="$ROOT_DIR/dist"
 DERIVED_DIR="$ROOT_DIR/build/ReleaseDerivedData"
@@ -31,11 +40,11 @@ else
   ARCH_SUFFIX="$(echo "$ARCH_LIST" | tr ' ' '-')"
 fi
 
-DMG_NAME="CreditBar-${VERSION}-${ARCH_SUFFIX}.dmg"
+DMG_NAME="CreditBar-${VERSION}${DEMO_SUFFIX}-${ARCH_SUFFIX}.dmg"
 DMG_PATH="$DIST_DIR/$DMG_NAME"
 SHA_PATH="$DMG_PATH.sha256"
 
-echo "==> Building CreditBar v${VERSION} (${ARCH_LIST}, sign: ${SIGN_IDENTITY})"
+echo "==> Building CreditBar v${VERSION} (${ARCH_LIST}, sign: ${SIGN_IDENTITY}, demo: ${ENABLE_DEMO})"
 rm -rf "$DERIVED_DIR" "$STAGE_DIR"
 mkdir -p "$DIST_DIR" "$STAGE_DIR"
 

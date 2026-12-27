@@ -116,4 +116,19 @@ struct SharedStoreTests {
         #expect(csv.hasPrefix("timestamp,provider,category,currency,remaining\n"))
         #expect(csv.contains("\"OpenUncensored, Personal\",Prepaid API,USD,14.2500"))
     }
+
+    @Test("Skips Keychain storage for local CLI and Antigravity subscriptions while keeping Keychain for API keys and OAuth")
+    func usesKeychainSecretRules() {
+        let agy = TrackedAccount.subscription(provider: .antigravity, authMode: .localApp)
+        let localCodex = TrackedAccount.subscription(provider: .chatgpt, authMode: .localApp)
+        let oauthClaude = TrackedAccount.subscription(provider: .claude, authMode: .oauth)
+        let manualZAI = TrackedAccount.subscription(provider: .zai, authMode: .manualToken)
+        let apiCredit = TrackedAccount.from(preset: PresetCatalog.loadBuiltInPresets().first { $0.id == "openuncensored" }!)
+
+        #expect(agy.usesKeychainSecret == false)
+        #expect(localCodex.usesKeychainSecret == false)
+        #expect(oauthClaude.usesKeychainSecret == true)
+        #expect(manualZAI.usesKeychainSecret == true)
+        #expect(apiCredit.usesKeychainSecret == true)
+    }
 }

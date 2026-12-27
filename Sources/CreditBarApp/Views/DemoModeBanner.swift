@@ -1,3 +1,4 @@
+#if CREDITBAR_DEMO
 import SwiftUI
 
 /// Subtle, native macOS status strip shown while Demo Mode is active.
@@ -47,3 +48,4 @@ struct DemoModeBanner: View {
         }
     }
 }
+#endif

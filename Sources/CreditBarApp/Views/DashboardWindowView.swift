@@ -152,6 +152,7 @@ struct DashboardWindowView: View {
                     } label: {
                         Label("Export Presets JSON…", systemImage: "square.and.arrow.up")
                     }
+                    #if CREDITBAR_DEMO
                     Divider()
                     if store.isDemoMode {
                         Button {
@@ -171,6 +172,7 @@ struct DashboardWindowView: View {
                             Label("Enter Demo Mode", systemImage: "flask")
                         }
                     }
+                    #endif
                 } label: {
                     Label("More", systemImage: "ellipsis.circle")
                 }
@@ -364,9 +366,11 @@ struct DashboardWindowView: View {
 
     private var mainCanvas: some View {
         VStack(spacing: 0) {
+            #if CREDITBAR_DEMO
             if store.isDemoMode {
                 DemoModeBanner(compact: false)
             }
+            #endif
             if let message = store.statusBannerMessage, !message.isEmpty {
                 statusBannerStrip(message)
             }
@@ -954,10 +958,12 @@ struct DashboardWindowView: View {
                 }
                 .buttonStyle(.borderedProminent)
 
+                #if CREDITBAR_DEMO
                 Button("Try Demo Mode") {
                     store.enterDemoMode()
                 }
                 .buttonStyle(.bordered)
+                #endif
             }
             .padding(.top, 4)
         }

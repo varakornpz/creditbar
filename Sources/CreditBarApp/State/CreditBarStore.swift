@@ -24,7 +24,11 @@ final class CreditBarStore {
 
     var selectedAccountID: UUID?
     var showInspector: Bool = true
+    #if CREDITBAR_DEMO
     var isDemoMode: Bool = false
+    #else
+    var isDemoMode: Bool { false }
+    #endif
     var isRefreshingAll: Bool = false
     var refreshingAccountIDs: Set<UUID> = []
     var lastSyncDate: Date?
@@ -45,17 +49,27 @@ final class CreditBarStore {
     private let sharedStore: SharedStore
     private let liveSecretStore: SecretStoreProtocol
     private let liveFetcher: BalanceFetching
+    #if CREDITBAR_DEMO
     private var demoSecretStore: InMemorySecretStore = InMemorySecretStore()
     private let demoFetcher: DemoBalanceFetcher = DemoBalanceFetcher()
     private var stashedLiveState: SharedAppState?
+    #endif
     private var autoRefreshTask: Task<Void, Never>?
 
     private var activeSecretStore: SecretStoreProtocol {
+        #if CREDITBAR_DEMO
         isDemoMode ? demoSecretStore : liveSecretStore
+        #else
+        liveSecretStore
+        #endif
     }
 
     private var activeFetcher: BalanceFetching {
+        #if CREDITBAR_DEMO
         isDemoMode ? demoFetcher : liveFetcher
+        #else
+        liveFetcher
+        #endif
     }
 
     init(
@@ -299,10 +313,11 @@ final class CreditBarStore {
     /// One-click connect for an auto-detected local CLI/app subscription.
     /// Idempotent if the same local session is already tracked.
     func connectDetectedSubscription(_ detected: DetectedSubscription) {
+        #if CREDITBAR_DEMO
         if isDemoMode {
             exitDemoMode()
         }
-        let secret = detected.tokenBundle.encodedString()
+        #endif
         let draft = TrackedAccount.subscription(
             provider: detected.provider,
             displayName: detected.provider.displayName,
@@ -312,31 +327,45 @@ final class CreditBarStore {
             lowQuotaThresholdPercent: 15.0,
             sortOrder: (accounts.map(\.sortOrder).max() ?? -1) + 1
         )
-        if let match = findDuplicate(for: draft, secret: secret), match.severity == .exactAccount {
+        if let match = findDuplicate(for: draft, secret: "", checkStoredSecrets: false),
+           match.severity == .exactAccount {
             var updated = match.existing
             updated.subscriptionAuthMode = .localApp
             if let label = detected.accountLabel, !label.isEmpty {
                 updated.accountEmail = label
             }
-            upsertAccount(updated, apiKey: secret)
+            upsertAccount(updated, apiKey: "")
             return
         }
-        upsertAccount(draft, apiKey: secret)
+        upsertAccount(draft, apiKey: "")
     }
 
     /// Checks whether `candidate` matches an already-tracked account in the active session.
-    func findDuplicate(for candidate: TrackedAccount, secret: String) -> DuplicateAccountMatch? {
+    /// Pass `checkStoredSecrets: false` during live UI previews to avoid touching macOS Keychain on every keystroke.
+    func findDuplicate(
+        for candidate: TrackedAccount,
+        secret: String,
+        checkStoredSecrets: Bool = true
+    ) -> DuplicateAccountMatch? {
         TrackedAccount.findDuplicate(
             candidate: candidate,
             candidateSecret: secret,
             in: accounts,
-            secretProvider: { activeSecretStore.loadSecret(for: $0) }
+            secretProvider: { id in
+                guard checkStoredSecrets,
+                      let existing = accounts.first(where: { $0.id == id }),
+                      existing.usesKeychainSecret else {
+                    return nil
+                }
+                return activeSecretStore.loadSecret(for: id)
+            }
         )
     }
 
     // MARK: - Persistence & Session Mode
 
     private func loadInitialSession() {
+        #if CREDITBAR_DEMO
         if let demoState = sharedStore.loadDemoState() {
             isDemoMode = true
             demoSecretStore = DemoFixtures.makeInitialSecretStore(for: demoState.accounts)
@@ -346,6 +375,9 @@ final class CreditBarStore {
             isDemoMode = false
             apply(state: sharedStore.loadState())
         }
+        #else
+        apply(state: sharedStore.loadState())
+        #endif
     }
 
     private func apply(state: SharedAppState) {
@@ -365,7 +397,11 @@ final class CreditBarStore {
     }
 
     func loadPersistedState() {
+        #if CREDITBAR_DEMO
         let state = isDemoMode ? (sharedStore.loadDemoState() ?? DemoFixtures.makeInitialState()) : sharedStore.loadState()
+        #else
+        let state = sharedStore.loadState()
+        #endif
         apply(state: state)
     }
 
@@ -383,17 +419,22 @@ final class CreditBarStore {
     func persistState() {
         let state = currentStateSnapshot()
         do {
+            #if CREDITBAR_DEMO
             if isDemoMode {
                 try sharedStore.saveDemoState(state)
             } else {
                 try sharedStore.saveState(state)
             }
+            #else
+            try sharedStore.saveState(state)
+            #endif
             WidgetCenter.shared.reloadAllTimelines()
         } catch {
             statusBannerMessage = "Could not save state: \(error.localizedDescription)"
         }
     }
 
+    #if CREDITBAR_DEMO
     /// Switches into a completely isolated Demo Mode without touching real accounts or Keychain keys.
     func enterDemoMode() {
         guard !isDemoMode else { return }
@@ -449,16 +490,20 @@ final class CreditBarStore {
             await refreshAccount(id: accountID)
         }
     }
+    #endif
 
     // MARK: - Account CRUD
 
     func loadAPIKey(for accountID: UUID) -> String {
-        activeSecretStore.loadSecret(for: accountID) ?? ""
+        if let account = accounts.first(where: { $0.id == accountID }), !account.usesKeychainSecret {
+            return ""
+        }
+        return activeSecretStore.loadSecret(for: accountID) ?? ""
     }
 
     func upsertAccount(_ account: TrackedAccount, apiKey: String) {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedKey.isEmpty {
+        if account.usesKeychainSecret && !trimmedKey.isEmpty {
             do {
                 try activeSecretStore.saveSecret(trimmedKey, for: account.id)
             } catch {
@@ -484,10 +529,13 @@ final class CreditBarStore {
     }
 
     func deleteAccount(id: UUID) {
+        let removedAccount = accounts.first(where: { $0.id == id })
         accounts.removeAll { $0.id == id }
         snapshots.removeValue(forKey: id)
         history.removeAll { $0.accountID == id }
-        try? activeSecretStore.deleteSecret(for: id)
+        if removedAccount?.usesKeychainSecret ?? true {
+            try? activeSecretStore.deleteSecret(for: id)
+        }
         if selectedAccountID == id {
             selectedAccountID = sortedAccounts.first?.id
         }
@@ -616,7 +664,10 @@ final class CreditBarStore {
         let sessionIsDemo = isDemoMode
         let fetcher = activeFetcher
         let secretStore = activeSecretStore
-        let pairs: [(TrackedAccount, String)] = targets.map { ($0, secretStore.loadSecret(for: $0.id) ?? "") }
+        let pairs: [(TrackedAccount, String)] = targets.map { account in
+            let secret = account.usesKeychainSecret ? (secretStore.loadSecret(for: account.id) ?? "") : ""
+            return (account, secret)
+        }
 
         for account in targets {
             refreshingAccountIDs.insert(account.id)
@@ -661,7 +712,7 @@ final class CreditBarStore {
         refreshingAccountIDs.insert(id)
         defer { refreshingAccountIDs.remove(id) }
 
-        let key = activeSecretStore.loadSecret(for: id) ?? ""
+        let key = account.usesKeychainSecret ? (activeSecretStore.loadSecret(for: id) ?? "") : ""
         let previousStatus = snapshots[id]?.status
         let snap = await activeFetcher.fetchBalance(for: account, apiKey: key)
 

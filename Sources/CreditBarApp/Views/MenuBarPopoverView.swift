@@ -29,9 +29,11 @@ struct MenuBarPopoverView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            #if CREDITBAR_DEMO
             if store.isDemoMode {
                 DemoModeBanner(compact: true)
             }
+            #endif
             accountListSection
             Divider()
             footerSection
@@ -91,11 +93,13 @@ struct MenuBarPopoverView: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
 
+                    #if CREDITBAR_DEMO
                     Button("Try demo") {
                         store.enterDemoMode()
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    #endif
                 }
             }
             .padding(20)
@@ -267,6 +271,7 @@ struct MenuBarPopoverView: View {
                     )
             }
 
+            #if CREDITBAR_DEMO
             if !store.isDemoMode {
                 FooterActionButton(help: "Enter Demo Mode") {
                     store.enterDemoMode()
@@ -275,6 +280,7 @@ struct MenuBarPopoverView: View {
                         .font(.caption)
                 }
             }
+            #endif
 
             FooterActionButton(help: "Settings (⌘,)") {
                 openSettingsWindow()

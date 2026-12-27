@@ -338,7 +338,12 @@ struct BalanceTimelineProvider: TimelineProvider {
     }
 
     private func loadEntry() -> BalanceWidgetEntry {
+        #if CREDITBAR_DEMO
         let (state, isDemo) = SharedStore().loadEffectiveState()
+        #else
+        let state = SharedStore().loadState()
+        let isDemo = false
+        #endif
         let enabledAccounts = state.accounts
             .filter(\.isEnabled)
             .sorted {
