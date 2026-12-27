@@ -473,7 +473,11 @@ struct AccountDetailPanel: View {
     }
 
     private func rawResponseBlock(_ raw: String) -> some View {
-        DisclosureGroup("Last JSON Response", isExpanded: $showingRawJSON) {
+        FullRowDisclosure(
+            title: "Last JSON Response",
+            cardStyle: false,
+            isExpanded: $showingRawJSON
+        ) {
             ScrollView([.horizontal, .vertical]) {
                 Text(raw)
                     .font(.system(size: 11, design: .monospaced))
@@ -485,9 +489,7 @@ struct AccountDetailPanel: View {
             .cleanScrollIndicators()
             .frame(maxHeight: 160)
             .hairlineSurface(cornerRadius: 8)
-            .padding(.top, 4)
         }
-        .font(.caption.weight(.medium))
     }
 
     private var actionsBlock: some View {

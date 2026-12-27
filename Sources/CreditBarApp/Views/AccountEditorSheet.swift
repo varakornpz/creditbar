@@ -1037,8 +1037,22 @@ struct AccountEditorSheet: View {
         .hairlineSurface(cornerRadius: 10)
     }
 
+    private var collapsedEndpointSummary: String? {
+        let trimmed = endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let host = URL(string: trimmed)?.host, !host.isEmpty {
+            return "\(method.rawValue) · \(host)"
+        }
+        return "\(method.rawValue) · \(trimmed)"
+    }
+
     private var advancedEndpointSection: some View {
-        DisclosureGroup("Endpoint & JSONPath Mapping", isExpanded: $showAdvancedConfig) {
+        FullRowDisclosure(
+            title: "Endpoint & JSONPath Mapping",
+            collapsedSummary: collapsedEndpointSummary,
+            cardStyle: true,
+            isExpanded: $showAdvancedConfig
+        ) {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
                 GridRow {
                     Text("Endpoint URL")
@@ -1131,11 +1145,7 @@ struct AccountEditorSheet: View {
                     }
                 }
             }
-            .padding(.top, 9)
         }
-        .font(.caption.weight(.semibold))
-        .padding(13)
-        .hairlineSurface(cornerRadius: 10)
     }
 
     // MARK: - Live Tester

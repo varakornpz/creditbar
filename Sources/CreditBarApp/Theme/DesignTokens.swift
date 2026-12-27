@@ -254,3 +254,93 @@ struct HoverUtilityButton<Label: View>: View {
         .help(helpText ?? "")
     }
 }
+
+/// Full-row clickable disclosure section replacing SwiftUI's macOS `DisclosureGroup`,
+/// whose default hit target is restricted to the tiny chevron triangle.
+struct FullRowDisclosure<Content: View>: View {
+    let title: String
+    var collapsedSummary: String? = nil
+    var cardStyle: Bool = true
+    @Binding var isExpanded: Bool
+    @ViewBuilder let content: () -> Content
+
+    @State private var isHovered = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(isHovered ? .primary : .secondary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .frame(width: 12, height: 12)
+
+                    Text(title)
+                        .font(.caption.weight(cardStyle ? .semibold : .medium))
+                        .foregroundStyle(.primary)
+
+                    Spacer(minLength: 8)
+
+                    if !isExpanded, let collapsedSummary, !collapsedSummary.isEmpty {
+                        Text(collapsedSummary)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                .padding(.horizontal, cardStyle ? 13 : 6)
+                .padding(.vertical, cardStyle ? 11 : 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    Group {
+                        if cardStyle {
+                            Color.primary.opacity(isHovered ? 0.035 : 0)
+                        } else {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color.primary.opacity(isHovered ? 0.06 : 0))
+                        }
+                    }
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { isHovered = $0 }
+
+            if isExpanded {
+                if cardStyle {
+                    Divider()
+                        .opacity(0.55)
+                        .padding(.horizontal, 13)
+                    content()
+                        .padding(.horizontal, 13)
+                        .padding(.top, 10)
+                        .padding(.bottom, 13)
+                } else {
+                    content()
+                        .padding(.top, 6)
+                }
+            }
+        }
+        .modifier(OptionalDisclosureCardModifier(enabled: cardStyle))
+    }
+}
+
+private struct OptionalDisclosureCardModifier: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .hairlineSurface(cornerRadius: 10)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        } else {
+            content
+        }
+    }
+}
