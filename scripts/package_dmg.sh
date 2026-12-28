@@ -85,16 +85,129 @@ echo "==> Staging DMG contents"
 cp -R "$APP_PATH" "$STAGE_DIR/$APP_NAME"
 ln -s /Applications "$STAGE_DIR/Applications"
 
-rm -f "$DMG_PATH" "$SHA_PATH"
+BG_WORK_DIR="$ROOT_DIR/build/dmg-bg"
+rm -rf "$BG_WORK_DIR"
+mkdir -p "$STAGE_DIR/.background" "$BG_WORK_DIR"
 
-echo "==> Creating compressed UDZO disk image: $DMG_NAME"
+echo "==> Generating Retina DMG background (Hairline Drop-Zone)"
+swift "$ROOT_DIR/scripts/generate_dmg_background.swift" "$BG_WORK_DIR"
+BG_FILE_NAME="background.tiff"
+if command -v tiffutil >/dev/null 2>&1; then
+  tiffutil -cathidpicheck \
+    "$BG_WORK_DIR/background@1x.png" \
+    "$BG_WORK_DIR/background@2x.png" \
+    -out "$STAGE_DIR/.background/$BG_FILE_NAME" >/dev/null
+else
+  BG_FILE_NAME="background.png"
+  cp "$BG_WORK_DIR/background@2x.png" "$STAGE_DIR/.background/$BG_FILE_NAME"
+fi
+
+APP_ICON_SRC="$ROOT_DIR/Sources/CreditBarApp/Resources/AppIcon.icns"
+
+rm -f "$DMG_PATH" "$SHA_PATH"
+RW_DMG="$ROOT_DIR/build/CreditBar-rw.dmg"
+rm -f "$RW_DMG"
+
+echo "==> Creating temporary read-write disk image for Finder styling"
 hdiutil create \
   -volname "CreditBar" \
   -srcfolder "$STAGE_DIR" \
+  -fs HFS+ \
+  -fsargs "-c c=64,a=16,e=16" \
+  -format UDRW \
   -ov \
+  "$RW_DMG" >/dev/null
+
+# Ensure ample free space for Finder .DS_Store metadata before attaching
+hdiutil resize -size 120m "$RW_DMG" >/dev/null || true
+
+# Attach natively under /Volumes/ so Finder exposes `disk "<volname>"` cleanly for AppleScript
+ATTACH_OUTPUT="$(hdiutil attach -readwrite -noverify -noautoopen "$RW_DMG")"
+MOUNT_DEV="$(echo "$ATTACH_OUTPUT" | awk '/\/dev\/disk/ {print $1; exit}')"
+MOUNT_POINT="$(echo "$ATTACH_OUTPUT" | awk -F'\t' '/\/Volumes\// {print $NF; exit}')"
+VOL_NAME="$(basename "$MOUNT_POINT")"
+
+# Cleanup trap so interrupted builds never leave a stale mounted volume behind
+cleanup_dmg_mount() {
+  if [[ -n "${MOUNT_DEV:-}" ]] && [[ -n "${MOUNT_POINT:-}" ]] && mount | grep -q "$MOUNT_POINT"; then
+    hdiutil detach "$MOUNT_DEV" -quiet 2>/dev/null || hdiutil detach "$MOUNT_DEV" -force -quiet 2>/dev/null || true
+  fi
+  rm -rf "$BG_WORK_DIR" "$RW_DMG"
+}
+trap cleanup_dmg_mount EXIT
+
+# Hide .background directory cleanly on HFS+
+SETFILE_BIN="$(xcrun -find SetFile 2>/dev/null || command -v SetFile || true)"
+if [[ -n "$SETFILE_BIN" && -d "$MOUNT_POINT/.background" ]]; then
+  "$SETFILE_BIN" -a V "$MOUNT_POINT/.background" || true
+fi
+
+# Style the Finder DMG window (600x380 canvas, Hairline Drop-Zone background, centered 116px icons)
+if [[ "${SKIP_DMG_FINDER_STYLE:-0}" != "1" ]] && command -v osascript >/dev/null 2>&1; then
+  echo "==> Configuring Finder DMG window layout (volume: $VOL_NAME)"
+  if ! osascript <<APPLESCRIPT
+tell application "Finder"
+  tell disk "$VOL_NAME"
+    open
+    delay 1
+    set current view of container window to icon view
+    set toolbar visible of container window to false
+    set statusbar visible of container window to false
+    try
+      set pathbar visible of container window to false
+    end try
+    try
+      set sidebar width of container window to 0
+    end try
+    set the bounds of container window to {160, 140, 760, 548}
+    set viewOptions to the icon view options of container window
+    set arrangement of viewOptions to not arranged
+    set icon size of viewOptions to 116
+    set text size of viewOptions to 12
+    set label position of viewOptions to bottom
+    set background picture of viewOptions to file ".background:$BG_FILE_NAME"
+    set position of item "$APP_NAME" of container window to {168, 184}
+    set position of item "Applications" of container window to {432, 184}
+    update without registering applications
+    delay 1.5
+    close
+    open
+    delay 1
+    close
+  end tell
+end tell
+APPLESCRIPT
+  then
+    echo "Warning: Finder AppleScript styling skipped (headless environment or Automation permission not granted)." >&2
+  fi
+fi
+
+# Bind custom A9 volume icon after Finder finishes closing the window
+if [[ -f "$APP_ICON_SRC" ]]; then
+  cp "$APP_ICON_SRC" "$MOUNT_POINT/.VolumeIcon.icns"
+  if [[ -n "$SETFILE_BIN" ]]; then
+    "$SETFILE_BIN" -a C "$MOUNT_POINT" || true
+  fi
+fi
+
+# Flush .DS_Store before detaching
+chmod -Rf go-w "$MOUNT_POINT" 2>/dev/null || true
+sync
+sleep 1
+
+echo "==> Detaching temporary volume and compressing UDZO disk image: $DMG_NAME"
+hdiutil detach "$MOUNT_DEV" -quiet || { sleep 2; hdiutil detach "$MOUNT_DEV" -force -quiet; }
+MOUNT_DEV=""
+
+hdiutil convert "$RW_DMG" \
   -format UDZO \
   -imagekey zlib-level=9 \
-  "$DMG_PATH"
+  -ov \
+  -o "$DMG_PATH" >/dev/null
+
+rm -f "$RW_DMG"
+rm -rf "$BG_WORK_DIR"
+trap - EXIT
 
 if [[ "$SIGN_IDENTITY" != "-" ]]; then
   echo "==> Signing DMG with Developer ID"
