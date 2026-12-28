@@ -30,6 +30,36 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 }
 
+/// UI state for CreditBar's native software update checker and DMG downloader.
+enum AppUpdateState: Equatable {
+    case idle
+    case checking
+    case upToDate(checkedAt: Date)
+    case available(UpdateReleaseInfo)
+    case downloading(UpdateReleaseInfo)
+    case downloaded(UpdateReleaseInfo, fileURL: URL)
+    case unsupportedOS(UpdateReleaseInfo, requiredOS: String)
+    case error(String)
+
+    var availableRelease: UpdateReleaseInfo? {
+        switch self {
+        case .available(let release), .downloading(let release), .downloaded(let release, _):
+            return release
+        default:
+            return nil
+        }
+    }
+
+    var isBusy: Bool {
+        switch self {
+        case .checking, .downloading:
+            return true
+        default:
+            return false
+        }
+    }
+}
+
 /// Top-level navigation selection in the 2-column Master–Detail Dashboard.
 enum DashboardDestination: Hashable {
     case overview
@@ -125,15 +155,46 @@ final class CreditBarStore {
     /// Subscriptions locally detected from Codex CLI, Claude Code, Cursor, or GitHub Copilot on this Mac.
     var detectedLocalSubscriptions: [DetectedSubscription] = []
 
+    /// Native software update checker state.
+    var updateState: AppUpdateState = .idle
+    var dismissedUpdateBannerVersion: String?
+
+    var currentAppVersion: AppVersion {
+        AppVersion.currentAppVersion()
+    }
+
+    var currentAppVersionLabel: String {
+        "v\(currentAppVersion.description)"
+    }
+
+    var currentAppBuildNumber: String {
+        AppVersion.currentBuildNumber()
+    }
+
+    /// Active update release that should appear in Dashboard / Popover banners
+    /// (respecting "Skip This Version" and session-level "Later" dismissal).
+    var visibleAvailableUpdate: UpdateReleaseInfo? {
+        guard let release = updateState.availableRelease else { return nil }
+        if preferences.skippedUpdateVersion == release.version {
+            return nil
+        }
+        if dismissedUpdateBannerVersion == release.version {
+            return nil
+        }
+        return release
+    }
+
     private let sharedStore: SharedStore
     private let liveSecretStore: SecretStoreProtocol
     private var liveFetcher: BalanceFetching
+    private let updateChecker: UpdateChecking
     #if CREDITBAR_DEMO
     private var demoSecretStore: InMemorySecretStore = InMemorySecretStore()
     private let demoFetcher: DemoBalanceFetcher = DemoBalanceFetcher()
     private var stashedLiveState: SharedAppState?
     #endif
     private var autoRefreshTask: Task<Void, Never>?
+    private var autoUpdateTask: Task<Void, Never>?
     private var wakeObserver: NSObjectProtocol?
 
     private var activeSecretStore: SecretStoreProtocol {
@@ -155,10 +216,12 @@ final class CreditBarStore {
     init(
         sharedStore: SharedStore = SharedStore(),
         secretStore: SecretStoreProtocol = KeychainSecretStore(),
-        fetcher: BalanceFetching? = nil
+        fetcher: BalanceFetching? = nil,
+        updateChecker: UpdateChecking = UpdateChecker()
     ) {
         self.sharedStore = sharedStore
         self.liveSecretStore = secretStore
+        self.updateChecker = updateChecker
         self.liveFetcher = fetcher ?? BalanceFetcher()
         if fetcher == nil {
             self.liveFetcher = BalanceFetcher(
@@ -183,6 +246,7 @@ final class CreditBarStore {
         scanLocalSubscriptions()
         observeSystemWake()
         startAutoRefreshLoop(refreshImmediately: true, initialSettleSeconds: 0.5)
+        startAutoUpdateLoop()
     }
 
     // MARK: - Derived Collections
@@ -648,6 +712,8 @@ final class CreditBarStore {
     func exitDemoMode() {
         guard isDemoMode else { return }
         isDemoMode = false
+        updateState = .idle
+        dismissedUpdateBannerVersion = nil
         sharedStore.clearDemoState()
         demoSecretStore = InMemorySecretStore()
         demoFetcher.seed(from: [:])
@@ -917,6 +983,7 @@ final class CreditBarStore {
 
     func updatePreferences(_ update: (inout AppPreferences) -> Void) {
         let previousInterval = preferences.refreshIntervalMinutes
+        let previousAutoUpdates = preferences.automaticallyChecksForUpdates
         update(&preferences)
         applyThemePreference()
         applyDockIconPreference()
@@ -925,6 +992,9 @@ final class CreditBarStore {
             // Re-evaluate staleness immediately: if last sync was 13m ago and interval became 5m,
             // nextAutoRefreshDelay returns 0 and refreshes right away.
             startAutoRefreshLoop(refreshImmediately: false, initialSettleSeconds: 0)
+        }
+        if preferences.automaticallyChecksForUpdates != previousAutoUpdates {
+            startAutoUpdateLoop()
         }
     }
 
@@ -1300,5 +1370,169 @@ final class CreditBarStore {
             )
             try? await center.add(request)
         }
+    }
+
+    // MARK: - Software Updates (Hybrid Native Checker + Verified DMG Downloader)
+
+    private func startAutoUpdateLoop() {
+        autoUpdateTask?.cancel()
+        guard preferences.automaticallyChecksForUpdates else { return }
+
+        autoUpdateTask = Task { [weak self] in
+            // Wait 8 seconds after launch so startup stays instant and quiet.
+            try? await Task.sleep(for: .seconds(8))
+            while !Task.isCancelled {
+                guard let self else { break }
+                if !self.isDemoMode && self.preferences.automaticallyChecksForUpdates {
+                    if UpdateChecker.shouldAutoCheck(
+                        lastCheckedAt: self.preferences.lastUpdateCheckAt,
+                        intervalHours: 24.0
+                    ) {
+                        await self.checkForUpdates(userInitiated: false)
+                    }
+                }
+                // Re-check once every 6 hours; `shouldAutoCheck` enforces the 24h throttle.
+                try? await Task.sleep(for: .seconds(6 * 3600))
+            }
+        }
+    }
+
+    func checkForUpdates(userInitiated: Bool) async {
+        guard !updateState.isBusy else { return }
+
+        if userInitiated {
+            dismissedUpdateBannerVersion = nil
+            updateState = .checking
+        }
+
+        #if CREDITBAR_DEMO
+        if isDemoMode {
+            guard userInitiated else { return }
+            try? await Task.sleep(for: .milliseconds(350))
+            let nextMinor = AppVersion(
+                major: currentAppVersion.major,
+                minor: currentAppVersion.minor + 1,
+                patch: 0
+            )
+            let sampleRelease = UpdateReleaseInfo(
+                version: nextMinor.description,
+                build: "\(max((Int(currentAppBuildNumber) ?? 1) + 1, 2))",
+                downloadURL: URL(string: "https://github.com/varakornpz/creditbar/releases")!,
+                releasePageURL: URL(string: "https://github.com/varakornpz/creditbar/releases")!,
+                sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                releaseNotes: """
+                - Improved Menu Bar pill contrast on dynamic wallpapers
+                - Added OpenAI & Claude Organization Admin Cost trackers
+                - Fixed Keychain vault concurrency during background refreshes
+                """,
+                minimumMacOS: "14.0",
+                publishedAt: Date(),
+                isPrerelease: false
+            )
+            updateState = .available(sampleRelease)
+            return
+        }
+        #endif
+
+        let etagToSend = userInitiated ? nil : preferences.lastUpdateETag
+        let outcome = await updateChecker.checkForUpdates(
+            currentVersion: currentAppVersion,
+            currentOSVersion: AppVersion.currentOSVersion,
+            etag: etagToSend,
+            includePrereleases: false
+        )
+
+        let now = Date()
+        switch outcome {
+        case .updateAvailable(let release, let newETag):
+            preferences.lastUpdateCheckAt = now
+            if let newETag { preferences.lastUpdateETag = newETag }
+            if userInitiated && preferences.skippedUpdateVersion == release.version {
+                preferences.skippedUpdateVersion = nil
+            }
+            updateState = .available(release)
+            persistState()
+
+        case .upToDate(_, _, let newETag):
+            preferences.lastUpdateCheckAt = now
+            if let newETag { preferences.lastUpdateETag = newETag }
+            if userInitiated {
+                updateState = .upToDate(checkedAt: now)
+            } else if case .available = updateState {
+                updateState = .idle
+            }
+            persistState()
+
+        case .notModified(let newETag):
+            preferences.lastUpdateCheckAt = now
+            if let newETag { preferences.lastUpdateETag = newETag }
+            if userInitiated {
+                updateState = .upToDate(checkedAt: now)
+            }
+            persistState()
+
+        case .unsupportedOS(let release, let requiredOS, let newETag):
+            preferences.lastUpdateCheckAt = now
+            if let newETag { preferences.lastUpdateETag = newETag }
+            if userInitiated {
+                updateState = .unsupportedOS(release, requiredOS: requiredOS.description)
+            }
+            persistState()
+
+        case .failed(let message):
+            if userInitiated {
+                updateState = .error(message)
+            }
+        }
+    }
+
+    func downloadAndOpenUpdate(_ release: UpdateReleaseInfo) async {
+        guard !updateState.isBusy else { return }
+
+        #if CREDITBAR_DEMO
+        if isDemoMode {
+            statusBannerMessage = "Demo mode — live DMG download is disabled."
+            return
+        }
+        #endif
+
+        // If the release URL is a webpage (not a direct .dmg download), open it in the browser cleanly.
+        guard release.downloadURL.pathExtension.lowercased() == "dmg" else {
+            NSWorkspace.shared.open(release.downloadURL)
+            return
+        }
+
+        updateState = .downloading(release)
+        do {
+            let fileURL = try await updateChecker.downloadAndVerifyUpdate(release, destinationDirectory: nil)
+            updateState = .downloaded(release, fileURL: fileURL)
+            NSWorkspace.shared.open(fileURL)
+        } catch {
+            updateState = .error(error.localizedDescription)
+        }
+    }
+
+    func openDownloadedUpdate(_ fileURL: URL) {
+        NSWorkspace.shared.open(fileURL)
+    }
+
+    func revealDownloadedUpdate(_ fileURL: URL) {
+        NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+    }
+
+    func skipUpdateVersion(_ version: String) {
+        preferences.skippedUpdateVersion = version
+        dismissedUpdateBannerVersion = version
+        persistState()
+    }
+
+    func clearSkippedUpdateVersion() {
+        preferences.skippedUpdateVersion = nil
+        dismissedUpdateBannerVersion = nil
+        persistState()
+    }
+
+    func dismissUpdateBannerForSession(_ version: String) {
+        dismissedUpdateBannerVersion = version
     }
 }

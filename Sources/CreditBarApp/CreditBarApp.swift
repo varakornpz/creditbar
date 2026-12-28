@@ -406,6 +406,14 @@ struct CreditBarApp: App {
         }
         .defaultSize(width: 1040, height: 680)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") {
+                    store.selectedSettingsTab = .general
+                    WindowLauncher.openSettings(using: openWindow)
+                    Task { await store.checkForUpdates(userInitiated: true) }
+                }
+                .disabled(store.updateState.isBusy)
+            }
             CommandGroup(replacing: .newItem) {
                 Button("Add Provider…") {
                     if store.isAddProviderWindowOpen && (store.standaloneEditorAccount == nil || store.isAddProviderSigningIn) {
@@ -517,6 +525,10 @@ struct CreditBarApp: App {
                 store.selectedSettingsTab = tab
             }
             WindowLauncher.openSettings(using: openWindow)
+        case "updates":
+            store.selectedSettingsTab = .general
+            WindowLauncher.openSettings(using: openWindow)
+            Task { await store.checkForUpdates(userInitiated: true) }
         case "unlock":
             WindowLauncher.openDashboard(using: openWindow)
             Task { await store.unlockKeychainAndRefresh() }

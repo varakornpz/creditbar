@@ -16,6 +16,7 @@ cd "$ROOT_DIR"
 
 VERSION="${1:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Sources/CreditBarApp/Resources/Info.plist)}"
 VERSION="${VERSION#v}"
+BUILD_NUMBER="${BUILD_NUMBER:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Sources/CreditBarApp/Resources/Info.plist)}"
 
 SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
 ARCH_LIST="${BUILD_ARCHS:-arm64 x86_64}"
@@ -44,7 +45,7 @@ DMG_NAME="CreditBar-${VERSION}${DEMO_SUFFIX}-${ARCH_SUFFIX}.dmg"
 DMG_PATH="$DIST_DIR/$DMG_NAME"
 SHA_PATH="$DMG_PATH.sha256"
 
-echo "==> Building CreditBar v${VERSION} (${ARCH_LIST}, sign: ${SIGN_IDENTITY}, demo: ${ENABLE_DEMO})"
+echo "==> Building CreditBar v${VERSION} (build ${BUILD_NUMBER}, ${ARCH_LIST}, sign: ${SIGN_IDENTITY}, demo: ${ENABLE_DEMO})"
 rm -rf "$DERIVED_DIR" "$STAGE_DIR"
 mkdir -p "$DIST_DIR" "$STAGE_DIR"
 
@@ -57,6 +58,7 @@ BUILD_ARGS=(
   ONLY_ACTIVE_ARCH=NO
   CODE_SIGN_IDENTITY="$SIGN_IDENTITY"
   MARKETING_VERSION="$VERSION"
+  CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
 )
 
 if [[ "$SIGN_IDENTITY" != "-" ]]; then
@@ -107,10 +109,51 @@ fi
 
 echo "==> Computing SHA-256 checksum"
 (cd "$DIST_DIR" && shasum -a 256 "$DMG_NAME" > "$(basename "$SHA_PATH")")
+SHA_HEX="$(awk '{print $1}' "$SHA_PATH")"
+
+MANIFEST_PATH="$DIST_DIR/latest.json"
+if [[ -z "$DEMO_SUFFIX" ]]; then
+  echo "==> Writing update manifest: latest.json"
+  GITHUB_REPO="${GITHUB_REPOSITORY:-varakornpz/creditbar}"
+  DEFAULT_DOWNLOAD_URL="https://github.com/${GITHUB_REPO}/releases/download/v${VERSION}/${DMG_NAME}"
+  DEFAULT_PAGE_URL="https://github.com/${GITHUB_REPO}/releases/tag/v${VERSION}"
+  DOWNLOAD_URL="${RELEASE_DOWNLOAD_URL:-$DEFAULT_DOWNLOAD_URL}"
+  PAGE_URL="${RELEASE_PAGE_URL:-$DEFAULT_PAGE_URL}"
+  PUBLISHED_AT="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+  IS_PRERELEASE="false"
+  if [[ "$VERSION" == *"-"* ]]; then
+    IS_PRERELEASE="true"
+  fi
+  python3 - "$MANIFEST_PATH" "$VERSION" "$BUILD_NUMBER" "$DOWNLOAD_URL" "$PAGE_URL" "$SHA_HEX" "$PUBLISHED_AT" "$IS_PRERELEASE" "${RELEASE_NOTES_FILE:-}" <<'PY'
+import json, sys
+from pathlib import Path
+
+out_path, version, build, download_url, page_url, sha256, published_at, prerelease_str, notes_file = sys.argv[1:10]
+notes = ""
+if notes_file and Path(notes_file).is_file():
+    notes = Path(notes_file).read_text(encoding="utf-8").strip()
+
+manifest = {
+    "version": version,
+    "build": build,
+    "min_macos": "14.0",
+    "download_url": download_url,
+    "release_page_url": page_url,
+    "sha256": sha256,
+    "release_notes": notes,
+    "published_at": published_at,
+    "prerelease": prerelease_str.lower() == "true",
+}
+Path(out_path).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+PY
+fi
 
 rm -rf "$STAGE_DIR"
 
 echo ""
 echo "Done:"
-echo "  DMG:    $DMG_PATH"
-echo "  SHA256: $(cat "$SHA_PATH")"
+echo "  DMG:      $DMG_PATH"
+echo "  SHA256:   $(cat "$SHA_PATH")"
+if [[ -z "$DEMO_SUFFIX" ]]; then
+  echo "  Manifest: $MANIFEST_PATH"
+fi

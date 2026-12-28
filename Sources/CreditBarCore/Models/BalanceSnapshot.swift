@@ -465,6 +465,12 @@ public struct AppPreferences: Codable, Hashable, Sendable {
     public var popoverDensity: PopoverDensity
     public var gaugeColorStyle: GaugeColorStyle
 
+    // Software Updates
+    public var automaticallyChecksForUpdates: Bool
+    public var skippedUpdateVersion: String?
+    public var lastUpdateCheckAt: Date?
+    public var lastUpdateETag: String?
+
     public init(
         refreshIntervalMinutes: Int = 15,
         menuBarDisplayMode: MenuBarDisplayMode = .pinnedAccount,
@@ -481,7 +487,11 @@ public struct AppPreferences: Codable, Hashable, Sendable {
         showProgressBars: Bool = true,
         theme: AppThemePreference = .system,
         popoverDensity: PopoverDensity = .comfortable,
-        gaugeColorStyle: GaugeColorStyle = .monochrome
+        gaugeColorStyle: GaugeColorStyle = .monochrome,
+        automaticallyChecksForUpdates: Bool = true,
+        skippedUpdateVersion: String? = nil,
+        lastUpdateCheckAt: Date? = nil,
+        lastUpdateETag: String? = nil
     ) {
         self.refreshIntervalMinutes = refreshIntervalMinutes
         self.menuBarDisplayMode = menuBarDisplayMode
@@ -499,6 +509,10 @@ public struct AppPreferences: Codable, Hashable, Sendable {
         self.theme = theme
         self.popoverDensity = popoverDensity
         self.gaugeColorStyle = gaugeColorStyle
+        self.automaticallyChecksForUpdates = automaticallyChecksForUpdates
+        self.skippedUpdateVersion = skippedUpdateVersion
+        self.lastUpdateCheckAt = lastUpdateCheckAt
+        self.lastUpdateETag = lastUpdateETag
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -506,6 +520,7 @@ public struct AppPreferences: Codable, Hashable, Sendable {
         case quotaMetricStyle, showResetCountdown, showPlanBadge, showAccountEmail
         case showExtraSpend, showBurnRate, showProgressBars
         case theme, popoverDensity, gaugeColorStyle
+        case automaticallyChecksForUpdates, skippedUpdateVersion, lastUpdateCheckAt, lastUpdateETag
     }
 
     public init(from decoder: Decoder) throws {
@@ -526,6 +541,10 @@ public struct AppPreferences: Codable, Hashable, Sendable {
         theme = try c.decodeIfPresent(AppThemePreference.self, forKey: .theme) ?? .system
         popoverDensity = try c.decodeIfPresent(PopoverDensity.self, forKey: .popoverDensity) ?? .comfortable
         gaugeColorStyle = try c.decodeIfPresent(GaugeColorStyle.self, forKey: .gaugeColorStyle) ?? .monochrome
+        automaticallyChecksForUpdates = try c.decodeIfPresent(Bool.self, forKey: .automaticallyChecksForUpdates) ?? true
+        skippedUpdateVersion = try c.decodeIfPresent(String.self, forKey: .skippedUpdateVersion)
+        lastUpdateCheckAt = try c.decodeIfPresent(Date.self, forKey: .lastUpdateCheckAt)
+        lastUpdateETag = try c.decodeIfPresent(String.self, forKey: .lastUpdateETag)
     }
 }
 

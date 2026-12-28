@@ -475,6 +475,118 @@ struct ActiveEditorResumeBanner: View {
     }
 }
 
+/// Calm, non-intrusive update banner displayed in Dashboard and Menu Bar Popover when a newer
+/// version of CreditBar is available (respects "Skip This Version" and session dismissal).
+struct UpdateAvailableBanner: View {
+    let release: UpdateReleaseInfo
+    var compact: Bool = false
+    var isDownloading: Bool = false
+    var downloadedFileURL: URL? = nil
+    let onPrimaryAction: () -> Void
+    var onOpenNotes: (() -> Void)? = nil
+    var onSkip: (() -> Void)? = nil
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 9) {
+            ZStack {
+                if isDownloading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.75)
+                } else {
+                    Image(systemName: downloadedFileURL != nil ? "checkmark.circle.fill" : "arrow.down.circle.fill")
+                        .font(.system(size: compact ? 13 : 14, weight: .medium))
+                        .foregroundStyle(downloadedFileURL != nil ? CreditBarTheme.healthy : Color.accentColor)
+                }
+            }
+            .frame(width: 16, height: 16)
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(
+                    downloadedFileURL != nil
+                        ? "CreditBar \(release.displayTag) ready to install"
+                        : (compact ? "CreditBar \(release.displayTag) available" : "CreditBar \(release.displayTag) is available")
+                )
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+
+                if !compact {
+                    if isDownloading {
+                        Text(release.sha256 != nil ? "Downloading DMG and verifying SHA-256 checksum…" : "Downloading universal DMG…")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else if downloadedFileURL != nil {
+                        Text("Verified DMG opened — drag CreditBar into Applications to finish updating.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else if let summary = release.shortSummaryLine {
+                        Text(summary)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else {
+                        Text("Download the universal DMG to update.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+
+            Spacer(minLength: 6)
+
+            HStack(spacing: 6) {
+                if !compact, let onOpenNotes, !isDownloading {
+                    Button("Notes", action: onOpenNotes)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+
+                if !compact, let onSkip, downloadedFileURL == nil, !isDownloading {
+                    Button("Skip", action: onSkip)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+
+                Button(action: onPrimaryAction) {
+                    if isDownloading {
+                        Text("Downloading…")
+                    } else if downloadedFileURL != nil {
+                        Text("Open DMG")
+                    } else {
+                        Text(compact ? "Update" : "Download")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(compact ? .mini : .small)
+                .disabled(isDownloading)
+
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Remind me later")
+            }
+        }
+        .padding(.horizontal, compact ? 11 : 16)
+        .padding(.vertical, compact ? 8 : 9)
+        .background(Color.accentColor.opacity(0.08))
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Color.accentColor.opacity(0.22))
+                .frame(height: 1)
+        }
+    }
+}
+
 /// Native refresh icon that spins cleanly around the symbol's optical circle center on macOS 15+
 /// (using SF Symbols `.rotate.clockwise.byLayer` with smooth forward deceleration and zero reverse
 /// rewind), falling back to a fixed-size native spinner on macOS 14.

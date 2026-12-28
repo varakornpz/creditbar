@@ -191,6 +191,8 @@ struct SettingsView: View {
             }
         }
 
+        softwareUpdateSection
+
         #if CREDITBAR_DEMO
         settingsSection(title: "Demo & Preview") {
             SettingsCard {
@@ -279,6 +281,204 @@ struct SettingsView: View {
                     }
                 }
             }
+        }
+    }
+
+    // MARK: - Software Update Section
+
+    @ViewBuilder
+    private var softwareUpdateSection: some View {
+        settingsSection(title: "Software Update") {
+            SettingsCard {
+                SettingsRow {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("CreditBar \(store.currentAppVersionLabel)")
+                                .font(.body.weight(.medium))
+                                .monospacedDigit()
+                            Text("Build \(store.currentAppBuildNumber)")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(Color.primary.opacity(0.06)))
+                        }
+                        Text(updateStatusSubtitle)
+                            .font(.caption)
+                            .foregroundStyle(updateStatusIsError ? CreditBarTheme.danger : .secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 12)
+                    softwareUpdateTrailingAction
+                }
+
+                if let release = store.updateState.availableRelease {
+                    SettingsRowDivider()
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.down.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(Color.accentColor)
+                            Text("CreditBar \(release.displayTag) available")
+                                .font(.caption.weight(.semibold))
+                            if release.sha256 != nil {
+                                Label("SHA-256 verified", systemImage: "checkmark.shield")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+                            }
+                            Spacer()
+                        }
+
+                        if let notes = release.releaseNotes, !notes.isEmpty {
+                            Text(notes)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(5)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        HStack(spacing: 8) {
+                            if case .downloaded(_, let fileURL) = store.updateState {
+                                Button("Open DMG") {
+                                    store.openDownloadedUpdate(fileURL)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+
+                                Button("Show in Finder") {
+                                    store.revealDownloadedUpdate(fileURL)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            } else {
+                                Button {
+                                    Task { await store.downloadAndOpenUpdate(release) }
+                                } label: {
+                                    if case .downloading = store.updateState {
+                                        HStack(spacing: 5) {
+                                            ProgressView().controlSize(.mini)
+                                            Text("Downloading & Verifying…")
+                                        }
+                                    } else {
+                                        Text("Download & Open DMG")
+                                    }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .disabled(store.updateState.isBusy)
+                            }
+
+                            if let pageURL = release.releasePageURL {
+                                Button("Release Notes") {
+                                    NSWorkspace.shared.open(pageURL)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+
+                            Spacer(minLength: 4)
+
+                            if case .available = store.updateState,
+                               store.preferences.skippedUpdateVersion != release.version {
+                                AccentLinkButton("Skip This Version") {
+                                    store.skipUpdateVersion(release.version)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+
+                SettingsRowDivider()
+
+                SettingsToggleRow(
+                    title: "Automatically check for updates",
+                    subtitle: "Quietly check once every 24 hours in the background.",
+                    isOn: Binding(
+                        get: { store.preferences.automaticallyChecksForUpdates },
+                        set: { newValue in store.updatePreferences { $0.automaticallyChecksForUpdates = newValue } }
+                    )
+                )
+
+                if let skipped = store.preferences.skippedUpdateVersion, !skipped.isEmpty {
+                    SettingsRowDivider()
+                    SettingsRow {
+                        Text("Skipped version v\(skipped)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                        Spacer()
+                        AccentLinkButton("Reset") {
+                            store.clearSkippedUpdateVersion()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var softwareUpdateTrailingAction: some View {
+        switch store.updateState {
+        case .checking:
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("Checking…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        case .downloading:
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("Downloading…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        default:
+            Button("Check Now") {
+                Task { await store.checkForUpdates(userInitiated: true) }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+    }
+
+    private var updateStatusIsError: Bool {
+        if case .error = store.updateState { return true }
+        return false
+    }
+
+    private var updateStatusSubtitle: String {
+        switch store.updateState {
+        case .idle:
+            if let lastChecked = store.preferences.lastUpdateCheckAt {
+                return "Last checked \(BalanceFormatter.relativeTime(from: lastChecked))"
+            }
+            return "Check GitHub Releases for newer universal builds."
+        case .checking:
+            return "Checking for newer releases…"
+        case .upToDate(let checkedAt):
+            return "You’re up to date · Checked \(BalanceFormatter.relativeTime(from: checkedAt))"
+        case .available(let release):
+            if store.preferences.skippedUpdateVersion == release.version {
+                return "CreditBar \(release.displayTag) is available (currently skipped)."
+            }
+            return "Update \(release.displayTag) is ready to download."
+        case .downloading(let release):
+            return release.sha256 != nil
+                ? "Downloading \(release.displayTag) and verifying SHA-256…"
+                : "Downloading \(release.displayTag)…"
+        case .downloaded(let release, _):
+            return "Downloaded & verified \(release.displayTag). Drag CreditBar into Applications to update."
+        case .unsupportedOS(let release, let requiredOS):
+            return "CreditBar \(release.displayTag) requires macOS \(requiredOS) or later."
+        case .error(let message):
+            return message
         }
     }
 

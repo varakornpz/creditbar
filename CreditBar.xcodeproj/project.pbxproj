@@ -23,6 +23,7 @@
 		425F5A1A1260900F51E8C32C /* SubscriptionFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49D636E2A4B16E494428AE5C /* SubscriptionFetcher.swift */; };
 		696772C0033D52F17426B969 /* SubscriptionOAuthLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B14A61A009B99F6721FE5C0 /* SubscriptionOAuthLogin.swift */; };
 		DE0642129271303665E52FC3 /* SubscriptionUsageParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1642D7E70E9D992FDC5AE99A /* SubscriptionUsageParser.swift */; };
+		A1F3BD47F4B83FC38A764911 /* AppUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62A63FF1125DC368306D14AF /* AppUpdater.swift */; };
 		D8B01BA4C21503255FBCCC68 /* CreditBarApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2800F187B22D0C71C5001A1 /* CreditBarApp.swift */; };
 		A80A546F7F84A2B3B0C0A5C3 /* CreditBarStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD06613963634E197ABFA76C /* CreditBarStore.swift */; };
 		D7BF0DE59FC8A393DF55915D /* DesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A6761A458B8D0C9B336F7A5 /* DesignTokens.swift */; };
@@ -144,6 +145,7 @@
 		49D636E2A4B16E494428AE5C /* SubscriptionFetcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SubscriptionFetcher.swift"; path = "Sources/CreditBarCore/Subscriptions/SubscriptionFetcher.swift"; sourceTree = SOURCE_ROOT; };
 		6B14A61A009B99F6721FE5C0 /* SubscriptionOAuthLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SubscriptionOAuthLogin.swift"; path = "Sources/CreditBarCore/Subscriptions/SubscriptionOAuthLogin.swift"; sourceTree = SOURCE_ROOT; };
 		1642D7E70E9D992FDC5AE99A /* SubscriptionUsageParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SubscriptionUsageParser.swift"; path = "Sources/CreditBarCore/Subscriptions/SubscriptionUsageParser.swift"; sourceTree = SOURCE_ROOT; };
+		62A63FF1125DC368306D14AF /* AppUpdater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AppUpdater.swift"; path = "Sources/CreditBarCore/Updates/AppUpdater.swift"; sourceTree = SOURCE_ROOT; };
 		E2800F187B22D0C71C5001A1 /* CreditBarApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CreditBarApp.swift"; path = "Sources/CreditBarApp/CreditBarApp.swift"; sourceTree = SOURCE_ROOT; };
 		FD06613963634E197ABFA76C /* CreditBarStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CreditBarStore.swift"; path = "Sources/CreditBarApp/State/CreditBarStore.swift"; sourceTree = SOURCE_ROOT; };
 		4A6761A458B8D0C9B336F7A5 /* DesignTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DesignTokens.swift"; path = "Sources/CreditBarApp/Theme/DesignTokens.swift"; sourceTree = SOURCE_ROOT; };
@@ -254,6 +256,7 @@
 				49D636E2A4B16E494428AE5C /* SubscriptionFetcher.swift */,
 				6B14A61A009B99F6721FE5C0 /* SubscriptionOAuthLogin.swift */,
 				1642D7E70E9D992FDC5AE99A /* SubscriptionUsageParser.swift */,
+				62A63FF1125DC368306D14AF /* AppUpdater.swift */,
 				265CCA755B52AEDEE6D91014 /* default-presets.json */,
 				383516FA867EDC7339B843DC /* amp.svg */,
 				51DEFC01488A21A30945D9D7 /* antigravity.svg */,
@@ -498,6 +501,7 @@
 				425F5A1A1260900F51E8C32C /* SubscriptionFetcher.swift */,
 				696772C0033D52F17426B969 /* SubscriptionOAuthLogin.swift */,
 				DE0642129271303665E52FC3 /* SubscriptionUsageParser.swift */,
+				A1F3BD47F4B83FC38A764911 /* AppUpdater.swift */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

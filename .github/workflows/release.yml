@@ -41,7 +41,17 @@ jobs:
           CORESVG_VERBOSE: "1"
         run: swift test
 
-      - name: Build Universal Release .dmg
+      - name: Prepare release notes
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          cat > /tmp/changelog-summary.txt <<EOF
+          CreditBar ${TAG} — Universal macOS release (Apple Silicon & Intel, macOS 14.0+).
+          EOF
+
+      - name: Build Universal Release .dmg & Update Manifest
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          RELEASE_NOTES_FILE: /tmp/changelog-summary.txt
         run: ./scripts/package_dmg.sh "${{ steps.meta.outputs.version }}"
 
       - name: Publish GitHub Release
@@ -53,13 +63,14 @@ jobs:
           DMG="dist/CreditBar-${VERSION}-universal.dmg"
           STABLE_DMG="dist/CreditBar-universal.dmg"
           SHA="${DMG}.sha256"
+          MANIFEST="dist/latest.json"
 
           cp "$DMG" "$STABLE_DMG"
 
           cat > /tmp/release-notes.md <<EOF
           ## CreditBar ${TAG}
 
-          Native macOS Menu Bar, Desktop Widget (WidgetKit), and Dashboard app for tracking AI API credit balances.
+          Native macOS Menu Bar, Desktop Widget (WidgetKit), and Dashboard app for tracking AI subscriptions and API credit balances.
 
           ### Installation
           1. Download **CreditBar-${VERSION}-universal.dmg** below (Universal binary for Apple Silicon & Intel Macs, macOS 14.0+).
@@ -76,9 +87,9 @@ jobs:
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$DMG" "$STABLE_DMG" "$SHA" --clobber
+            gh release upload "$TAG" "$DMG" "$STABLE_DMG" "$SHA" "$MANIFEST" --clobber
           else
-            gh release create "$TAG" "$DMG" "$STABLE_DMG" "$SHA" \
+            gh release create "$TAG" "$DMG" "$STABLE_DMG" "$SHA" "$MANIFEST" \
               --title "CreditBar ${TAG}" \
               --notes-file /tmp/release-notes.md
           fi

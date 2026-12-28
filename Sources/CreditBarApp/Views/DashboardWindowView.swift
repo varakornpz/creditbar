@@ -160,6 +160,15 @@ struct DashboardWindowView: View {
                         Label("Settings…", systemImage: "gearshape")
                     }
 
+                    Button {
+                        store.selectedSettingsTab = .general
+                        WindowLauncher.openSettings(using: openWindow)
+                        Task { await store.checkForUpdates(userInitiated: true) }
+                    } label: {
+                        Label("Check for Updates…", systemImage: "arrow.down.circle")
+                    }
+                    .disabled(store.updateState.isBusy)
+
                     #if CREDITBAR_DEMO
                     Divider()
                     if store.isDemoMode {
@@ -421,6 +430,38 @@ struct DashboardWindowView: View {
                 },
                 onEditFirst: firstLocked.map { account in
                     { openEditProvider(account) }
+                }
+            )
+        }
+        if let update = store.visibleAvailableUpdate {
+            let isDownloading: Bool = {
+                if case .downloading = store.updateState { return true }
+                return false
+            }()
+            let downloadedURL: URL? = {
+                if case .downloaded(_, let url) = store.updateState { return url }
+                return nil
+            }()
+            UpdateAvailableBanner(
+                release: update,
+                compact: false,
+                isDownloading: isDownloading,
+                downloadedFileURL: downloadedURL,
+                onPrimaryAction: {
+                    if let downloadedURL {
+                        store.openDownloadedUpdate(downloadedURL)
+                    } else {
+                        Task { await store.downloadAndOpenUpdate(update) }
+                    }
+                },
+                onOpenNotes: update.releasePageURL.map { url in
+                    { NSWorkspace.shared.open(url) }
+                },
+                onSkip: {
+                    store.skipUpdateVersion(update.version)
+                },
+                onDismiss: {
+                    store.dismissUpdateBannerForSession(update.version)
                 }
             )
         }

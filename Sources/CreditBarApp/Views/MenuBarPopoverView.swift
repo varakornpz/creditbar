@@ -83,6 +83,33 @@ struct MenuBarPopoverView: View {
                         }
                     )
                 }
+                if let update = store.visibleAvailableUpdate {
+                    let isDownloading: Bool = {
+                        if case .downloading = store.updateState { return true }
+                        return false
+                    }()
+                    let downloadedURL: URL? = {
+                        if case .downloaded(_, let url) = store.updateState { return url }
+                        return nil
+                    }()
+                    UpdateAvailableBanner(
+                        release: update,
+                        compact: true,
+                        isDownloading: isDownloading,
+                        downloadedFileURL: downloadedURL,
+                        onPrimaryAction: {
+                            if let downloadedURL {
+                                store.openDownloadedUpdate(downloadedURL)
+                                dismiss()
+                            } else {
+                                openSettingsWindow(tab: .general)
+                            }
+                        },
+                        onDismiss: {
+                            store.dismissUpdateBannerForSession(update.version)
+                        }
+                    )
+                }
                 if store.preferences.hideMenuBarValues && store.preferences.menuBarDisplayMode != .iconOnly {
                     privacyModeBanner
                 }
