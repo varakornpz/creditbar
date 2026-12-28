@@ -1066,31 +1066,44 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
         let nwPort: NWEndpoint.Port = port == 0 ? .any : (NWEndpoint.Port(rawValue: port) ?? .any)
-        let listener = try NWListener(using: params, on: nwPort)
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
+        let listener = try NWListener(using: params)
 
-        let boundPort: UInt16 = try await withCheckedThrowingContinuation { cont in
-            let queue = DispatchQueue(label: "com.creditbar.oauth.startup")
-            let resumed = LockedFlag()
-            listener.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    guard resumed.markOnce() else { return }
-                    if let assigned = listener.port?.rawValue, assigned > 0 {
-                        cont.resume(returning: assigned)
-                    } else {
-                        cont.resume(throwing: SubscriptionLoginError.listenerFailed("No port assigned"))
+        let boundPort: UInt16 = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                let queue = DispatchQueue(label: "com.creditbar.oauth.startup")
+                let resumed = LockedFlag()
+                listener.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        guard resumed.markOnce() else { return }
+                        if let assigned = listener.port?.rawValue, assigned > 0 {
+                            cont.resume(returning: assigned)
+                        } else {
+                            listener.cancel()
+                            cont.resume(throwing: SubscriptionLoginError.listenerFailed("No port assigned"))
+                        }
+                    case .waiting(let error):
+                        // EADDRINUSE transitions NWListener to .waiting (not .failed); fail immediately so
+                        // callers (e.g. ChatGPT) fall back to Device Flow instead of hanging indefinitely.
+                        guard resumed.markOnce() else { return }
+                        listener.cancel()
+                        cont.resume(throwing: SubscriptionLoginError.listenerFailed(error.localizedDescription))
+                    case .failed(let error):
+                        guard resumed.markOnce() else { return }
+                        listener.cancel()
+                        cont.resume(throwing: SubscriptionLoginError.listenerFailed(error.localizedDescription))
+                    case .cancelled:
+                        guard resumed.markOnce() else { return }
+                        cont.resume(throwing: SubscriptionLoginError.cancelled)
+                    default:
+                        break
                     }
-                case .failed(let error):
-                    guard resumed.markOnce() else { return }
-                    cont.resume(throwing: SubscriptionLoginError.listenerFailed(error.localizedDescription))
-                case .cancelled:
-                    guard resumed.markOnce() else { return }
-                    cont.resume(throwing: SubscriptionLoginError.cancelled)
-                default:
-                    break
                 }
+                listener.start(queue: queue)
             }
-            listener.start(queue: queue)
+        } onCancel: {
+            listener.cancel()
         }
 
         let server = LoopbackOAuthServer(

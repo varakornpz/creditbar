@@ -167,12 +167,12 @@ struct WidgetAccountItem: Identifiable {
         return "—"
     }
 
-    func inlineHintText(showReset: Bool, showBurnRate: Bool) -> String? {
+    func inlineHintText(showReset: Bool, showBurnRate: Bool, now: Date = Date()) -> String? {
         if isSubscription {
             if secondaryQuotaWindow != nil {
                 return nil
             }
-            if showReset, let reset = BalanceFormatter.compactResetCountdown(until: primaryQuotaWindow?.resetsAt) {
+            if showReset, let reset = BalanceFormatter.compactResetCountdown(until: primaryQuotaWindow?.resetsAt, now: now) {
                 return "resets \(reset)"
             }
             return nil
@@ -373,13 +373,36 @@ struct BalanceTimelineProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<BalanceWidgetEntry>) -> Void) {
-        let entry = loadEntry()
-        let minutes = max(entry.preferences.refreshIntervalMinutes, 5)
-        let nextRefresh = Calendar.current.date(byAdding: .minute, value: minutes, to: Date()) ?? Date().addingTimeInterval(Double(minutes * 60))
-        completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
+        let now = Date()
+        let baseEntry = loadEntry(asOf: now)
+        let minutes = max(baseEntry.preferences.refreshIntervalMinutes, 5)
+        let stepMinutes = 5
+        let stepCount = min(max(minutes / stepMinutes, 1), 12)
+
+        var entries: [BalanceWidgetEntry] = []
+        entries.reserveCapacity(stepCount)
+        for step in 0..<stepCount {
+            let entryDate = now.addingTimeInterval(TimeInterval(step * stepMinutes * 60))
+            entries.append(
+                BalanceWidgetEntry(
+                    date: entryDate,
+                    items: baseEntry.items,
+                    totalAccountCount: baseEntry.totalAccountCount,
+                    preferences: baseEntry.preferences,
+                    lastUpdated: baseEntry.lastUpdated,
+                    isDemo: baseEntry.isDemo,
+                    keychainApprovalNeeded: baseEntry.keychainApprovalNeeded,
+                    isPlaceholder: baseEntry.isPlaceholder
+                )
+            )
+        }
+
+        let nextRefresh = Calendar.current.date(byAdding: .minute, value: minutes, to: now)
+            ?? now.addingTimeInterval(Double(minutes * 60))
+        completion(Timeline(entries: entries, policy: .after(nextRefresh)))
     }
 
-    private func loadEntry() -> BalanceWidgetEntry {
+    private func loadEntry(asOf now: Date = Date()) -> BalanceWidgetEntry {
         #if CREDITBAR_DEMO
         let (state, isDemo) = SharedStore().loadEffectiveState()
         #else
@@ -402,7 +425,13 @@ struct BalanceTimelineProvider: TimelineProvider {
             let snap = state.snapshots[account.id]
             let rate = (account.isSubscription || account.isSpendOnlyTracker)
                 ? nil
-                : SharedStore.estimatedDailyBurnRate(for: account.id, history: state.history, windowDays: 7)
+                : SharedStore.estimatedDailyBurnRate(
+                    for: account.id,
+                    history: state.history,
+                    windowDays: 7,
+                    currency: snap?.currency ?? account.defaultCurrency,
+                    now: now
+                )
             let runway = (account.isSubscription || account.isSpendOnlyTracker)
                 ? nil
                 : SharedStore.estimatedDaysRemaining(remaining: snap?.remaining, dailyBurnRate: rate)
@@ -434,7 +463,7 @@ struct BalanceTimelineProvider: TimelineProvider {
         let latest = state.snapshots.values.map(\.fetchedAt).max()
 
         return BalanceWidgetEntry(
-            date: Date(),
+            date: now,
             items: items,
             totalAccountCount: state.accounts.count,
             preferences: state.preferences,
@@ -623,7 +652,7 @@ struct BalanceWidgetEntryView: View {
                 let subCount = visible.filter { $0.isSubscription && $0.displayQuotaWindows.count >= 2 }.count
                 let compactCount = visible.count - subCount
                 let expandedMeters = visible.count <= 6 && (subCount * 56 + compactCount * 30 + max(0, visible.count - 1) * 9) <= 322
-                VStack(spacing: expandedMeters ? 9 : 9) {
+                VStack(spacing: expandedMeters ? 9 : 5.5) {
                     ForEach(visible) { item in
                         Link(destination: item.deepLinkURL) {
                             widgetAccountRow(item, showSubline: true, expandedMeters: expandedMeters)
@@ -682,7 +711,7 @@ struct BalanceWidgetEntryView: View {
                 }
             }
             Spacer()
-            Text(BalanceFormatter.relativeTime(from: entry.lastUpdated))
+            Text(BalanceFormatter.relativeTime(from: entry.lastUpdated, now: entry.date))
                 .font(.system(size: 9))
                 .foregroundStyle(.tertiary)
                 .monospacedDigit()
@@ -749,7 +778,11 @@ struct BalanceWidgetEntryView: View {
                 Spacer(minLength: 6)
 
                 if !showStackedMeters {
-                    if showSubline, let hint = item.inlineHintText(showReset: prefs.showResetCountdown, showBurnRate: prefs.showBurnRate && item.showBurnRate) {
+                    if showSubline, let hint = item.inlineHintText(
+                        showReset: prefs.showResetCountdown,
+                        showBurnRate: prefs.showBurnRate && item.showBurnRate,
+                        now: entry.date
+                    ) {
                         Text(hint)
                             .font(.system(size: 10))
                             .foregroundStyle(Color(nsColor: .secondaryLabelColor))
@@ -785,7 +818,7 @@ struct BalanceWidgetEntryView: View {
                                     .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                                     .lineLimit(1)
                                 if prefs.showResetCountdown,
-                                   let reset = BalanceFormatter.compactResetCountdown(until: window.resetsAt) {
+                                   let reset = BalanceFormatter.compactResetCountdown(until: window.resetsAt, now: entry.date) {
                                     Text("· \(reset)")
                                         .font(.system(size: 9))
                                         .foregroundStyle(Color(nsColor: .tertiaryLabelColor))

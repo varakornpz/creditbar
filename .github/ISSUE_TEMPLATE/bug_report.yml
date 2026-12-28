@@ -20,6 +20,13 @@ body:
     validations:
       required: true
   - type: input
+    id: app_version
+    attributes:
+      label: CreditBar version
+      placeholder: e.g. v0.1.0 (Build 1)
+    validations:
+      required: true
+  - type: input
     id: macos_version
     attributes:
       label: macOS version

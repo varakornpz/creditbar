@@ -535,6 +535,7 @@ def main() -> None:
 \t\t\t\tCLANG_ENABLE_OBJC_ARC = YES;
 \t\t\t\tCODE_SIGN_IDENTITY = "-";
 \t\t\t\tCOPY_PHASE_STRIP = NO;
+\t\t\t\tDEAD_CODE_STRIPPING = YES;
 \t\t\t\tDEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 \t\t\t\tENABLE_NS_ASSERTIONS = NO;
 \t\t\t\tENABLE_STRICT_OBJC_MSGSEND = YES;

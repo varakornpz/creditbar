@@ -8,7 +8,7 @@ CreditBar is built to be **100% local-first** with zero backend servers and zero
 - **Direct Local CLI Reads:** Subscriptions configured with Local App / CLI auth (such as Codex CLI, Claude Code, Antigravity CLI, Gemini CLI, Cursor, and Kiro) read live credentials directly from their local tool on demand without copying them into Keychain.
 - **Direct Network Requests:** CreditBar sends HTTP requests directly from your Mac to the provider endpoints you configure.
 - **Verified Software Updates:** Update checks fetch `latest.json` over HTTPS only (with `ETag` caching) and verify downloaded `.dmg` files against their published SHA-256 checksum via `CryptoKit` before opening.
-- **Shared Widget Data:** `creditbar-state.json` (stored in App Group `group.com.creditbar.shared`, with fallback to `~/Library/Application Support/CreditBar`) stores only non-secret display metadata, endpoint URLs, balance snapshots, and local balance history.
+- **Shared Widget Data:** `creditbar-state.json` (stored in `~/Library/Application Support/CreditBar` on ad-hoc builds, or App Group `group.com.creditbar.shared` when signed with an Apple Developer Team ID) stores only non-secret display metadata, endpoint URLs, balance snapshots, and local balance history.
 - **Compile-Time Demo Mode Isolation:** Demo Mode is gated behind `#if CREDITBAR_DEMO` and excluded from Production release builds. In Demo-enabled builds, it runs offline using `DemoBalanceFetcher`, `InMemorySecretStore`, and a temporary `creditbar-demo-state.json` file that is removed when exiting Demo Mode. Real accounts and Keychain items are never modified.
 
 ## Reporting a Vulnerability

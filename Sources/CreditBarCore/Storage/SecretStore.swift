@@ -74,7 +74,14 @@ public enum KeychainReadOutcome: Equatable, Sendable {
 public protocol KeychainBackend: Sendable {
     func readItem(service: String, account: String, allowInteraction: Bool) -> KeychainReadOutcome
     func writeItem(service: String, account: String, data: Data) throws
+    func rebindItem(service: String, account: String, data: Data) throws
     func deleteItem(service: String, account: String) throws
+}
+
+public extension KeychainBackend {
+    func rebindItem(service: String, account: String, data: Data) throws {
+        try writeItem(service: service, account: account, data: data)
+    }
 }
 
 public final class SystemKeychainBackend: KeychainBackend, Sendable {
@@ -130,8 +137,45 @@ public final class SystemKeychainBackend: KeychainBackend, Sendable {
             kSecAttrAccount as String: account
         ]
 
-        // Delete + add so writing from a newer build cleanly binds the Keychain ACL
-        // to the currently running binary instead of preserving a stale build's ACL.
+        // Atomic in-place update first so routine writes and OAuth refreshes never risk deleting
+        // the consolidated vault if adding fails or the process terminates mid-write.
+        let attributesToUpdate: [String: Any] = [
+            kSecValueData as String: data
+        ]
+        let updateStatus = SecItemUpdate(baseQuery as CFDictionary, attributesToUpdate as CFDictionary)
+        if updateStatus == errSecSuccess {
+            return
+        }
+
+        if updateStatus == errSecItemNotFound {
+            var addQuery = baseQuery
+            addQuery[kSecValueData as String] = data
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+            if addStatus == errSecSuccess {
+                return
+            }
+            if addStatus == errSecDuplicateItem {
+                let retryStatus = SecItemUpdate(baseQuery as CFDictionary, attributesToUpdate as CFDictionary)
+                if retryStatus == errSecSuccess {
+                    return
+                }
+                throw SecretStoreError.keychainFailure(retryStatus)
+            }
+            throw SecretStoreError.keychainFailure(addStatus)
+        }
+
+        throw SecretStoreError.keychainFailure(updateStatus)
+    }
+
+    public func rebindItem(service: String, account: String, data: Data) throws {
+        let baseQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+
+        // Explicit one-time ACL rebind after interactive unlock on a newly built binary.
         let deleteStatus = SecItemDelete(baseQuery as CFDictionary)
         if deleteStatus == errSecSuccess || deleteStatus == errSecItemNotFound {
             var addQuery = baseQuery
@@ -146,14 +190,7 @@ public final class SystemKeychainBackend: KeychainBackend, Sendable {
             }
         }
 
-        let attributesToUpdate: [String: Any] = [
-            kSecValueData as String: data
-        ]
-        let updateStatus = SecItemUpdate(baseQuery as CFDictionary, attributesToUpdate as CFDictionary)
-        if updateStatus == errSecSuccess {
-            return
-        }
-        throw SecretStoreError.keychainFailure(updateStatus)
+        try writeItem(service: service, account: account, data: data)
     }
 
     public func deleteItem(service: String, account: String) throws {
@@ -308,8 +345,16 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
     public func deleteSecret(for accountID: UUID) throws {
         mutationLock.lock()
         defer { mutationLock.unlock() }
-        // Try silent vault load so deleting one key preserves all other keys in the vault.
-        if case .loaded(var vault) = loadVaultIfNeeded(allowInteraction: false) {
+        // Try silent load first, then interactive unlock if locked so user-initiated provider removal
+        // actually purges the credential from the consolidated vault instead of leaving it orphaned.
+        let vaultOutcome: VaultLoadOutcome
+        switch loadVaultIfNeeded(allowInteraction: false) {
+        case .loaded(let loaded):
+            vaultOutcome = .loaded(loaded)
+        case .interactionRequired:
+            vaultOutcome = loadVaultIfNeeded(allowInteraction: true)
+        }
+        if case .loaded(var vault) = vaultOutcome {
             if vault.removeValue(forKey: accountID.uuidString) != nil {
                 if vault.isEmpty {
                     setVaultCache([:])
@@ -386,14 +431,20 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
         }
     }
 
-    private func persistVaultLocked(_ vault: [String: String]) throws {
+    private func persistVaultLocked(_ vault: [String: String], rebindACL: Bool = false) throws {
         guard let data = try? JSONEncoder().encode(vault) else {
             throw SecretStoreError.encodingFailed
         }
-        try backend.writeItem(service: service, account: Self.vaultAccountKey, data: data)
+        if rebindACL {
+            try backend.rebindItem(service: service, account: Self.vaultAccountKey, data: data)
+        } else {
+            try backend.writeItem(service: service, account: Self.vaultAccountKey, data: data)
+        }
         cacheLock.lock()
         vaultCache = vault
-        didRebindVaultACL = true
+        if rebindACL {
+            didRebindVaultACL = true
+        }
         cacheLock.unlock()
     }
 
@@ -406,7 +457,7 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
         cacheLock.unlock()
         guard !alreadyRebound, let currentVault else { return }
 
-        if (try? persistVaultLocked(currentVault)) == nil {
+        if (try? persistVaultLocked(currentVault, rebindACL: true)) == nil {
             // Non-fatal: keep using cached vault if ACL rebind fails.
         }
     }

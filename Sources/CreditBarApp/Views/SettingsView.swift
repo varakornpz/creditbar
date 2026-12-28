@@ -322,7 +322,7 @@ struct SettingsView: View {
                                 .foregroundStyle(Color.accentColor)
                             Text("CreditBar \(release.displayTag) available")
                                 .font(.caption.weight(.semibold))
-                            if release.sha256 != nil {
+                            if release.hasChecksum {
                                 Label("SHA-256 verified", systemImage: "checkmark.shield")
                                     .font(.system(size: 10, weight: .medium))
                                     .foregroundStyle(.secondary)
@@ -361,8 +361,10 @@ struct SettingsView: View {
                                     if case .downloading = store.updateState {
                                         HStack(spacing: 5) {
                                             ProgressView().controlSize(.mini)
-                                            Text("Downloading & Verifying…")
+                                            Text(release.hasChecksum ? "Downloading & Verifying…" : "Downloading…")
                                         }
+                                    } else if case .downloadFailed = store.updateState {
+                                        Text("Retry Download")
                                     } else {
                                         Text("Download & Open DMG")
                                     }
@@ -382,7 +384,12 @@ struct SettingsView: View {
 
                             Spacer(minLength: 4)
 
-                            if case .available = store.updateState,
+                            if store.updateState.availableRelease != nil,
+                               !store.updateState.isBusy,
+                               {
+                                   if case .downloaded = store.updateState { return false }
+                                   return true
+                               }(),
                                store.preferences.skippedUpdateVersion != release.version {
                                 AccentLinkButton("Skip This Version") {
                                     store.skipUpdateVersion(release.version)
@@ -449,8 +456,7 @@ struct SettingsView: View {
     }
 
     private var updateStatusIsError: Bool {
-        if case .error = store.updateState { return true }
-        return false
+        store.updateState.errorMessage != nil
     }
 
     private var updateStatusSubtitle: String {
@@ -470,11 +476,15 @@ struct SettingsView: View {
             }
             return "Update \(release.displayTag) is ready to download."
         case .downloading(let release):
-            return release.sha256 != nil
+            return release.hasChecksum
                 ? "Downloading \(release.displayTag) and verifying SHA-256…"
                 : "Downloading \(release.displayTag)…"
         case .downloaded(let release, _):
-            return "Downloaded & verified \(release.displayTag). Drag CreditBar into Applications to update."
+            return release.hasChecksum
+                ? "Downloaded & verified \(release.displayTag). Drag CreditBar into Applications to update."
+                : "Downloaded \(release.displayTag). Drag CreditBar into Applications to update."
+        case .downloadFailed(_, let message):
+            return message
         case .unsupportedOS(let release, let requiredOS):
             return "CreditBar \(release.displayTag) requires macOS \(requiredOS) or later."
         case .error(let message):

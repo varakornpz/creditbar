@@ -16,21 +16,32 @@ public enum SharedConstants {
 public final class SharedStore: @unchecked Sendable {
     private let fileURL: URL
     private let fileManager: FileManager
-    private let encoder: JSONEncoder
-    private let decoder: JSONDecoder
+    private let stateLock = NSLock()
+    private var _lastCorruptBackupURL: URL?
 
     public init(fileURL: URL? = nil, fileManager: FileManager = .default) {
         self.fileManager = fileManager
         self.fileURL = fileURL ?? SharedStore.resolveDefaultStateURL(fileManager: fileManager)
+    }
 
+    /// Populated if `loadState()` had to quarantine an unreadable/corrupt state file before resetting.
+    public var lastCorruptBackupURL: URL? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return _lastCorruptBackupURL
+    }
+
+    private static func makeEncoder() -> JSONEncoder {
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        self.encoder = enc
+        return enc
+    }
 
+    private static func makeDecoder() -> JSONDecoder {
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
-        self.decoder = dec
+        return dec
     }
 
     public var storagePath: String {
@@ -47,7 +58,7 @@ public final class SharedStore: @unchecked Sendable {
     }
 
     public func loadState() -> SharedAppState {
-        load(from: fileURL)
+        load(from: fileURL, backupOnCorruption: true)
     }
 
     public func saveState(_ state: SharedAppState) throws {
@@ -57,7 +68,7 @@ public final class SharedStore: @unchecked Sendable {
     public func loadDemoState() -> SharedAppState? {
         guard fileManager.fileExists(atPath: demoFileURL.path),
               let data = try? Data(contentsOf: demoFileURL),
-              let decoded = try? decoder.decode(SharedAppState.self, from: data) else {
+              let decoded = try? Self.makeDecoder().decode(SharedAppState.self, from: data) else {
             return nil
         }
         return decoded
@@ -79,14 +90,44 @@ public final class SharedStore: @unchecked Sendable {
         return (loadState(), false)
     }
 
-    private func load(from url: URL) -> SharedAppState {
-        guard fileManager.fileExists(atPath: url.path),
-              let data = try? Data(contentsOf: url),
-              var decoded = try? decoder.decode(SharedAppState.self, from: data) else {
+    private func load(from url: URL, backupOnCorruption: Bool = false) -> SharedAppState {
+        guard fileManager.fileExists(atPath: url.path) else {
             return SharedAppState()
         }
-        decoded.accounts = PresetCatalog.migrateLegacyAccounts(decoded.accounts)
-        return decoded
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+            return SharedAppState()
+        }
+        do {
+            var decoded = try Self.makeDecoder().decode(SharedAppState.self, from: data)
+            decoded.accounts = PresetCatalog.migrateLegacyAccounts(decoded.accounts)
+            return decoded
+        } catch {
+            if backupOnCorruption {
+                let backup = quarantineCorruptStateFile(at: url)
+                stateLock.lock()
+                _lastCorruptBackupURL = backup
+                stateLock.unlock()
+            }
+            return SharedAppState()
+        }
+    }
+
+    private func quarantineCorruptStateFile(at url: URL) -> URL? {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let stamp = formatter.string(from: Date())
+        let baseName = url.deletingPathExtension().lastPathComponent
+        let backupURL = url.deletingLastPathComponent()
+            .appendingPathComponent("\(baseName).corrupt-\(stamp).json")
+        do {
+            if fileManager.fileExists(atPath: backupURL.path) {
+                try fileManager.removeItem(at: backupURL)
+            }
+            try fileManager.copyItem(at: url, to: backupURL)
+            return backupURL
+        } catch {
+            return nil
+        }
     }
 
     private func save(_ state: SharedAppState, to url: URL) throws {
@@ -96,7 +137,7 @@ public final class SharedStore: @unchecked Sendable {
         }
         var copy = state
         copy.updatedAt = Date()
-        let data = try encoder.encode(copy)
+        let data = try Self.makeEncoder().encode(copy)
         try data.write(to: url, options: [.atomic])
     }
 
@@ -158,12 +199,21 @@ public final class SharedStore: @unchecked Sendable {
         for accountID: UUID,
         history: [BalanceHistoryPoint],
         windowDays: Int = 7,
+        currency: String? = nil,
         now: Date = Date()
     ) -> Double? {
         let cutoff = now.addingTimeInterval(-Double(windowDays) * 86_400)
-        let points = history
+        let recent = history
             .filter { $0.accountID == accountID && $0.timestamp >= cutoff }
             .sorted(by: { $0.timestamp < $1.timestamp })
+
+        guard let latestPoint = recent.last else { return nil }
+        let targetCurrency = (currency ?? latestPoint.currency)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased()
+        let points = recent.filter {
+            $0.currency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == targetCurrency
+        }
 
         guard points.count >= 2,
               let first = points.first,

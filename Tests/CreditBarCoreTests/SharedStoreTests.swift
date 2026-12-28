@@ -365,4 +365,122 @@ struct SharedStoreTests {
         // Huge remaining / tiny burn rate must cap safely instead of trapping Int conversion
         #expect(SharedStore.estimatedDaysRemaining(remaining: 1e15, dailyBurnRate: 0.002) == 9999)
     }
+
+    @Test("Backs up corrupt state file, decodes unknown future enums forgivingly, and isolates burn rate by currency")
+    func corruptBackupForgivingDecodingAndCurrencyBurnRate() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CreditBarRecovery-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // 1. Corrupt JSON triggers backup before returning empty state
+        let stateURL = dir.appendingPathComponent("creditbar-state.json")
+        try Data("{corrupt-json".utf8).write(to: stateURL)
+        let store = SharedStore(fileURL: stateURL)
+        let empty = store.loadState()
+        #expect(empty.accounts.isEmpty)
+        let backupURL = try #require(store.lastCorruptBackupURL)
+        #expect(FileManager.default.fileExists(atPath: backupURL.path))
+        #expect(try String(contentsOf: backupURL, encoding: .utf8) == "{corrupt-json")
+
+        // 2. Unknown future enum values in preferences & one bad account item never wipe valid accounts
+        let validAccount = TrackedAccount(
+            displayName: "DeepSeek",
+            presetID: "deepseek",
+            endpointURL: "https://api.deepseek.com/user/balance"
+        )
+        let isoEncoder = JSONEncoder()
+        isoEncoder.dateEncodingStrategy = .iso8601
+        let validAccountJSON = String(data: try isoEncoder.encode(validAccount), encoding: .utf8)!
+        let futureStateJSON = """
+        {
+          "accounts": [\(validAccountJSON), {"id": "not-a-uuid", "displayName": "Future Broken"}],
+          "preferences": {
+            "theme": "futureSepia",
+            "menuBarLayoutStyle": "futureRibbon",
+            "quotaMetricStyle": "futureMode",
+            "popoverDensity": "ultra",
+            "gaugeColorStyle": "neon"
+          }
+        }
+        """
+        try Data(futureStateJSON.utf8).write(to: stateURL)
+        let recovered = SharedStore(fileURL: stateURL).loadState()
+        #expect(recovered.accounts.count == 1)
+        #expect(recovered.accounts.first?.displayName == "DeepSeek")
+        #expect(recovered.preferences.theme == .system)
+        #expect(recovered.preferences.menuBarLayoutStyle == .labeledTwoLine)
+
+        // 3. Burn rate isolates currency switches (CNY -> USD)
+        let now = Date()
+        let accID = UUID()
+        let mixedHistory = [
+            BalanceHistoryPoint(accountID: accID, remaining: 100.0, currency: "CNY", timestamp: now.addingTimeInterval(-3 * 86_400)),
+            BalanceHistoryPoint(accountID: accID, remaining: 12.0, currency: "USD", timestamp: now.addingTimeInterval(-2 * 86_400)),
+            BalanceHistoryPoint(accountID: accID, remaining: 10.0, currency: "USD", timestamp: now)
+        ]
+        let usdRate = try #require(SharedStore.estimatedDailyBurnRate(for: accID, history: mixedHistory, windowDays: 7, now: now))
+        // Dropped $2.00 over 2 days = $1.00/day (CNY 100.0 point must NOT create an $88/day spike!)
+        #expect(abs(usdRate - 1.0) < 0.05)
+    }
+
+    @Test("KeychainSecretStore uses writeItem for routine saves, rebindItem on interactive unlock, and deletes while locked")
+    func keychainAtomicWriteRebindAndLockedDelete() throws {
+        final class TrackingBackend: KeychainBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            var items: [String: Data] = [:]
+            var requireInteractiveRead = false
+            var writeCount = 0
+            var rebindCount = 0
+
+            func readItem(service: String, account: String, allowInteraction: Bool) -> KeychainReadOutcome {
+                lock.lock()
+                defer { lock.unlock() }
+                guard let data = items[account] else { return .notFound }
+                if requireInteractiveRead && !allowInteraction {
+                    return .interactionRequired(errSecInteractionNotAllowed)
+                }
+                return .found(data)
+            }
+
+            func writeItem(service: String, account: String, data: Data) throws {
+                lock.lock()
+                writeCount += 1
+                items[account] = data
+                lock.unlock()
+            }
+
+            func rebindItem(service: String, account: String, data: Data) throws {
+                lock.lock()
+                rebindCount += 1
+                requireInteractiveRead = false
+                items[account] = data
+                lock.unlock()
+            }
+
+            func deleteItem(service: String, account: String) throws {
+                lock.lock()
+                items.removeValue(forKey: account)
+                lock.unlock()
+            }
+        }
+
+        let backend = TrackingBackend()
+        let id1 = UUID()
+        let id2 = UUID()
+
+        let writer = KeychainSecretStore(service: "com.creditbar.atomic", backend: backend)
+        try writer.saveSecret("key-1", for: id1)
+        try writer.saveSecret("key-2", for: id2)
+        #expect(backend.writeCount == 2)
+        #expect(backend.rebindCount == 0)
+
+        // Simulate new build where vault is locked, then user deletes id1 -> unlocks, rebinds once, and removes id1 cleanly
+        backend.requireInteractiveRead = true
+        let relaunched = KeychainSecretStore(service: "com.creditbar.atomic", backend: backend)
+        try relaunched.deleteSecret(for: id1)
+        #expect(backend.rebindCount == 1)
+        #expect(relaunched.loadSecretResult(for: id1, allowInteraction: false) == .notFound)
+        #expect(relaunched.loadSecretResult(for: id2, allowInteraction: false) == .found("key-2"))
+    }
 }

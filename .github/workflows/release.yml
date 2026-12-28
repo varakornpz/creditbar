@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 0.1.0)"
+        description: "Release version (e.g. 0.1.0 or 0.2.0-beta.1)"
         required: true
         default: "0.1.0"
 
@@ -25,41 +25,69 @@ jobs:
 
       - name: Determine release version
         id: meta
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            TAG="${GITHUB_REF_NAME}"
-            VERSION="${TAG#v}"
+            RAW_VERSION="${GITHUB_REF_NAME}"
           else
-            VERSION="${{ github.event.inputs.version }}"
-            TAG="v${VERSION}"
+            RAW_VERSION="${INPUT_VERSION}"
           fi
+
+          VERSION="${RAW_VERSION#[vV]}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Error: Invalid SemVer release version: ${RAW_VERSION}" >&2
+            exit 1
+          fi
+
+          TAG="v${VERSION}"
+          IS_PRERELEASE="false"
+          if [[ "${VERSION%%+*}" == *"-"* ]]; then
+            IS_PRERELEASE="true"
+          fi
+
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
 
       - name: Run CreditBarCore unit tests
         env:
           CORESVG_VERBOSE: "1"
-        run: swift test
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee /tmp/swift-test.log
+          if grep -qi "coresvg" /tmp/swift-test.log; then
+            echo "Error: CoreSVG warnings detected during swift test" >&2
+            exit 1
+          fi
+
+      - name: Install headless DMG styling helper
+        run: |
+          python3 -m venv /tmp/dmg-tools
+          /tmp/dmg-tools/bin/pip install --quiet ds-store mac-alias
 
       - name: Prepare release notes
         run: |
-          TAG="${{ steps.meta.outputs.tag }}"
-          cat > /tmp/changelog-summary.txt <<EOF
-          CreditBar ${TAG}: Universal macOS release (Apple Silicon & Intel, macOS 14.0+).
+          cat > /tmp/changelog-summary.txt <<'EOF'
+          Universal macOS release (Apple Silicon & Intel, macOS 14.0+).
           EOF
 
       - name: Build Universal Release .dmg & Update Manifest
         env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
           BUILD_NUMBER: ${{ github.run_number }}
           RELEASE_NOTES_FILE: /tmp/changelog-summary.txt
-        run: ./scripts/package_dmg.sh "${{ steps.meta.outputs.version }}"
+          DSSTORE_PYTHON: /tmp/dmg-tools/bin/python
+          REQUIRE_DMG_DSSTORE: "1"
+        run: ./scripts/package_dmg.sh "$RELEASE_VERSION"
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
         run: |
-          TAG="${{ steps.meta.outputs.tag }}"
-          VERSION="${{ steps.meta.outputs.version }}"
           DMG="dist/CreditBar-${VERSION}-universal.dmg"
           STABLE_DMG="dist/CreditBar-universal.dmg"
           SHA="${DMG}.sha256"
@@ -86,10 +114,18 @@ jobs:
           \`\`\`
           EOF
 
+          RELEASE_FLAGS=()
+          if [[ "$IS_PRERELEASE" == "true" ]]; then
+            RELEASE_FLAGS+=(--prerelease)
+          fi
+
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$DMG" "$STABLE_DMG" "$SHA" "$MANIFEST" --clobber
+            gh release edit "$TAG" --notes-file /tmp/release-notes.md ${RELEASE_FLAGS[@]+"${RELEASE_FLAGS[@]}"}
           else
             gh release create "$TAG" "$DMG" "$STABLE_DMG" "$SHA" "$MANIFEST" \
+              --target "${GITHUB_SHA}" \
               --title "CreditBar ${TAG}" \
-              --notes-file /tmp/release-notes.md
+              --notes-file /tmp/release-notes.md \
+              ${RELEASE_FLAGS[@]+"${RELEASE_FLAGS[@]}"}
           fi

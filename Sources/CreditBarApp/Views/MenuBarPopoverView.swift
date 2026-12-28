@@ -97,6 +97,7 @@ struct MenuBarPopoverView: View {
                         compact: true,
                         isDownloading: isDownloading,
                         downloadedFileURL: downloadedURL,
+                        errorMessage: store.updateState.errorMessage,
                         onPrimaryAction: {
                             if let downloadedURL {
                                 store.openDownloadedUpdate(downloadedURL)
@@ -550,8 +551,7 @@ private struct MenuBarSubscriptionRow: View {
     }
 
     var body: some View {
-        Button(action: onInspect) {
-            VStack(alignment: .leading, spacing: isCompact ? 5 : 7) {
+        VStack(alignment: .leading, spacing: isCompact ? 5 : 7) {
                 HStack(spacing: 8) {
                     ProviderMarkView(
                         account: account,
@@ -696,16 +696,15 @@ private struct MenuBarSubscriptionRow: View {
                         .lineLimit(1)
                         .padding(.leading, 28)
                 }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, isCompact ? 5.5 : 8)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isHovered ? Color.primary.opacity(0.055) : Color.clear)
-            )
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
+        .padding(.vertical, isCompact ? 5.5 : 8)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isHovered ? Color.primary.opacity(0.055) : Color.clear)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onInspect)
         .onHover { isHovered = $0 }
         .contextMenu {
             Button("Quick Controls", action: onInspect)
@@ -774,8 +773,7 @@ private struct MenuBarAPIRow: View {
     }
 
     var body: some View {
-        Button(action: onInspect) {
-            VStack(spacing: isCompact ? 4 : 6) {
+        VStack(spacing: isCompact ? 4 : 6) {
                 HStack(spacing: 8) {
                     ProviderMarkView(
                         account: account,
@@ -854,16 +852,15 @@ private struct MenuBarAPIRow: View {
                     }
                     .frame(height: isCompact ? 2 : 2.5)
                 }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, isCompact ? 5 : 7)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isHovered ? Color.primary.opacity(0.055) : Color.clear)
-            )
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
+        .padding(.vertical, isCompact ? 5 : 7)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isHovered ? Color.primary.opacity(0.055) : Color.clear)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onInspect)
         .onHover { isHovered = $0 }
         .contextMenu {
             Button("Quick Controls", action: onInspect)
@@ -1179,7 +1176,8 @@ private struct MenuBarAccountDetailView: View {
                                         .lineLimit(1)
                                 }
                                 Spacer(minLength: 4)
-                                if let short = BalanceFormatter.compactResetCountdown(until: window.resetsAt) {
+                                if store.preferences.showResetCountdown,
+                                   let short = BalanceFormatter.compactResetCountdown(until: window.resetsAt) {
                                     if let exact = BalanceFormatter.exactResetTime(window.resetsAt) {
                                         Text("\(short) · \(exact)")
                                             .font(.system(size: 10))
@@ -1191,6 +1189,12 @@ private struct MenuBarAccountDetailView: View {
                                             .foregroundStyle(.secondary)
                                             .monospacedDigit()
                                     }
+                                } else if !store.preferences.showResetCountdown,
+                                          let exact = BalanceFormatter.exactResetTime(window.resetsAt) {
+                                    Text(exact)
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
                                 }
                             }
                         }
@@ -1214,7 +1218,8 @@ private struct MenuBarAccountDetailView: View {
                     .foregroundStyle(.secondary)
             }
 
-            if let extra = snapshot?.extraSpendText, !extra.isEmpty {
+            if account.showExtraSpend, store.preferences.showExtraSpend,
+               let extra = snapshot?.extraSpendText, !extra.isEmpty {
                 Divider().opacity(0.5)
                 HStack {
                     Text("Additional usage")

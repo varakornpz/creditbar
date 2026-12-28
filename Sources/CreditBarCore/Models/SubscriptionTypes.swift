@@ -488,6 +488,9 @@ public struct QuotaWindow: Codable, Identifiable, Hashable, Sendable {
 
     public func paceStatus(now: Date = Date()) -> PaceStatus? {
         guard let elapsed = elapsedFraction(now: now) else { return nil }
+        if remainingPercent <= 0.01 && elapsed < 0.99 {
+            return .fastPace
+        }
         let delta = usedFraction - elapsed
         if delta >= 0.15 { return .fastPace }
         if delta <= -0.10 { return .underPace }

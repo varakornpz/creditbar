@@ -482,6 +482,7 @@ struct UpdateAvailableBanner: View {
     var compact: Bool = false
     var isDownloading: Bool = false
     var downloadedFileURL: URL? = nil
+    var errorMessage: String? = nil
     let onPrimaryAction: () -> Void
     var onOpenNotes: (() -> Void)? = nil
     var onSkip: (() -> Void)? = nil
@@ -495,31 +496,46 @@ struct UpdateAvailableBanner: View {
                         .controlSize(.small)
                         .scaleEffect(0.75)
                 } else {
-                    Image(systemName: downloadedFileURL != nil ? "checkmark.circle.fill" : "arrow.down.circle.fill")
+                    Image(systemName: errorMessage != nil
+                          ? "exclamationmark.triangle.fill"
+                          : (downloadedFileURL != nil ? "checkmark.circle.fill" : "arrow.down.circle.fill"))
                         .font(.system(size: compact ? 13 : 14, weight: .medium))
-                        .foregroundStyle(downloadedFileURL != nil ? CreditBarTheme.healthy : Color.accentColor)
+                        .foregroundStyle(
+                            errorMessage != nil
+                                ? CreditBarTheme.danger
+                                : (downloadedFileURL != nil ? CreditBarTheme.healthy : Color.accentColor)
+                        )
                 }
             }
             .frame(width: 16, height: 16)
 
             VStack(alignment: .leading, spacing: 1.5) {
                 Text(
-                    downloadedFileURL != nil
-                        ? "CreditBar \(release.displayTag) ready to install"
-                        : (compact ? "CreditBar \(release.displayTag) available" : "CreditBar \(release.displayTag) is available")
+                    errorMessage != nil
+                        ? "CreditBar \(release.displayTag) download failed"
+                        : (downloadedFileURL != nil
+                            ? "CreditBar \(release.displayTag) ready to install"
+                            : (compact ? "CreditBar \(release.displayTag) available" : "CreditBar \(release.displayTag) is available"))
                 )
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
 
                 if !compact {
-                    if isDownloading {
-                        Text(release.sha256 != nil ? "Downloading DMG and verifying SHA-256 checksum…" : "Downloading universal DMG…")
+                    if let errorMessage, !errorMessage.isEmpty {
+                        Text(errorMessage)
+                            .font(.caption2)
+                            .foregroundStyle(CreditBarTheme.danger)
+                            .lineLimit(1)
+                    } else if isDownloading {
+                        Text(release.hasChecksum ? "Downloading DMG and verifying SHA-256 checksum…" : "Downloading universal DMG…")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     } else if downloadedFileURL != nil {
-                        Text("Verified DMG opened — drag CreditBar into Applications to finish updating.")
+                        Text(release.hasChecksum
+                             ? "Verified DMG opened. Drag CreditBar into Applications to finish updating."
+                             : "DMG opened. Drag CreditBar into Applications to finish updating.")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -555,6 +571,8 @@ struct UpdateAvailableBanner: View {
                 Button(action: onPrimaryAction) {
                     if isDownloading {
                         Text("Downloading…")
+                    } else if errorMessage != nil {
+                        Text("Retry")
                     } else if downloadedFileURL != nil {
                         Text("Open DMG")
                     } else {

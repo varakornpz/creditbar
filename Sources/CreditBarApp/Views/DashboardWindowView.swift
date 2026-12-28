@@ -395,21 +395,23 @@ struct DashboardWindowView: View {
     // MARK: - Detail Pane (Overview OR Full-Width Provider Deep-Dive)
 
     private var detailPane: some View {
-        VStack(spacing: 0) {
-            globalBanners
+        TimelineView(.periodic(from: .now, by: 60)) { _ in
+            VStack(spacing: 0) {
+                globalBanners
 
-            if let selected = activeDetailAccount {
-                AccountDetailPanel(
-                    account: selected,
-                    onEdit: { openEditProvider(selected) },
-                    onRequestDelete: { pendingDeleteAccount = selected }
-                )
-                .id(selected.id)
-            } else {
-                overviewCanvas
+                if let selected = activeDetailAccount {
+                    AccountDetailPanel(
+                        account: selected,
+                        onEdit: { openEditProvider(selected) },
+                        onRequestDelete: { pendingDeleteAccount = selected }
+                    )
+                    .id(selected.id)
+                } else {
+                    overviewCanvas
+                }
             }
+            .background(Color(nsColor: .windowBackgroundColor))
         }
-        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     @ViewBuilder
@@ -447,6 +449,7 @@ struct DashboardWindowView: View {
                 compact: false,
                 isDownloading: isDownloading,
                 downloadedFileURL: downloadedURL,
+                errorMessage: store.updateState.errorMessage,
                 onPrimaryAction: {
                     if let downloadedURL {
                         store.openDownloadedUpdate(downloadedURL)
@@ -702,6 +705,7 @@ struct DashboardWindowView: View {
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.secondary)
                     if let nextReset,
+                       store.preferences.showResetCountdown,
                        let countdown = BalanceFormatter.compactResetCountdown(until: nextReset.resetsAt) {
                         HStack(alignment: .firstTextBaseline, spacing: 5) {
                             Text(countdown)
@@ -715,6 +719,16 @@ struct DashboardWindowView: View {
                             }
                         }
                         .lineLimit(1)
+                        Text("\(nextReset.account.displayName) · \(nextReset.window.displayTitle)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else if let nextReset,
+                              let clock = BalanceFormatter.exactResetTime(nextReset.resetsAt) {
+                        Text(clock)
+                            .font(.system(size: 18, weight: .semibold))
+                            .monospacedDigit()
+                            .lineLimit(1)
                         Text("\(nextReset.account.displayName) · \(nextReset.window.displayTitle)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -1424,8 +1438,7 @@ private struct OverviewSubscriptionRow: View {
     }
 
     var body: some View {
-        Button(action: onSelect) {
-            HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
                 // Col 1: Provider identity
                 HStack(spacing: 10) {
                     ProviderMarkView(
@@ -1565,6 +1578,7 @@ private struct OverviewSubscriptionRow: View {
                     if isRefreshing {
                         ProgressView().controlSize(.small)
                     } else if let soonest = soonestReset,
+                              preferences.showResetCountdown,
                               let countdown = BalanceFormatter.compactResetCountdown(until: soonest.date) {
                         Text(countdown)
                             .font(.caption.weight(.semibold))
@@ -1579,6 +1593,14 @@ private struct OverviewSubscriptionRow: View {
                                 .font(.caption2)
                                 .foregroundStyle(.tertiary)
                         }
+                    } else if let soonest = soonestReset,
+                              let exact = BalanceFormatter.exactResetTime(soonest.date) {
+                        Text(exact)
+                            .font(.caption.weight(.semibold))
+                            .monospacedDigit()
+                        Text(soonest.window.compactTag)
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
                     } else {
                         Text("—")
                             .font(.caption)
@@ -1592,13 +1614,12 @@ private struct OverviewSubscriptionRow: View {
                     .foregroundStyle(.tertiary)
                     .opacity(isHovered ? 0.9 : 0.35)
                     .frame(width: 12)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .background(isHovered ? Color.primary.opacity(0.035) : Color.clear)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(isHovered ? Color.primary.opacity(0.035) : Color.clear)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onSelect)
         .onHover { isHovered = $0 }
     }
 }
@@ -1632,8 +1653,7 @@ private struct OverviewAPICreditRow: View {
     }
 
     var body: some View {
-        Button(action: onSelect) {
-            HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
                 // Col 1: Identity
                 HStack(spacing: 10) {
                     ProviderMarkView(
@@ -1807,13 +1827,12 @@ private struct OverviewAPICreditRow: View {
                     .foregroundStyle(.tertiary)
                     .opacity(isHovered ? 0.9 : 0.35)
                     .frame(width: 12)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .background(isHovered ? Color.primary.opacity(0.035) : Color.clear)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(isHovered ? Color.primary.opacity(0.035) : Color.clear)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onSelect)
         .onHover { isHovered = $0 }
     }
 }

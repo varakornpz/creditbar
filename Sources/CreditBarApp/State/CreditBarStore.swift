@@ -38,13 +38,26 @@ enum AppUpdateState: Equatable {
     case available(UpdateReleaseInfo)
     case downloading(UpdateReleaseInfo)
     case downloaded(UpdateReleaseInfo, fileURL: URL)
+    case downloadFailed(UpdateReleaseInfo, message: String)
     case unsupportedOS(UpdateReleaseInfo, requiredOS: String)
     case error(String)
 
     var availableRelease: UpdateReleaseInfo? {
         switch self {
-        case .available(let release), .downloading(let release), .downloaded(let release, _):
+        case .available(let release),
+             .downloading(let release),
+             .downloaded(let release, _),
+             .downloadFailed(let release, _):
             return release
+        default:
+            return nil
+        }
+    }
+
+    var errorMessage: String? {
+        switch self {
+        case .error(let message), .downloadFailed(_, let message):
+            return message
         default:
             return nil
         }
@@ -196,6 +209,9 @@ final class CreditBarStore {
     private var autoRefreshTask: Task<Void, Never>?
     private var autoUpdateTask: Task<Void, Never>?
     private var wakeObserver: NSObjectProtocol?
+    private var isCheckingUpdatesInBackground: Bool = false
+    private var accountRevisions: [UUID: Int] = [:]
+    private var pendingRefreshAccountIDs: Set<UUID> = []
 
     private var activeSecretStore: SecretStoreProtocol {
         #if CREDITBAR_DEMO
@@ -629,6 +645,9 @@ final class CreditBarStore {
         #else
         apply(state: sharedStore.loadState())
         #endif
+        if !isDemoMode, sharedStore.lastCorruptBackupURL != nil {
+            statusBannerMessage = "Previous saved state could not be read and was backed up before resetting."
+        }
     }
 
     private func apply(state: SharedAppState) {
@@ -789,6 +808,7 @@ final class CreditBarStore {
         }
 
         recomputeSnapshotStatus(for: account.id)
+        accountRevisions[account.id, default: 0] += 1
 
         // If the user explicitly pinned a provider while Menu Bar was Icon Only, switch to Pinned mode
         // so the percentage/balance immediately appears in the top Menu Bar.
@@ -802,8 +822,12 @@ final class CreditBarStore {
 
         persistState()
 
-        Task {
-            await refreshAccount(id: account.id)
+        if refreshingAccountIDs.contains(account.id) {
+            pendingRefreshAccountIDs.insert(account.id)
+        } else {
+            Task {
+                await refreshAccount(id: account.id)
+            }
         }
     }
 
@@ -813,6 +837,8 @@ final class CreditBarStore {
         snapshots.removeValue(forKey: id)
         history.removeAll { $0.accountID == id }
         refreshingAccountIDs.remove(id)
+        pendingRefreshAccountIDs.remove(id)
+        accountRevisions.removeValue(forKey: id)
         keychainLockedAccountIDs.remove(id)
         if standaloneEditorAccount?.id == id {
             standaloneEditorAccount = nil
@@ -838,12 +864,14 @@ final class CreditBarStore {
     func toggleEnabled(for id: UUID) {
         guard let index = accounts.firstIndex(where: { $0.id == id }) else { return }
         accounts[index].isEnabled.toggle()
+        probeKeychainAccess()
         persistState()
     }
 
     func setEnabled(accountID: UUID, isEnabled: Bool) {
         guard let index = accounts.firstIndex(where: { $0.id == accountID }) else { return }
         accounts[index].isEnabled = isEnabled
+        probeKeychainAccess()
         persistState()
     }
 
@@ -854,6 +882,7 @@ final class CreditBarStore {
             changed = true
         }
         if changed {
+            probeKeychainAccess()
             persistState()
             Task { await refreshAll() }
         }
@@ -924,6 +953,7 @@ final class CreditBarStore {
         if previousSpendOnly != accounts[index].isSpendOnlyTracker {
             history.removeAll { $0.accountID == accountID }
         }
+        accountRevisions[accountID, default: 0] += 1
         recomputeSnapshotStatus(for: accountID)
         persistState()
     }
@@ -1021,6 +1051,7 @@ final class CreditBarStore {
         } else if !accounts[index].hiddenQuotaWindowIDs.contains(windowID) {
             accounts[index].hiddenQuotaWindowIDs.append(windowID)
         }
+        accountRevisions[accountID, default: 0] += 1
         recomputeSnapshotStatus(for: accountID)
         persistState()
     }
@@ -1028,6 +1059,7 @@ final class CreditBarStore {
     func resetQuotaWindowVisibility(accountID: UUID) {
         guard let index = accounts.firstIndex(where: { $0.id == accountID }) else { return }
         accounts[index].hiddenQuotaWindowIDs = []
+        accountRevisions[accountID, default: 0] += 1
         recomputeSnapshotStatus(for: accountID)
         persistState()
     }
@@ -1060,24 +1092,37 @@ final class CreditBarStore {
         guard !isUnlockingKeychain else { return }
         isUnlockingKeychain = true
 
+        let sessionIsDemo = isDemoMode
         let previouslyLocked = keychainLockedAccountIDs
         let secretStore = activeSecretStore
-        let keychainIDs = accounts.filter(\.usesKeychainSecret).map(\.id)
+        let keychainIDs = accounts
+            .filter { $0.isEnabled && $0.usesKeychainSecret }
+            .map(\.id)
 
         let stillLocked: Set<UUID> = await Task.detached(priority: .userInitiated) {
             secretStore.unlockAll(knownAccountIDs: keychainIDs)
         }.value
 
         isUnlockingKeychain = false
-        keychainLockedAccountIDs = stillLocked
+        guard sessionIsDemo == isDemoMode else { return }
+
+        let activeEnabledKeychainIDs = Set(
+            accounts
+                .filter { $0.isEnabled && $0.usesKeychainSecret }
+                .map(\.id)
+        )
+        let filteredStillLocked = stillLocked.intersection(activeEnabledKeychainIDs)
+        keychainLockedAccountIDs = filteredStillLocked
         persistState()
 
-        if stillLocked.count < keychainIDs.count || stillLocked.isEmpty {
+        if filteredStillLocked.count < keychainIDs.count || filteredStillLocked.isEmpty {
             if !isRefreshingAll {
                 await refreshAll(allowKeychainInteraction: false)
             } else {
-                let newlyUnlocked = previouslyLocked.subtracting(stillLocked)
-                for id in newlyUnlocked where accounts.contains(where: { $0.id == id && $0.isEnabled }) {
+                let newlyUnlocked = previouslyLocked
+                    .subtracting(filteredStillLocked)
+                    .intersection(activeEnabledKeychainIDs)
+                for id in newlyUnlocked {
                     await refreshAccount(id: id, allowKeychainInteraction: false)
                 }
             }
@@ -1125,8 +1170,10 @@ final class CreditBarStore {
             return
         }
 
+        var startedRevisions: [UUID: Int] = [:]
         for (account, _) in pairs {
             refreshingAccountIDs.insert(account.id)
+            startedRevisions[account.id] = accountRevisions[account.id, default: 0]
         }
 
         let fetchedSnapshots: [BalanceSnapshot] = await withTaskGroup(of: BalanceSnapshot.self) { group in
@@ -1144,30 +1191,46 @@ final class CreditBarStore {
 
         guard sessionIsDemo == isDemoMode else {
             refreshingAccountIDs.removeAll()
+            pendingRefreshAccountIDs.removeAll()
             return
         }
 
+        var queuedResyncIDs: [UUID] = []
         for snap in fetchedSnapshots {
             refreshingAccountIDs.remove(snap.accountID)
             guard let account = accounts.first(where: { $0.id == snap.accountID }) else {
+                pendingRefreshAccountIDs.remove(snap.accountID)
+                continue
+            }
+            if pendingRefreshAccountIDs.remove(snap.accountID) != nil {
+                queuedResyncIDs.append(snap.accountID)
                 continue
             }
             let previousStatus = snapshots[snap.accountID]?.status
             snapshots[snap.accountID] = snap
-            history = SharedStore.appendingHistory(from: snap, into: history)
-            maybeNotifyLowBalance(account: account, previous: previousStatus, current: snap)
+            if startedRevisions[snap.accountID] != accountRevisions[snap.accountID, default: 0] {
+                recomputeSnapshotStatus(for: snap.accountID)
+            }
+            let effectiveSnap = snapshots[snap.accountID] ?? snap
+            history = SharedStore.appendingHistory(from: effectiveSnap, into: history)
+            maybeNotifyLowBalance(account: account, previous: previousStatus, current: effectiveSnap)
         }
 
         let now = Date()
         lastSyncDate = now
         lastFullSyncDate = now
         persistState()
+
+        for id in queuedResyncIDs {
+            Task { await refreshAccount(id: id) }
+        }
     }
 
     func refreshAccount(id: UUID, allowKeychainInteraction: Bool = false) async {
         guard !refreshingAccountIDs.contains(id) else { return }
         guard let account = accounts.first(where: { $0.id == id }) else { return }
         let sessionIsDemo = isDemoMode
+        let startedRevision = accountRevisions[id, default: 0]
 
         let key: String
         if account.usesKeychainSecret {
@@ -1196,13 +1259,24 @@ final class CreditBarStore {
 
         guard sessionIsDemo == isDemoMode,
               let currentAccount = accounts.first(where: { $0.id == id }) else {
+            pendingRefreshAccountIDs.remove(id)
+            return
+        }
+
+        if pendingRefreshAccountIDs.remove(id) != nil {
+            refreshingAccountIDs.remove(id)
+            Task { await refreshAccount(id: id) }
             return
         }
 
         snapshots[id] = snap
-        history = SharedStore.appendingHistory(from: snap, into: history)
+        if startedRevision != accountRevisions[id, default: 0] {
+            recomputeSnapshotStatus(for: id)
+        }
+        let effectiveSnap = snapshots[id] ?? snap
+        history = SharedStore.appendingHistory(from: effectiveSnap, into: history)
         lastSyncDate = Date()
-        maybeNotifyLowBalance(account: currentAccount, previous: previousStatus, current: snap)
+        maybeNotifyLowBalance(account: currentAccount, previous: previousStatus, current: effectiveSnap)
         persistState()
     }
 
@@ -1339,7 +1413,10 @@ final class CreditBarStore {
         let title: String
         let bodyText: String
         if account.isSubscription {
-            let lowest = BalanceFormatter.formatPercent(current.lowestRemainingPercent)
+            let visibleLowest = account.visibleQuotaWindows(from: current.quotaWindows)
+                .map(\.remainingPercent)
+                .min() ?? current.lowestRemainingPercent
+            let lowest = BalanceFormatter.formatPercent(visibleLowest)
             title = current.status == .depleted
                 ? "\(account.displayName) quota reached"
                 : "\(account.displayName) quota running low"
@@ -1399,16 +1476,28 @@ final class CreditBarStore {
 
     func checkForUpdates(userInitiated: Bool) async {
         guard !updateState.isBusy else { return }
+        if !userInitiated && isCheckingUpdatesInBackground {
+            return
+        }
 
+        let sessionIsDemo = isDemoMode
         if userInitiated {
             dismissedUpdateBannerVersion = nil
             updateState = .checking
+        } else {
+            isCheckingUpdatesInBackground = true
+        }
+        defer {
+            if !userInitiated {
+                isCheckingUpdatesInBackground = false
+            }
         }
 
         #if CREDITBAR_DEMO
         if isDemoMode {
             guard userInitiated else { return }
             try? await Task.sleep(for: .milliseconds(350))
+            guard sessionIsDemo == isDemoMode else { return }
             let nextMinor = AppVersion(
                 major: currentAppVersion.major,
                 minor: currentAppVersion.minor + 1,
@@ -1442,24 +1531,41 @@ final class CreditBarStore {
             includePrereleases: false
         )
 
+        guard sessionIsDemo == isDemoMode else { return }
+        if !userInitiated && updateState.isBusy {
+            return
+        }
+
         let now = Date()
         switch outcome {
-        case .updateAvailable(let release, let newETag):
+        case .updateAvailable(let release, _):
             preferences.lastUpdateCheckAt = now
-            if let newETag { preferences.lastUpdateETag = newETag }
+            // Never cache an ETag while an update is pending; otherwise a 304 on next launch hides it.
+            preferences.lastUpdateETag = nil
             if userInitiated && preferences.skippedUpdateVersion == release.version {
                 preferences.skippedUpdateVersion = nil
             }
-            updateState = .available(release)
+            if case .downloaded(let existing, let fileURL) = updateState,
+               existing.version == release.version,
+               FileManager.default.fileExists(atPath: fileURL.path) {
+                updateState = .downloaded(release, fileURL: fileURL)
+            } else {
+                updateState = .available(release)
+            }
             persistState()
 
         case .upToDate(_, _, let newETag):
             preferences.lastUpdateCheckAt = now
-            if let newETag { preferences.lastUpdateETag = newETag }
+            preferences.lastUpdateETag = newETag
             if userInitiated {
                 updateState = .upToDate(checkedAt: now)
-            } else if case .available = updateState {
-                updateState = .idle
+            } else {
+                switch updateState {
+                case .available, .error, .downloadFailed:
+                    updateState = .idle
+                default:
+                    break
+                }
             }
             persistState()
 
@@ -1471,9 +1577,10 @@ final class CreditBarStore {
             }
             persistState()
 
-        case .unsupportedOS(let release, let requiredOS, let newETag):
+        case .unsupportedOS(let release, let requiredOS, _):
             preferences.lastUpdateCheckAt = now
-            if let newETag { preferences.lastUpdateETag = newETag }
+            // Clear ETag so upgrading macOS later immediately re-evaluates compatibility.
+            preferences.lastUpdateETag = nil
             if userInitiated {
                 updateState = .unsupportedOS(release, requiredOS: requiredOS.description)
             }
@@ -1488,6 +1595,7 @@ final class CreditBarStore {
 
     func downloadAndOpenUpdate(_ release: UpdateReleaseInfo) async {
         guard !updateState.isBusy else { return }
+        let sessionIsDemo = isDemoMode
 
         #if CREDITBAR_DEMO
         if isDemoMode {
@@ -1505,18 +1613,34 @@ final class CreditBarStore {
         updateState = .downloading(release)
         do {
             let fileURL = try await updateChecker.downloadAndVerifyUpdate(release, destinationDirectory: nil)
+            guard sessionIsDemo == isDemoMode else { return }
             updateState = .downloaded(release, fileURL: fileURL)
             NSWorkspace.shared.open(fileURL)
         } catch {
-            updateState = .error(error.localizedDescription)
+            guard sessionIsDemo == isDemoMode else { return }
+            updateState = .downloadFailed(release, message: error.localizedDescription)
         }
     }
 
     func openDownloadedUpdate(_ fileURL: URL) {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            if case .downloaded(let release, _) = updateState {
+                updateState = .available(release)
+            }
+            statusBannerMessage = "The downloaded DMG was moved or deleted. Download it again to install."
+            return
+        }
         NSWorkspace.shared.open(fileURL)
     }
 
     func revealDownloadedUpdate(_ fileURL: URL) {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            if case .downloaded(let release, _) = updateState {
+                updateState = .available(release)
+            }
+            statusBannerMessage = "The downloaded DMG was moved or deleted. Download it again to install."
+            return
+        }
         NSWorkspace.shared.activateFileViewerSelecting([fileURL])
     }
 

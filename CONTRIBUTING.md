@@ -4,7 +4,7 @@ Contributions are welcome, especially new **provider presets**, **monochrome SVG
 
 ## Adding a New Provider Preset (Easiest PR)
 
-Most API providers can be added without writing any Swift code:
+Most API providers require only a monochrome SVG icon, a JSON preset entry, and registering the icon ID in one Swift array:
 
 1. **Add a monochrome SVG icon** to `Sources/CreditBarCore/Resources/ProviderIcons/<id>.svg`:
    - Use solid `#000000` fill/stroke (no background boxes or gradients).

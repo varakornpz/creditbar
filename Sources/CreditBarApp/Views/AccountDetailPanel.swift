@@ -366,6 +366,7 @@ struct AccountDetailPanel: View {
             // KPI 2: Soonest Reset
             kpiCard(title: "Soonest Reset") {
                 if let soonest,
+                   store.preferences.showResetCountdown,
                    let countdown = BalanceFormatter.compactResetCountdown(until: soonest.1) {
                     Text(countdown)
                         .font(.system(size: 24, weight: .semibold))
@@ -382,6 +383,16 @@ struct AccountDetailPanel: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
+                } else if let soonest,
+                          let exact = BalanceFormatter.exactResetTime(soonest.1) {
+                    Text(exact)
+                        .font(.system(size: 22, weight: .semibold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                    Text(soonest.0.displayTitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 } else {
                     Text("—")
                         .font(.system(size: 24, weight: .semibold))
@@ -393,8 +404,15 @@ struct AccountDetailPanel: View {
             }
 
             // KPI 3: Extra Usage OR Pace Summary
-            kpiCard(title: snapshot?.extraSpendText != nil ? "Additional Usage" : "Quota Pace") {
-                if let extra = snapshot?.extraSpendText, !extra.isEmpty {
+            let visibleExtraSpend: String? = {
+                guard account.showExtraSpend, store.preferences.showExtraSpend,
+                      let extra = snapshot?.extraSpendText, !extra.isEmpty else {
+                    return nil
+                }
+                return extra
+            }()
+            kpiCard(title: visibleExtraSpend != nil ? "Additional Usage" : "Quota Pace") {
+                if let extra = visibleExtraSpend {
                     Text(extra)
                         .font(.system(size: 20, weight: .semibold))
                         .monospacedDigit()
@@ -530,7 +548,8 @@ struct AccountDetailPanel: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 8)
-                                if let resetLabel = BalanceFormatter.resetCountdown(until: window.resetsAt) {
+                                if store.preferences.showResetCountdown,
+                                   let resetLabel = BalanceFormatter.resetCountdown(until: window.resetsAt) {
                                     if let exact = BalanceFormatter.exactResetTime(window.resetsAt) {
                                         Text("\(resetLabel) · \(exact)")
                                             .font(.caption)
@@ -542,6 +561,12 @@ struct AccountDetailPanel: View {
                                             .foregroundStyle(.secondary)
                                             .monospacedDigit()
                                     }
+                                } else if !store.preferences.showResetCountdown,
+                                          let exact = BalanceFormatter.exactResetTime(window.resetsAt) {
+                                    Text(exact)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
                                 }
                             }
                         }

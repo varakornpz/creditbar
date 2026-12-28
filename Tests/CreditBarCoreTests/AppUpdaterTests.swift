@@ -288,4 +288,76 @@ struct AppUpdaterTests {
         #expect(decoded.lastUpdateCheckAt == nil)
         #expect(decoded.lastUpdateETag == nil)
     }
+
+    @Test("Enforces strict SemVer parsing/ordering, 300s download timeout, summary line, and fallback ETag isolation")
+    func strictSemVerTimeoutSummaryAndFallbackETag() async {
+        // Strict SemVer rejects empty segments and orders ASCII consistently with Equatable
+        #expect(AppVersion(string: "1..2") == nil)
+        #expect(AppVersion(string: "0.2.0-beta..1") == nil)
+        let upper = AppVersion(string: "0.2.0-BETA")!
+        let lower = AppVersion(string: "0.2.0-beta")!
+        #expect(upper != lower)
+        #expect(upper < lower)
+        #expect(!(lower < upper))
+
+        // Dedicated update session must allow large DMG downloads beyond BalanceFetcher's 20s cap
+        let defaultSession = UpdateChecker.makeDefaultSession()
+        #expect(defaultSession.configuration.timeoutIntervalForResource >= 300)
+
+        // shortSummaryLine skips bare headers like "## CreditBar v0.2.0" but preserves real summaries
+        let releaseWithColonSummary = UpdateReleaseInfo(
+            version: "0.2.0",
+            downloadURL: URL(string: "https://example.com/CreditBar.dmg")!,
+            releaseNotes: "CreditBar v0.2.0: Universal macOS release."
+        )
+        #expect(releaseWithColonSummary.shortSummaryLine == "CreditBar v0.2.0: Universal macOS release.")
+        let releaseWithBareHeading = UpdateReleaseInfo(
+            version: "0.2.0",
+            downloadURL: URL(string: "https://example.com/CreditBar.dmg")!,
+            releaseNotes: "## CreditBar v0.2.0\n\nFaster sync and fixes."
+        )
+        #expect(releaseWithBareHeading.shortSummaryLine == "Faster sync and fixes.")
+        #expect(releaseWithBareHeading.hasChecksum == false)
+
+        // GitHub API fallback must NOT leak its ETag into primary manifest cache
+        let checker = UpdateChecker(
+            manifestURL: URL(string: "https://updates.creditbar.test/latest.json")!,
+            gitHubFallbackURL: URL(string: "https://api.github.test/repos/varakornpz/creditbar/releases/latest")!,
+            session: makeMockSession()
+        )
+        UpdateMockURLProtocol.handler = { req in
+            if req.url!.host == "updates.creditbar.test" {
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!
+                return (resp, Data())
+            }
+            let body = """
+            {
+              "tag_name": "v0.5.0",
+              "html_url": "https://github.com/varakornpz/creditbar/releases/tag/v0.5.0",
+              "assets": [
+                { "name": "CreditBar-0.5.0-universal.dmg", "browser_download_url": "https://github.com/varakornpz/creditbar/releases/download/v0.5.0/CreditBar-0.5.0-universal.dmg" }
+              ]
+            }
+            """.data(using: .utf8)!
+            let resp = HTTPURLResponse(
+                url: req.url!,
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: ["ETag": "\"gh-api-etag\""]
+            )!
+            return (resp, body)
+        }
+        let outcome = await checker.checkForUpdates(
+            currentVersion: AppVersion(major: 0, minor: 1, patch: 0),
+            currentOSVersion: AppVersion(major: 15, minor: 0, patch: 0),
+            etag: nil,
+            includePrereleases: false
+        )
+        if case .updateAvailable(let rel, let returnedETag) = outcome {
+            #expect(rel.version == "0.5.0")
+            #expect(returnedETag == nil)
+        } else {
+            Issue.record("Expected updateAvailable from fallback with nil etag, got \(outcome)")
+        }
+    }
 }

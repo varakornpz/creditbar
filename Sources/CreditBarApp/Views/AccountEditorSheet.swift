@@ -24,6 +24,7 @@ struct AccountEditorSheet: View {
     @State private var accountEmail: String = ""
     @State private var lowQuotaThresholdText: String = "15"
     @State private var tokenBundle: SubscriptionTokenBundle?
+    @State private var didAuthenticateFreshOAuth: Bool = false
     @State private var manualTokenText: String = ""
     @State private var showManualToken: Bool = false
     @State private var detectedLocal: DetectedSubscription?
@@ -1618,7 +1619,11 @@ struct AccountEditorSheet: View {
 
     private func handleSaveAction() {
         let account = buildDraftAccount()
-        let secret = resolvedSecretToSave()
+        let preserveExistingOAuthToken = existingAccount != nil
+            && accountKind == .subscription
+            && subscriptionAuthMode == .oauth
+            && !didAuthenticateFreshOAuth
+        let secret = preserveExistingOAuthToken ? "" : resolvedSecretToSave()
         if existingAccount == nil, let match = store.findDuplicate(for: account, secret: secret) {
             pendingDuplicateSave = (draft: account, secret: secret, match: match)
             return
@@ -1810,12 +1815,14 @@ struct AccountEditorSheet: View {
     }
 
     private func applySubscriptionProvider(_ provider: SubscriptionProvider) {
+        cancelActiveSignIn()
         let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedName.isEmpty || trimmedName == lastAutoDisplayName {
             displayName = provider.displayName
         }
         lastAutoDisplayName = provider.displayName
         tokenBundle = nil
+        didAuthenticateFreshOAuth = false
         manualTokenText = ""
         accountEmail = ""
         loginErrorMessage = nil
@@ -1929,6 +1936,7 @@ struct AccountEditorSheet: View {
                 )
                 await MainActor.run {
                     self.tokenBundle = result.tokenBundle
+                    self.didAuthenticateFreshOAuth = true
                     if self.accountEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         self.accountEmail = result.tokenBundle.accountLabel ?? ""
                     }
@@ -2071,6 +2079,12 @@ struct AccountEditorSheet: View {
         Task {
             let result = await store.testConnection(account: draft, apiKey: key)
             testResult = result
+            if let existing = existingAccount,
+               accountKind == .subscription,
+               subscriptionAuthMode == .oauth,
+               let latestStored = SubscriptionTokenBundle.decode(from: store.loadAPIKey(for: existing.id)) {
+                tokenBundle = latestStored
+            }
             if accountKind == .apiCredit,
                !result.snapshot.isError {
                 let detected = result.snapshot.currency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()

@@ -374,6 +374,11 @@ public enum MenuBarLayoutStyle: String, Codable, CaseIterable, Sendable, Identif
         case .pillChips: return "Pill Chips"
         }
     }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .labeledTwoLine
+    }
 }
 
 public enum AppThemePreference: String, Codable, CaseIterable, Sendable, Identifiable {
@@ -389,6 +394,11 @@ public enum AppThemePreference: String, Codable, CaseIterable, Sendable, Identif
         case .light: return "Light"
         case .dark: return "Dark"
         }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .system
     }
 }
 
@@ -411,6 +421,11 @@ public enum QuotaMetricStyle: String, Codable, CaseIterable, Sendable, Identifia
         case .used: return "used"
         }
     }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .remaining
+    }
 }
 
 public enum PopoverDensity: String, Codable, CaseIterable, Sendable, Identifiable {
@@ -424,6 +439,11 @@ public enum PopoverDensity: String, Codable, CaseIterable, Sendable, Identifiabl
         case .comfortable: return "Comfortable"
         case .compact: return "Compact"
         }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .comfortable
     }
 }
 
@@ -440,6 +460,11 @@ public enum GaugeColorStyle: String, Codable, CaseIterable, Sendable, Identifiab
         case .accent: return "System accent"
         case .semantic: return "Status color"
         }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .monochrome
     }
 }
 
@@ -582,12 +607,26 @@ public struct SharedAppState: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        accounts = try c.decodeIfPresent([TrackedAccount].self, forKey: .accounts) ?? []
-        snapshots = try c.decodeIfPresent([UUID: BalanceSnapshot].self, forKey: .snapshots) ?? [:]
-        history = try c.decodeIfPresent([BalanceHistoryPoint].self, forKey: .history) ?? []
-        customPresets = try c.decodeIfPresent([ProviderPreset].self, forKey: .customPresets) ?? []
-        preferences = try c.decodeIfPresent(AppPreferences.self, forKey: .preferences) ?? AppPreferences()
-        keychainApprovalNeeded = try c.decodeIfPresent(Bool.self, forKey: .keychainApprovalNeeded) ?? false
-        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+        accounts = (try? c.decodeIfPresent([LossyElement<TrackedAccount>].self, forKey: .accounts))?
+            .compactMap(\.value) ?? []
+        snapshots = (try? c.decodeIfPresent([UUID: BalanceSnapshot].self, forKey: .snapshots)) ?? [:]
+        history = (try? c.decodeIfPresent([LossyElement<BalanceHistoryPoint>].self, forKey: .history))?
+            .compactMap(\.value) ?? []
+        customPresets = (try? c.decodeIfPresent([LossyElement<ProviderPreset>].self, forKey: .customPresets))?
+            .compactMap(\.value) ?? []
+        preferences = (try? c.decodeIfPresent(AppPreferences.self, forKey: .preferences)) ?? AppPreferences()
+        keychainApprovalNeeded = (try? c.decodeIfPresent(Bool.self, forKey: .keychainApprovalNeeded)) ?? false
+        updatedAt = (try? c.decodeIfPresent(Date.self, forKey: .updatedAt)) ?? Date()
+    }
+}
+
+/// Decodes array items individually so a single schema-incompatible item (e.g. after downgrading)
+/// never discards the rest of the user's saved state.
+private struct LossyElement<Element: Decodable>: Decodable {
+    let value: Element?
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        self.value = try? container.decode(Element.self)
     }
 }

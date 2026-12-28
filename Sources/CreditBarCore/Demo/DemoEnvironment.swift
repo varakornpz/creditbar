@@ -1,3 +1,4 @@
+#if DEBUG || CREDITBAR_DEMO
 import Foundation
 
 /// Completely isolated demo fixtures and offline simulated fetcher.
@@ -791,3 +792,4 @@ public final class DemoBalanceFetcher: BalanceFetching, @unchecked Sendable {
         return root
     }
 }
+#endif

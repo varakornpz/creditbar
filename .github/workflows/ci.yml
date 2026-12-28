@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   test-and-build:
     name: Test & Build (macOS)
@@ -20,17 +23,39 @@ jobs:
           swift --version
           xcodebuild -version
 
+      - name: Verify Xcode project is in sync
+        run: |
+          python3 scripts/generate_xcodeproj.py
+          git diff --exit-code CreditBar.xcodeproj/project.pbxproj
+
       - name: Run CreditBarCore unit tests
         env:
           CORESVG_VERBOSE: "1"
-        run: swift test
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee /tmp/swift-test.log
+          if grep -qi "coresvg" /tmp/swift-test.log; then
+            echo "Error: CoreSVG warnings detected during swift test" >&2
+            exit 1
+          fi
 
-      - name: Build CreditBar app & WidgetKit extension
+      - name: Build Debug (arm64)
         run: |
           xcodebuild \
             -project CreditBar.xcodeproj \
             -scheme CreditBar \
             -configuration Debug \
             -destination "platform=macOS,arch=arm64" \
+            CODE_SIGN_IDENTITY="-" \
+            build
+
+      - name: Build Release Universal (arm64 + x86_64)
+        run: |
+          xcodebuild \
+            -project CreditBar.xcodeproj \
+            -scheme CreditBar \
+            -configuration Release \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
             CODE_SIGN_IDENTITY="-" \
             build

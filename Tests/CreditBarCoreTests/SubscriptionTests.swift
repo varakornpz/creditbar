@@ -893,4 +893,37 @@ struct SubscriptionTests {
         #expect(SubscriptionProvider.gemini.defaultQuotaWindowSpecs.map(\.id) == ["pro", "flash", "flash-lite"])
         #expect(SubscriptionProvider.grok.defaultQuotaWindowSpecs.map(\.id) == ["weekly"])
     }
+
+    @Test("Marks depleted quota with time remaining as fastPace and labels Z.AI Daily/Monthly limits accurately")
+    func depletedPaceAndZAIDailyMonthlyLabels() {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+
+        // 100% used (0% left) with 16h remaining in a 7d window (elapsed ~90%) must be .fastPace, not .onPace
+        let depletedEarly = QuotaWindow(
+            id: "weekly",
+            label: "Weekly",
+            usedPercent: 100,
+            resetsAt: now.addingTimeInterval(16 * 3600),
+            periodSeconds: 604_800
+        )
+        #expect(depletedEarly.paceStatus(now: now) == .fastPace)
+
+        // Z.AI unit 3 = Session (5h), unit 4 = Daily (1d), unit 6 = Weekly (7d), unit 5 = Monthly (30d)
+        let zaiAccount = TrackedAccount.subscription(provider: .zai, authMode: .manualToken)
+        let zaiJSON = """
+        {
+          "code": 200,
+          "data": {
+            "limits": [
+              { "type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 20 },
+              { "type": "TOKENS_LIMIT", "unit": 4, "number": 1, "percentage": 40 },
+              { "type": "TOKENS_LIMIT", "unit": 6, "number": 1, "percentage": 60 },
+              { "type": "TOKENS_LIMIT", "unit": 5, "number": 1, "percentage": 80 }
+            ]
+          }
+        }
+        """.data(using: .utf8)!
+        let parsed = SubscriptionUsageParser.parseZAIUsage(data: zaiJSON, account: zaiAccount, now: now)
+        #expect(parsed.quotaWindows?.map(\.label) == ["Session", "Daily", "Weekly", "Monthly"])
+    }
 }

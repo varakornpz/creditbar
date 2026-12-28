@@ -1010,7 +1010,16 @@ public enum SubscriptionUsageParser {
                 default: continue
                 }
                 let durationSec = max(1, Int((unitSeconds * number).rounded()))
-                let label = durationSec < 86_400 ? "Session" : "Weekly"
+                let label: String
+                if durationSec < 86_400 {
+                    label = "Session"
+                } else if durationSec < 604_800 {
+                    label = "Daily"
+                } else if durationSec < 2_592_000 {
+                    label = "Weekly"
+                } else {
+                    label = "Monthly"
+                }
                 let resetsAt = parseFlexibleDate(entry["nextResetTime"])
                 windows.append(QuotaWindow(
                     id: "\(label.lowercased())-\(durationSec)",

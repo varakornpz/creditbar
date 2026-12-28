@@ -131,6 +131,7 @@ Production release builds exclude Demo Mode at compile time (`#if CREDITBAR_DEMO
 │   ├── generate_xcodeproj.py                      # Deterministic Xcode project generator
 │   ├── generate_app_icon.swift                    # Compiles AppIcon.svg into multi-size AppIcon.icns
 │   ├── generate_dmg_background.swift              # Generates Retina (@1x/@2x) DMG installer background
+│   ├── generate_dmg_dsstore.py                    # Headless .DS_Store layout generator fallback for CI
 │   └── package_dmg.sh                             # Builds styled Universal .dmg, SHA-256, and latest.json
 ├── Sources/
 │   ├── CreditBarCore/
@@ -151,7 +152,7 @@ Production release builds exclude Demo Mode at compile time (`#if CREDITBAR_DEMO
 
 ## Contributing
 
-Contributions are welcome, especially new provider presets and monochrome SVG icons. See [CONTRIBUTING.md](CONTRIBUTING.md) for a step-by-step guide, or open a [Provider Preset Request](.github/ISSUE_TEMPLATE/provider_request.yml).
+Contributions are welcome, especially new provider presets and monochrome SVG icons. See [CONTRIBUTING.md](CONTRIBUTING.md) for a step-by-step guide, or open a [Provider Preset Request](https://github.com/varakornpz/creditbar/issues/new?template=provider_request.yml).
 
 ## License
 
