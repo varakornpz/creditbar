@@ -1031,6 +1031,10 @@ struct DashboardWindowView: View {
     // MARK: - Helpers & Derived Data
 
     private func openAddProvider(_ request: NewAccountDraftRequest) {
+        if store.isAddProviderWindowOpen && store.isAddProviderSigningIn {
+            WindowLauncher.focusAddProviderIfOpen()
+            return
+        }
         store.prepareStandaloneAdd(request)
         WindowLauncher.openAddProvider(using: openWindow)
     }

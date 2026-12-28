@@ -146,8 +146,8 @@ struct SettingsView: View {
                 SettingsRowDivider()
 
                 SettingsToggleRow(
-                    title: "Show icon in Dock",
-                    subtitle: "When off, CreditBar stays quietly in the Menu Bar even after closing windows.",
+                    title: "Always show icon in Dock",
+                    subtitle: "When off, CreditBar appears in the Dock and ⌘Tab only while a window is open, then hides quietly in the Menu Bar.",
                     isOn: Binding(
                         get: { store.preferences.showDockIcon },
                         set: { newValue in store.updatePreferences { $0.showDockIcon = newValue } }

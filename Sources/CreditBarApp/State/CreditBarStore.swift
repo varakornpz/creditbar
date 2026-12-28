@@ -53,6 +53,24 @@ final class CreditBarStore {
     var standaloneEditorAccount: TrackedAccount?
     var standaloneDraftRequest: NewAccountDraftRequest?
     var standaloneEditorNonce: UUID = UUID()
+    var isAddProviderWindowOpen: Bool = false
+    var isAddProviderSigningIn: Bool = false
+    var isAddProviderFloating: Bool = false
+    var activeSignInProviderName: String?
+
+    var activeAddProviderBannerTitle: String {
+        if isAddProviderSigningIn, let name = activeSignInProviderName, !name.isEmpty {
+            return "Waiting for \(name) sign-in…"
+        }
+        return standaloneEditorAccount == nil ? "Add Provider is open" : "Edit Provider is open"
+    }
+
+    var activeAddProviderBannerSubtitle: String {
+        if isAddProviderSigningIn {
+            return "Bring back the window to finish connecting or paste a code."
+        }
+        return "Return to your open provider window."
+    }
 
     /// Subscriptions locally detected from Codex CLI, Claude Code, Cursor, or GitHub Copilot on this Mac.
     var detectedLocalSubscriptions: [DetectedSubscription] = []
@@ -626,18 +644,7 @@ final class CreditBarStore {
     }
 
     func applyDockIconPreference() {
-        let target: NSApplication.ActivationPolicy = preferences.showDockIcon ? .regular : .accessory
-        guard NSApplication.shared.activationPolicy() != target else { return }
-        let activeWindow = NSApplication.shared.keyWindow ?? NSApplication.shared.mainWindow
-        NSApplication.shared.setActivationPolicy(target)
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        if let activeWindow {
-            DispatchQueue.main.async {
-                NSApplication.shared.activate(ignoringOtherApps: true)
-                activeWindow.makeKeyAndOrderFront(nil)
-                activeWindow.orderFrontRegardless()
-            }
-        }
+        AppWindowCoordinator.shared.updateAlwaysShowDockIcon(preferences.showDockIcon)
     }
 
     func applyThemePreference() {

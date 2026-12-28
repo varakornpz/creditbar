@@ -1178,11 +1178,32 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
                 connection: connection,
                 status: "200 OK",
                 body: """
-                <!doctype html><html><body style="font-family:-apple-system,system-ui,sans-serif;text-align:center;padding:64px;color:#111;">
+                <!doctype html>
+                <html>
+                <head>
+                <meta charset="utf-8">
+                <meta name="viewport" content="width=device-width,initial-scale=1">
+                <title>Signed in to CreditBar</title>
+                <style>
+                :root { color-scheme: light dark; }
+                body { font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; text-align: center; padding: 64px 24px; margin: 0; color: #1d1d1f; background: #fff; }
+                h2 { font-size: 20px; font-weight: 600; margin: 0 0 8px; }
+                p { color: #6e6e73; font-size: 14px; margin: 0 0 22px; }
+                a.btn { display: inline-block; padding: 9px 18px; border-radius: 8px; background: #007aff; color: #fff; text-decoration: none; font-size: 13.5px; font-weight: 500; }
+                a.btn:hover { background: #0066d6; }
+                @media (prefers-color-scheme: dark) {
+                  body { color: #f5f5f7; background: #1c1c1e; }
+                  p { color: #98989d; }
+                }
+                </style>
+                </head>
+                <body>
                 <h2>Signed in to CreditBar</h2>
-                <p style="color:#666;">You can close this tab and return to CreditBar.</p>
-                <script>setTimeout(()=>window.close(), 1200);</script>
-                </body></html>
+                <p>Authorization complete. You can close this tab or return directly to CreditBar.</p>
+                <a class="btn" href="creditbar://resume-add">Return to CreditBar</a>
+                <script>setTimeout(()=>window.close(), 1800);</script>
+                </body>
+                </html>
                 """,
                 contentType: "text/html; charset=utf-8"
             )

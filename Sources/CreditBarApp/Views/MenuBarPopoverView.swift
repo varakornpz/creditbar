@@ -34,6 +34,17 @@ struct MenuBarPopoverView: View {
                 DemoModeBanner(compact: true)
             }
             #endif
+            if store.isAddProviderWindowOpen {
+                ActiveEditorResumeBanner(
+                    title: store.activeAddProviderBannerTitle,
+                    subtitle: store.activeAddProviderBannerSubtitle,
+                    isSigningIn: store.isAddProviderSigningIn,
+                    onResume: {
+                        WindowLauncher.focusAddProviderIfOpen()
+                        dismiss()
+                    }
+                )
+            }
             if store.needsKeychainUnlock {
                 KeychainApprovalBanner(
                     lockedNames: store.keychainLockedAccountNames,
@@ -308,6 +319,11 @@ struct MenuBarPopoverView: View {
     }
 
     private func openAddProvider() {
+        if store.isAddProviderWindowOpen && store.standaloneEditorAccount == nil {
+            WindowLauncher.focusAddProviderIfOpen()
+            dismiss()
+            return
+        }
         store.prepareStandaloneAdd()
         WindowLauncher.openAddProvider(using: openWindow)
         dismiss()

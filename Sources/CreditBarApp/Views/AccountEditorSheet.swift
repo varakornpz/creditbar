@@ -155,7 +155,7 @@ struct AccountEditorSheet: View {
     // MARK: - Header & Full-Width Type Switcher
 
     private var sheetHeader: some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(existingAccount == nil ? "Add Provider" : "Edit Provider")
                     .font(.headline)
@@ -169,6 +169,25 @@ struct AccountEditorSheet: View {
                 .lineLimit(1)
             }
             Spacer(minLength: 8)
+            if isStandaloneWindow {
+                Button {
+                    store.isAddProviderFloating.toggle()
+                } label: {
+                    Image(systemName: store.isAddProviderFloating ? "pin.fill" : "pin")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(store.isAddProviderFloating ? Color.accentColor : .secondary)
+                        .frame(width: 14, height: 14)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(store.isAddProviderFloating ? Color.accentColor : nil)
+                .help(
+                    store.isAddProviderFloating
+                        ? "Unpin window from staying above other apps"
+                        : "Keep window above your browser while signing in or copying keys"
+                )
+                .accessibilityLabel(store.isAddProviderFloating ? "Unpin window" : "Keep window on top")
+            }
             Button("Cancel") {
                 closeEditor()
             }
@@ -521,33 +540,39 @@ struct AccountEditorSheet: View {
                     if let prompt = activeLoginPrompt {
                         switch prompt {
                         case .deviceCode(let userCode, let verifyURL):
-                            HStack(spacing: 8) {
-                                Text(userCode)
-                                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .fill(Color.primary.opacity(0.06))
-                                    )
-                                    .textSelection(.enabled)
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Code copied to your clipboard — press ⌘V in your browser to approve.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
 
-                                Button(copiedDeviceCode ? "Copied" : "Copy Code") {
-                                    NSPasteboard.general.clearContents()
-                                    NSPasteboard.general.setString(userCode, forType: .string)
-                                    copiedDeviceCode = true
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                                        copiedDeviceCode = false
+                                HStack(spacing: 8) {
+                                    Text(userCode)
+                                        .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .fill(Color.primary.opacity(0.06))
+                                        )
+                                        .textSelection(.enabled)
+
+                                    Button(copiedDeviceCode ? "Copied" : "Copy Code") {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(userCode, forType: .string)
+                                        copiedDeviceCode = true
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                                            copiedDeviceCode = false
+                                        }
                                     }
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
 
-                                Button("Open Page") {
-                                    NSWorkspace.shared.open(verifyURL)
+                                    Button("Open Page") {
+                                        NSWorkspace.shared.open(verifyURL)
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.small)
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
                             }
                         case .browser(let authURL, let acceptsPaste, let hint):
                             Text(hint)
@@ -1538,8 +1563,12 @@ struct AccountEditorSheet: View {
         loginErrorMessage = nil
         pastedCodeText = ""
         activeLoginPrompt = nil
+        copiedDeviceCode = false
 
         let provider = subscriptionProvider
+        store.isAddProviderSigningIn = true
+        store.activeSignInProviderName = provider.displayName
+
         let (stream, continuation) = AsyncStream<String>.makeStream()
         pastedCodeContinuation = continuation
 
@@ -1554,7 +1583,10 @@ struct AccountEditorSheet: View {
                             switch prompt {
                             case .browser(let url, _, _):
                                 NSWorkspace.shared.open(url)
-                            case .deviceCode(_, let verifyURL):
+                            case .deviceCode(let userCode, let verifyURL):
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(userCode, forType: .string)
+                                self.copiedDeviceCode = true
                                 NSWorkspace.shared.open(verifyURL)
                             }
                         }
@@ -1571,19 +1603,29 @@ struct AccountEditorSheet: View {
                     }
                     self.isSigningIn = false
                     self.activeLoginPrompt = nil
-                    NSApplication.shared.activate(ignoringOtherApps: true)
+                    self.store.isAddProviderSigningIn = false
+                    self.store.activeSignInProviderName = nil
+                    if !WindowLauncher.focusAddProviderIfOpen() {
+                        NSRunningApplication.current.activate(options: [.activateAllWindows])
+                        NSApplication.shared.activate(ignoringOtherApps: true)
+                    }
                     self.runLiveTest()
                 }
             } catch is CancellationError {
                 await MainActor.run {
                     self.isSigningIn = false
                     self.activeLoginPrompt = nil
+                    self.store.isAddProviderSigningIn = false
+                    self.store.activeSignInProviderName = nil
                 }
             } catch {
                 await MainActor.run {
                     self.isSigningIn = false
                     self.activeLoginPrompt = nil
+                    self.store.isAddProviderSigningIn = false
+                    self.store.activeSignInProviderName = nil
                     self.loginErrorMessage = error.localizedDescription
+                    _ = WindowLauncher.focusAddProviderIfOpen()
                 }
             }
         }
@@ -1596,6 +1638,8 @@ struct AccountEditorSheet: View {
         pastedCodeContinuation = nil
         isSigningIn = false
         activeLoginPrompt = nil
+        store.isAddProviderSigningIn = false
+        store.activeSignInProviderName = nil
     }
 
     private func splitPaths(_ text: String) -> [String] {

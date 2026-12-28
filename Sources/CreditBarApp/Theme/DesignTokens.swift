@@ -409,6 +409,57 @@ struct KeychainApprovalBanner: View {
     }
 }
 
+/// Subtle accent banner shown in the Menu Bar popover whenever the Add/Edit Provider window is
+/// already open behind another app (such as a browser during sign-in or API key copy).
+struct ActiveEditorResumeBanner: View {
+    let title: String
+    let subtitle: String
+    let isSigningIn: Bool
+    let onResume: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 9) {
+            ZStack {
+                if isSigningIn {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.75)
+                } else {
+                    Image(systemName: "macwindow")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            .frame(width: 16, height: 16)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 6)
+
+            Button("Show", action: onResume)
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .background(Color.accentColor.opacity(0.09))
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Color.accentColor.opacity(0.24))
+                .frame(height: 1)
+        }
+    }
+}
+
 /// Native refresh icon that spins cleanly around the symbol's optical circle center on macOS 15+
 /// (using SF Symbols `.rotate.clockwise.byLayer` with smooth forward deceleration and zero reverse
 /// rewind), falling back to a fixed-size native spinner on macOS 14.
