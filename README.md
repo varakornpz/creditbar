@@ -9,23 +9,27 @@
 
 CreditBar keeps your **15 AI subscriptions** (ChatGPT, Claude, Antigravity, Cursor, GitHub Copilot, Gemini CLI, Grok, OpenCode Go, Amp, Devin, Kiro, Z.AI, MiniMax, Kimi Code, Ollama Cloud) and your **API credits and monthly spend** (OpenAI Admin, Claude Admin, OpenUncensored, OpenRouter, DeepSeek, SiliconFlow, Moonshot, NanoGPT, OneAPI / NewAPI, or any custom JSON REST endpoint) in one native SwiftUI app.
 
-[Getting Started](#getting-started) · [Features](#features) · [Supported Providers](#supported-providers) · [Security](#security--privacy) · [Project Structure](#project-structure) · [Contributing](#contributing)
+[Getting Started](#getting-started) · [Features](#features) · [Supported Providers](#supported-providers) · [Security](#security--privacy) · [Development](#development) · [Contributing](#contributing)
 
 ---
 
 ## Getting Started
 
-### Option 1: Download Pre-Built `.dmg` (No Xcode Needed)
+### Download (`.dmg`)
 
 1. Download the latest `CreditBar-*-universal.dmg` (Apple Silicon and Intel Macs, macOS 14.0+) from [GitHub Releases](https://github.com/varakornpz/creditbar/releases).
 2. Open the `.dmg` and drag **CreditBar.app** into **Applications**.
-3. **Gatekeeper note (unsigned builds):** Until notarized with an Apple Developer ID certificate, macOS may block the first launch. Allow it via **System Settings -> Privacy & Security -> Open Anyway**, or run:
+3. **First launch (unsigned app):** CreditBar is an indie open-source project and isn't signed with a paid Apple Developer ID yet, so macOS will show an "unidentified developer" warning the first time you open it. To allow it, go to **System Settings -> Privacy & Security -> Open Anyway**, or remove the quarantine flag in Terminal:
    ```bash
    xattr -cr /Applications/CreditBar.app
    ```
-4. To add Desktop Widgets, right-click your macOS desktop, choose **Edit Widgets...**, and search for **CreditBar** (Small, Medium, or Large).
+4. **Desktop Widgets:** Right-click your macOS desktop, choose **Edit Widgets...**, and search for **CreditBar** (Small, Medium, or Large).
 
-### Option 2: Build & Run Locally (Xcode 16+ / Swift 6)
+### Automatic Updates
+
+CreditBar checks GitHub Releases once a day for new versions and verifies downloaded `.dmg` files with SHA-256 before opening. You can check manually anytime from **CreditBar -> Check for Updates...** or turn off automatic checks in **Settings -> General**.
+
+### Build from Source (Xcode 16+ / Swift 6)
 
 ```bash
 git clone https://github.com/varakornpz/creditbar.git
@@ -33,43 +37,20 @@ cd creditbar
 open CreditBar.xcodeproj
 ```
 
-Select the **CreditBar** scheme and press **Cmd + R** (uses ad-hoc signing; no paid Apple Developer account required).
-
-### CLI Testing, Build & DMG Packaging
-
-```bash
-# Run all 56 Swift Testing unit tests across 7 suites
-swift test
-
-# Build a styled Universal (arm64 + x86_64) Release .dmg, SHA-256, and latest.json into dist/
-./scripts/package_dmg.sh 0.1.0
-
-# Build a local DMG with Demo Mode enabled (-D CREDITBAR_DEMO)
-ENABLE_DEMO=1 ./scripts/package_dmg.sh 0.1.0
-
-# Cut an automated GitHub Release (Universal .dmg, SHA-256, latest.json) via GitHub Actions
-git tag v0.1.0 && git push origin v0.1.0
-
-# Regenerate CreditBar.xcodeproj after adding or removing Swift or SVG files
-python3 scripts/generate_xcodeproj.py
-```
-
-### Software Updates
-
-CreditBar checks for updates silently every 24 hours (configurable in **Settings -> General -> Software Update**, or manually via **CreditBar -> Check for Updates...** or `creditbar://updates`). By default it reads `latest.json` from GitHub Releases and verifies the `.dmg` SHA-256 digest before opening. Self-hosted mirrors can override `CreditBarUpdateFeedURL` in `Sources/CreditBarApp/Resources/Info.plist`.
+Select the **CreditBar** scheme and press **Cmd + R**. It uses ad-hoc signing, so you don't need a paid Apple Developer account.
 
 ---
 
 ## Features
 
-- **15 AI Subscriptions + API Credits in One Place:** Track 5h Session, 24h Daily, 7d Weekly, and Monthly quota windows with live reset countdowns alongside prepaid API wallets and official OpenAI / Claude Admin monthly spend.
-- **Live Menu Bar Readouts & Privacy Mode:** Choose from 4 display modes (`Pinned providers`, `Most urgent`, `Only when low`, `Icon only`) and 3 styles (`Labeled`, `Compact`, and `Pill Chips` with adaptive contrast on light or dark wallpapers). Press `Shift+Cmd+P` to mask Menu Bar values while screen-sharing.
-- **In-Place Popover Controls:** Click any provider in the Menu Bar popover to inspect quotas, toggle visible windows, pin to the Menu Bar, or edit low alerts without opening a separate window (`Cmd+[` returns to the list).
-- **Master-Detail Dashboard:** 2-column layout with Overview telemetry, a 7-day portfolio balance trend, direct provider sidebar, full-width detail panels, 7D/30D history charts with alert thresholds, Quota Pace countdowns with clock markers, and CSV export.
-- **Dynamic Dock Visibility:** Stays out of the Dock when all windows are closed, and appears automatically in the Dock and `Cmd+Tab` whenever Dashboard, Settings, or Add Provider is open (with an option in Settings to always keep the Dock icon visible).
-- **Interactive Desktop Widgets (`WidgetKit`):** Small, Medium, and Large widgets with monochrome brand marks, reset countdowns, burn rate, and `creditbar://` deep links straight to the clicked provider.
-- **Prepaid Wallets, Admin Cost Trackers & Live JSON Inspector:** Prepaid wallets show remaining balance, daily burn rate, and estimated runway rather than fake percentages (with an optional Reference Budget if you want a progress bar). Official OpenAI and Claude Admin presets track month-to-date USD spend, or remaining monthly budget when a Reference Budget is set. For any custom REST API, click **Test Connection** and select fields directly in the Live JSON Inspector.
-- **Built-In Update Checker:** Checks `latest.json` (with GitHub Releases API fallback) every 24 hours using `ETag` caching, validates SemVer 2.0 and macOS minimum version requirements, and verifies downloaded `.dmg` files with SHA-256 before opening.
+- **15 AI Subscriptions + API Credits Together:** Track 5h Session, 24h Daily, 7d Weekly, and Monthly quota windows with live reset countdowns alongside prepaid API wallets and official OpenAI / Claude Admin monthly spend.
+- **Live Menu Bar Readouts & Privacy Mode:** Choose from 4 display modes (`Pinned providers`, `Most urgent`, `Only when low`, `Icon only`) and 3 styles (`Labeled`, `Compact`, and `Pill Chips` with adaptive contrast on light or dark wallpapers). Press `Shift+Cmd+P` to hide Menu Bar numbers while screen-sharing.
+- **Quick Popover Controls:** Click any provider in the Menu Bar popover to inspect quotas, toggle visible windows, pin to the Menu Bar, or adjust low-balance alerts directly inside the popover (`Cmd+[` goes back).
+- **Full Dashboard:** Overview summary, 7-day portfolio balance trend, per-provider 7D/30D history charts with low-alert lines, quota pace countdowns with clock markers, and CSV export.
+- **Quiet in the Dock:** Stays in the Menu Bar when all windows are closed, and appears in the Dock and `Cmd+Tab` only while Dashboard, Settings, or Add Provider is open (with an option in Settings to keep the Dock icon visible).
+- **Interactive Desktop Widgets (`WidgetKit`):** Small, Medium, and Large widgets with monochrome brand marks, reset countdowns, burn rate, and one-click deep links straight to the provider in CreditBar.
+- **Prepaid Wallets, Admin Cost Trackers & Live JSON Inspector:** Prepaid wallets display remaining balance, daily burn rate, and estimated days left, with an optional Reference Budget if you want a progress bar. Official OpenAI and Claude Admin presets track month-to-date USD spend, or remaining monthly budget when a Reference Budget is set. For any custom REST API, click **Test Connection** and pick fields directly in the Live JSON Inspector.
+- **Built-In Updates:** Checks GitHub Releases automatically for new versions and verifies each `.dmg` with SHA-256 before opening.
 
 ---
 
@@ -99,7 +80,7 @@ CreditBar checks for updates silently every 24 hours (configurable in **Settings
 
 | Provider | Billing Style | Method | Default Endpoint |
 | :--- | :--- | :--- | :--- |
-| **OpenUncensored** | Prepaid wallet | `GET` | `https://api.openuncensored.com/v1/credits` *(editable)* |
+| **OpenUncensored** | Prepaid wallet | `GET` | `https://api.openuncensored.com/v1/credits` |
 | **OpenRouter (Credits)** | Cumulative credits | `GET` | `https://openrouter.ai/api/v1/credits` |
 | **OpenRouter (Key Limit)** | Key cap | `GET` | `https://openrouter.ai/api/v1/key` |
 | **OpenAI API (Admin)** | Monthly spend / budget | `GET` | `https://api.openai.com/v1/organization/costs` (`sk-admin-...`) |
@@ -118,16 +99,34 @@ You can also **Import / Export Preset JSON files** from the Dashboard to share c
 
 ## Security & Privacy
 
-- **100% Local-First:** No backend servers, no user accounts, and no analytics or telemetry. Requests go directly from your Mac to your configured provider endpoints.
-- **Consolidated Keychain Vault:** API keys and OAuth tokens are stored in a single macOS Keychain vault item (`creditbar-vault-v1` under service `com.creditbar.apikeys`), so macOS prompts for Keychain access at most once after an app update instead of once per provider.
+- **100% Local-First:** No backend servers, no user accounts, and no analytics or telemetry. All requests go directly from your Mac to your configured provider endpoints.
+- **Single macOS Keychain Vault:** API keys and OAuth tokens are stored together in one macOS Keychain item under `com.creditbar.apikeys`, so macOS prompts for Keychain access at most once after an app update instead of once per provider.
 - **Direct Local CLI Reads:** Subscriptions using local apps or CLIs (such as Codex CLI, Claude Code, Antigravity `agy`, Gemini CLI, Cursor, and Kiro) read live local credentials directly without duplicating them into Keychain.
-- **Production-Safe Demo Isolation:** Offline Demo Mode is gated behind a compile-time flag (`#if CREDITBAR_DEMO`) and completely excluded from Production release builds.
+- **Verified Updates:** Update checks run over HTTPS only, and every downloaded `.dmg` is verified against its published SHA-256 checksum before opening.
 
 See [SECURITY.md](SECURITY.md) for full details.
 
 ---
 
-## Project Structure
+## Development
+
+```bash
+# Run unit tests (Swift Testing)
+swift test
+
+# Package a styled Universal (arm64 + x86_64) Release .dmg, SHA-256, and latest.json into dist/
+./scripts/package_dmg.sh 0.1.0
+
+# Build a local DMG with offline Demo Mode enabled (-D CREDITBAR_DEMO)
+ENABLE_DEMO=1 ./scripts/package_dmg.sh 0.1.0
+
+# Regenerate CreditBar.xcodeproj after adding or removing Swift or SVG files
+python3 scripts/generate_xcodeproj.py
+```
+
+Production release builds exclude Demo Mode at compile time (`#if CREDITBAR_DEMO`). If you host your own update feed, override `CreditBarUpdateFeedURL` in `Sources/CreditBarApp/Resources/Info.plist`.
+
+### Project Structure
 
 ```text
 ├── Package.swift                                  # SwiftPM manifest for CreditBarCore + tests
@@ -149,7 +148,7 @@ See [SECURITY.md](SECURITY.md) for full details.
 │   │   └── Resources/                             # default-presets.json & monochrome ProviderIcons/*.svg
 │   ├── CreditBarApp/                              # MenuBarExtra, Popover, Dashboard, Detail Panel, Editor, Settings
 │   └── CreditBarWidget/                           # WidgetKit Desktop Widgets (Small / Medium / Large)
-└── Tests/CreditBarCoreTests/                      # 56 Swift Testing unit tests across 7 suites
+└── Tests/CreditBarCoreTests/                      # Unit tests (Swift Testing)
 ```
 
 ---

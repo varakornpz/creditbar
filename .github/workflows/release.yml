@@ -45,7 +45,7 @@ jobs:
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
           cat > /tmp/changelog-summary.txt <<EOF
-          CreditBar ${TAG} — Universal macOS release (Apple Silicon & Intel, macOS 14.0+).
+          CreditBar ${TAG}: Universal macOS release (Apple Silicon & Intel, macOS 14.0+).
           EOF
 
       - name: Build Universal Release .dmg & Update Manifest
@@ -75,7 +75,7 @@ jobs:
           ### Installation
           1. Download **CreditBar-${VERSION}-universal.dmg** below (Universal binary for Apple Silicon & Intel Macs, macOS 14.0+).
           2. Open the `.dmg` and drag **CreditBar.app** into **Applications**.
-          3. **Unsigned build Gatekeeper note:** Until notarized with a paid Apple Developer ID certificate, macOS may block the first launch. Allow it via **System Settings -> Privacy & Security -> Open Anyway**, or run:
+          3. **First launch (unsigned app):** CreditBar is an indie open-source project and isn't signed with a paid Apple Developer ID yet, so macOS will show an "unidentified developer" warning the first time you open it. To allow it, go to **System Settings -> Privacy & Security -> Open Anyway**, or run:
              \`\`\`bash
              xattr -cr /Applications/CreditBar.app
              \`\`\`
