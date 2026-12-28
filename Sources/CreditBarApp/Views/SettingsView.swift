@@ -7,6 +7,7 @@ import CreditBarCore
 struct SettingsView: View {
     @Environment(CreditBarStore.self) private var store
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var copiedPath = false
     @State private var pendingDeleteAccount: TrackedAccount?
@@ -771,17 +772,19 @@ struct SettingsView: View {
                     Group {
                         if let rendered = MenuBarItemRenderer.render(
                             entries: menuBarPreviewEntries,
-                            style: store.preferences.menuBarLayoutStyle
+                            style: store.preferences.menuBarLayoutStyle,
+                            isDark: colorScheme == .dark
                         ) {
+                            let mode: Image.TemplateRenderingMode = rendered.isTemplate ? .template : .original
                             if rendered.size.width > 340 {
                                 ScrollView(.horizontal, showsIndicators: false) {
                                     Image(nsImage: rendered)
-                                        .renderingMode(.template)
+                                        .renderingMode(mode)
                                 }
                                 .frame(maxWidth: 340)
                             } else {
                                 Image(nsImage: rendered)
-                                    .renderingMode(.template)
+                                    .renderingMode(mode)
                             }
                         } else if let icon = MenuBarLogo.templateImage {
                             Image(nsImage: icon)

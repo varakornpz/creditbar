@@ -380,24 +380,10 @@ struct CreditBarApp: App {
                     wireDeepLinkHandler()
                 }
         } label: {
-            Group {
-                if let rendered = MenuBarItemRenderer.render(
-                    entries: store.menuBarM2Entries,
-                    style: store.preferences.menuBarLayoutStyle
-                ) {
-                    Image(nsImage: rendered)
-                        .renderingMode(.template)
-                } else if let icon = MenuBarLogo.templateImage {
-                    Image(nsImage: icon)
-                        .renderingMode(.template)
-                } else {
-                    Image(systemName: "creditcard")
+            MenuBarStatusLabel(store: store)
+                .onAppear {
+                    wireDeepLinkHandler()
                 }
-            }
-            .accessibilityLabel(store.menuBarAccessibilitySummary)
-            .onAppear {
-                wireDeepLinkHandler()
-            }
         }
         .menuBarExtraStyle(.window)
 
@@ -602,7 +588,33 @@ struct MenuBarM2Entry: Equatable {
     }
 }
 
-/// Renders one or more `MenuBarM2Entry` items into a Retina-crisp template `NSImage` (22pt tall)
+/// Renders the macOS `MenuBarExtra` status label with live `@Environment(\.colorScheme)` awareness
+/// so M11 Soft Pill Chips adapt their frosted dark/light scrim cleanly to the Menu Bar appearance.
+private struct MenuBarStatusLabel: View {
+    let store: CreditBarStore
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Group {
+            if let rendered = MenuBarItemRenderer.render(
+                entries: store.menuBarM2Entries,
+                style: store.preferences.menuBarLayoutStyle,
+                isDark: colorScheme == .dark
+            ) {
+                Image(nsImage: rendered)
+                    .renderingMode(rendered.isTemplate ? .template : .original)
+            } else if let icon = MenuBarLogo.templateImage {
+                Image(nsImage: icon)
+                    .renderingMode(.template)
+            } else {
+                Image(systemName: "creditcard")
+            }
+        }
+        .accessibilityLabel(store.menuBarAccessibilitySummary)
+    }
+}
+
+/// Renders one or more `MenuBarM2Entry` items into a Retina-crisp `NSImage` (22pt tall)
 /// for macOS `MenuBarExtra` and the live `Settings → Display` preview.
 @MainActor
 enum MenuBarItemRenderer {
@@ -614,14 +626,14 @@ enum MenuBarItemRenderer {
     private static let tagValueGap: CGFloat = 3.5
     private static let dividerSidePadding: CGFloat = 6.5
 
-    // M11 Soft Pill Chips metrics
-    private static let pillHeight: CGFloat = 18.0
-    private static let pillCornerRadius: CGFloat = 5.0
-    private static let pillPadX: CGFloat = 5.5
-    private static let pillIconSide: CGFloat = 10.5
-    private static let pillBrandLogoSize = NSSize(width: 13.0, height: 10.5)
-    private static let pillIconGap: CGFloat = 4.0
-    private static let pillDualGap: CGFloat = 3.5
+    // M11 Adaptive Scrim Pill metrics
+    private static let pillHeight: CGFloat = 18.5
+    private static let pillCornerRadius: CGFloat = 5.5
+    private static let pillPadX: CGFloat = 6.0
+    private static let pillIconSide: CGFloat = 11.0
+    private static let pillBrandLogoSize = NSSize(width: 13.5, height: 11.0)
+    private static let pillIconGap: CGFloat = 4.5
+    private static let pillDualGap: CGFloat = 4.0
     private static let pillInterSpacing: CGFloat = 4.5
 
     private static let tagFont = NSFont.systemFont(ofSize: 7.5, weight: .semibold)
@@ -633,27 +645,40 @@ enum MenuBarItemRenderer {
     private static let compactInlineFont = NSFont.monospacedDigitSystemFont(ofSize: 12.0, weight: .medium)
     private static let pillPrimaryFont = NSFont.monospacedDigitSystemFont(ofSize: 11.0, weight: .semibold)
     private static let pillSecondaryFont = NSFont.monospacedDigitSystemFont(ofSize: 10.0, weight: .medium)
-    private static let pillSingleFont = NSFont.monospacedDigitSystemFont(ofSize: 11.0, weight: .medium)
+    private static let pillSingleFont = NSFont.monospacedDigitSystemFont(ofSize: 11.0, weight: .semibold)
 
     private static var lastEntries: [MenuBarM2Entry] = []
     private static var lastStyle: MenuBarLayoutStyle = .labeledTwoLine
+    private static var lastIsDark: Bool = true
     private static var lastImage: NSImage?
 
     static func render(
         entries: [MenuBarM2Entry],
-        style: MenuBarLayoutStyle = .labeledTwoLine
+        style: MenuBarLayoutStyle = .labeledTwoLine,
+        isDark: Bool = true
     ) -> NSImage? {
         guard !entries.isEmpty else { return nil }
-        if entries == lastEntries, style == lastStyle, let cached = lastImage {
+        if entries == lastEntries, style == lastStyle, isDark == lastIsDark, let cached = lastImage {
             return cached
         }
 
-        let measured = entries.map { measureBlock($0, style: style) }
+        let measured = entries.map { measureBlock($0, style: style, isDark: isDark) }
         let isPillStyle = (style == .pillChips)
         let separatorUnit: CGFloat = isPillStyle ? pillInterSpacing : (dividerSidePadding * 2 + 1.0)
         let dividersWidth = CGFloat(max(0, measured.count - 1)) * separatorUnit
         let contentWidth = measured.reduce(0) { $0 + $1.totalWidth } + dividersWidth
         let totalWidth = ceil(contentWidth + horizontalInset * 2)
+
+        // Adaptive dark/light scrim palette for M11 Pill Chips so busy wallpapers never bleed through.
+        let pillFillColor = isDark
+            ? NSColor(calibratedWhite: 0.07, alpha: 0.78)
+            : NSColor(calibratedWhite: 1.0, alpha: 0.80)
+        let pillBorderColor = isDark
+            ? NSColor(calibratedWhite: 1.0, alpha: 0.16)
+            : NSColor(calibratedWhite: 0.0, alpha: 0.14)
+        let pillIconTint = isDark
+            ? NSColor(calibratedWhite: 1.0, alpha: 0.94)
+            : NSColor(calibratedWhite: 0.0, alpha: 0.88)
 
         let composite = NSImage(size: NSSize(width: totalWidth, height: barHeight), flipped: true) { _ in
             var x = horizontalInset
@@ -673,12 +698,28 @@ enum MenuBarItemRenderer {
                         width: block.totalWidth,
                         height: pillHeight
                     )
-                    NSColor.black.withAlphaComponent(0.11).setFill()
-                    NSBezierPath(roundedRect: pillRect, xRadius: pillCornerRadius, yRadius: pillCornerRadius).fill()
+                    let pillPath = NSBezierPath(
+                        roundedRect: pillRect,
+                        xRadius: pillCornerRadius,
+                        yRadius: pillCornerRadius
+                    )
+                    pillFillColor.setFill()
+                    pillPath.fill()
+
+                    let strokeRect = pillRect.insetBy(dx: 0.25, dy: 0.25)
+                    let strokePath = NSBezierPath(
+                        roundedRect: strokeRect,
+                        xRadius: pillCornerRadius - 0.25,
+                        yRadius: pillCornerRadius - 0.25
+                    )
+                    strokePath.lineWidth = 0.5
+                    pillBorderColor.setStroke()
+                    strokePath.stroke()
+
                     x += pillPadX
                 }
 
-                // Draw monochrome template icon
+                // Draw provider icon (tinted for full-color M11 scrim chips; monochrome template otherwise)
                 if let icon = block.icon {
                     let iconSize = block.iconSize
                     let iconRect = NSRect(
@@ -687,14 +728,18 @@ enum MenuBarItemRenderer {
                         width: iconSize.width,
                         height: iconSize.height
                     )
-                    icon.draw(
-                        in: iconRect,
-                        from: .zero,
-                        operation: .sourceOver,
-                        fraction: block.isPill ? 0.92 : 0.96,
-                        respectFlipped: true,
-                        hints: nil
-                    )
+                    if block.isPill {
+                        drawTintedIcon(icon, in: iconRect, color: pillIconTint)
+                    } else {
+                        icon.draw(
+                            in: iconRect,
+                            from: .zero,
+                            operation: .sourceOver,
+                            fraction: 0.96,
+                            respectFlipped: true,
+                            hints: nil
+                        )
+                    }
                     x += iconSize.width + (block.isPill ? pillIconGap : iconTextGap)
                 }
 
@@ -749,12 +794,33 @@ enum MenuBarItemRenderer {
             }
             return true
         }
-        composite.isTemplate = true
+        composite.isTemplate = !isPillStyle
 
         lastEntries = entries
         lastStyle = style
+        lastIsDark = isDark
         lastImage = composite
         return composite
+    }
+
+    /// Draws a monochrome template icon tinted to an exact color inside an isolated transparency layer,
+    /// preserving Retina sharpness, orientation, and anti-aliased edges over the pill scrim.
+    private static func drawTintedIcon(_ icon: NSImage, in rect: NSRect, color: NSColor) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.saveGState()
+        ctx.beginTransparencyLayer(in: rect, auxiliaryInfo: nil)
+        icon.draw(
+            in: rect,
+            from: .zero,
+            operation: .sourceOver,
+            fraction: 1.0,
+            respectFlipped: true,
+            hints: nil
+        )
+        color.setFill()
+        rect.fill(using: .sourceAtop)
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
     }
 
     private struct MeasuredBlock {
@@ -781,7 +847,7 @@ enum MenuBarItemRenderer {
         let totalWidth: CGFloat
     }
 
-    private static func measureBlock(_ entry: MenuBarM2Entry, style: MenuBarLayoutStyle) -> MeasuredBlock {
+    private static func measureBlock(_ entry: MenuBarM2Entry, style: MenuBarLayoutStyle, isDark: Bool) -> MeasuredBlock {
         let isPill = (style == .pillChips)
         let targetIconSide = isPill ? pillIconSide : iconSide
         let targetBrandSize = isPill ? pillBrandLogoSize : brandLogoSize
@@ -824,17 +890,25 @@ enum MenuBarItemRenderer {
             .font: compactInlineFont,
             .foregroundColor: NSColor.black
         ]
+
+        let pillPrimaryColor = isDark
+            ? NSColor(calibratedWhite: 1.0, alpha: 0.98)
+            : NSColor(calibratedWhite: 0.0, alpha: 0.94)
+        let pillSecondaryColor = isDark
+            ? NSColor(calibratedWhite: 1.0, alpha: 0.74)
+            : NSColor(calibratedWhite: 0.0, alpha: 0.64)
+
         let pillPrimaryAttrs: [NSAttributedString.Key: Any] = [
             .font: pillPrimaryFont,
-            .foregroundColor: NSColor.black
+            .foregroundColor: pillPrimaryColor
         ]
         let pillSecondaryAttrs: [NSAttributedString.Key: Any] = [
             .font: pillSecondaryFont,
-            .foregroundColor: NSColor.black.withAlphaComponent(0.48)
+            .foregroundColor: pillSecondaryColor
         ]
         let pillSingleAttrs: [NSAttributedString.Key: Any] = [
             .font: pillSingleFont,
-            .foregroundColor: NSColor.black
+            .foregroundColor: pillPrimaryColor
         ]
 
         let iconPrefix = icon != nil ? (iconSize.width + (isPill ? pillIconGap : iconTextGap)) : 0
