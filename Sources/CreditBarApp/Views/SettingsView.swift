@@ -794,42 +794,23 @@ struct SettingsView: View {
                         }
                     }
                     Spacer(minLength: 12)
-                    Group {
-                        if let rendered = MenuBarItemRenderer.render(
-                            entries: menuBarPreviewEntries,
-                            style: store.preferences.menuBarLayoutStyle,
-                            isDark: colorScheme == .dark
-                        ) {
-                            let mode: Image.TemplateRenderingMode = rendered.isTemplate ? .template : .original
-                            if rendered.size.width > 340 {
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    Image(nsImage: rendered)
-                                        .renderingMode(mode)
-                                }
-                                .frame(maxWidth: 340)
-                            } else {
-                                Image(nsImage: rendered)
-                                    .renderingMode(mode)
+                    if isShowingOnlyWhenLowTransitionPreview {
+                        HStack(spacing: 6) {
+                            menuBarPreviewPill {
+                                menuBarBrandIconView
                             }
-                        } else if let icon = MenuBarLogo.templateImage {
-                            Image(nsImage: icon)
-                                .renderingMode(.template)
-                        } else {
-                            Image(systemName: "creditcard")
-                                .font(.system(size: 12, weight: .medium))
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                            menuBarPreviewPill {
+                                menuBarRenderedPreviewContent(entries: menuBarPreviewEntries)
+                            }
+                        }
+                    } else {
+                        menuBarPreviewPill {
+                            menuBarRenderedPreviewContent(entries: menuBarPreviewEntries)
                         }
                     }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3)
-                    .frame(minHeight: 28)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.primary.opacity(0.07))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(CreditBarTheme.cardBorder, lineWidth: 1)
-                    )
                 }
             }
         }
@@ -1136,14 +1117,140 @@ struct SettingsView: View {
         return Set(visible.map(\.id))
     }
 
+    private var isShowingOnlyWhenLowTransitionPreview: Bool {
+        !store.preferences.hideMenuBarValues
+            && store.preferences.menuBarDisplayMode == .onlyWhenLow
+            && store.menuBarM2Entries.isEmpty
+    }
+
+    @ViewBuilder
+    private var menuBarBrandIconView: some View {
+        if let icon = MenuBarLogo.templateImage {
+            Image(nsImage: icon)
+                .renderingMode(.template)
+        } else {
+            Image(systemName: "creditcard")
+                .font(.system(size: 12, weight: .medium))
+        }
+    }
+
+    private func menuBarPreviewPill<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3)
+            .frame(minHeight: 28)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(0.07))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(CreditBarTheme.cardBorder, lineWidth: 1)
+            )
+    }
+
+    @ViewBuilder
+    private func menuBarRenderedPreviewContent(entries: [MenuBarM2Entry]) -> some View {
+        if let rendered = MenuBarItemRenderer.render(
+            entries: entries,
+            style: store.preferences.menuBarLayoutStyle,
+            isDark: colorScheme == .dark
+        ) {
+            let mode: Image.TemplateRenderingMode = rendered.isTemplate ? .template : .original
+            if rendered.size.width > 340 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Image(nsImage: rendered)
+                        .renderingMode(mode)
+                }
+                .frame(maxWidth: 340)
+            } else {
+                Image(nsImage: rendered)
+                    .renderingMode(mode)
+            }
+        } else {
+            menuBarBrandIconView
+        }
+    }
+
     private var menuBarPreviewNote: String? {
         if store.preferences.hideMenuBarValues && store.preferences.menuBarDisplayMode != .iconOnly {
             return "Privacy mode active"
         }
-        if store.preferences.menuBarDisplayMode == .onlyWhenLow && store.menuBarM2Entries.isEmpty && store.hasEnabledAccounts {
-            return "All healthy · expands on alert"
+        if isShowingOnlyWhenLowTransitionPreview {
+            return "Healthy → on low alert (sample)"
+        }
+        if store.preferences.menuBarDisplayMode == .pinnedAccount && store.menuBarM2Entries.isEmpty {
+            return store.hasEnabledAccounts ? "Sample · pin providers above" : "Sample preview"
+        }
+        if store.preferences.menuBarDisplayMode == .mostUrgent && store.menuBarM2Entries.isEmpty {
+            return "Sample preview"
         }
         return nil
+    }
+
+    private func simulatedPreviewEntry(lowAlertSample: Bool) -> MenuBarM2Entry {
+        let isUsed = store.preferences.quotaMetricStyle == .used
+        let sampleAccount = MenuBarAccountSelector.mostUrgentAccount(
+            accounts: store.sortedAccounts,
+            snapshots: store.snapshots
+        ) ?? store.sortedAccounts.first(where: \.isEnabled)
+
+        if let account = sampleAccount {
+            let markID = ProviderMarkCatalog.markID(forPresetID: account.presetID, iconName: account.iconName)
+            if account.isSubscription {
+                let topPct = lowAlertSample ? (isUsed ? "88%" : "12%") : (isUsed ? "9%" : "91%")
+                let botPct = lowAlertSample ? (isUsed ? "62%" : "38%") : (isUsed ? "15%" : "85%")
+                let windows = store.snapshots[account.id]?.quotaWindows ?? []
+                let firstTag = windows.first.map { MenuBarM2Entry.microTag(for: $0) } ?? "5H"
+                let secondTag = windows.dropFirst().first.map { MenuBarM2Entry.microTag(for: $0) } ?? "7D"
+                return MenuBarM2Entry(
+                    markID: markID,
+                    content: .dual(
+                        topTag: firstTag,
+                        topValue: topPct,
+                        bottomTag: secondTag,
+                        bottomValue: botPct
+                    )
+                )
+            }
+            let currency = (store.snapshots[account.id]?.currency ?? account.defaultCurrency).uppercased()
+            let amount: Double
+            if lowAlertSample {
+                let threshold = account.lowBalanceThreshold ?? (currency == "CNY" ? 15.0 : 2.0)
+                amount = max(threshold * 0.65, 0.5)
+            } else {
+                amount = currency == "CNY" ? 48.50 : 14.25
+            }
+            let topLabel = currency == "USD" ? "API" : currency
+            return MenuBarM2Entry(
+                markID: markID,
+                content: .single(
+                    topLabel: topLabel,
+                    bottomValue: BalanceFormatter.format(amount, currency: currency, compact: true)
+                )
+            )
+        }
+
+        if lowAlertSample {
+            return MenuBarM2Entry(
+                markID: "chatgpt",
+                content: .dual(
+                    topTag: "5H",
+                    topValue: isUsed ? "88%" : "12%",
+                    bottomTag: "7D",
+                    bottomValue: isUsed ? "62%" : "38%"
+                )
+            )
+        }
+        return MenuBarM2Entry(
+            markID: "chatgpt",
+            content: .dual(
+                topTag: "5H",
+                topValue: isUsed ? "9%" : "91%",
+                bottomTag: "7D",
+                bottomValue: isUsed ? "15%" : "85%"
+            )
+        )
     }
 
     private var menuBarPreviewEntries: [MenuBarM2Entry] {
@@ -1158,47 +1265,9 @@ struct SettingsView: View {
         case .iconOnly:
             return []
         case .pinnedAccount:
-            if store.hasEnabledAccounts {
-                return []
-            }
-            let isUsed = store.preferences.quotaMetricStyle == .used
-            return [
-                MenuBarM2Entry(
-                    markID: "chatgpt",
-                    content: .dual(
-                        topTag: "5H",
-                        topValue: isUsed ? "9%" : "91%",
-                        bottomTag: "7D",
-                        bottomValue: isUsed ? "15%" : "85%"
-                    )
-                )
-            ]
-        case .mostUrgent:
-            if store.hasEnabledAccounts {
-                return []
-            }
-            let isUsed = store.preferences.quotaMetricStyle == .used
-            return [
-                MenuBarM2Entry(
-                    markID: "antigravity",
-                    content: .dual(
-                        topTag: "PRO",
-                        topValue: isUsed ? "79%" : "21%",
-                        bottomTag: "FL",
-                        bottomValue: isUsed ? "58%" : "42%"
-                    )
-                )
-            ]
-        case .onlyWhenLow:
-            if store.hasEnabledAccounts {
-                return []
-            }
-            return [
-                MenuBarM2Entry(
-                    markID: "openuncensored",
-                    content: .single(topLabel: "API", bottomValue: "$1.38")
-                )
-            ]
+            return [simulatedPreviewEntry(lowAlertSample: false)]
+        case .mostUrgent, .onlyWhenLow:
+            return [simulatedPreviewEntry(lowAlertSample: true)]
         }
     }
 
