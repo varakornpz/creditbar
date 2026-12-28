@@ -34,6 +34,15 @@ struct MenuBarPopoverView: View {
                 DemoModeBanner(compact: true)
             }
             #endif
+            if store.needsKeychainUnlock {
+                KeychainApprovalBanner(
+                    lockedNames: store.keychainLockedAccountNames,
+                    compact: true,
+                    onUnlock: {
+                        Task { await store.unlockKeychainAndRefresh() }
+                    }
+                )
+            }
             accountListSection
             Divider()
             footerSection

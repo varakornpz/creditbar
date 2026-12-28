@@ -166,6 +166,7 @@ struct BalanceWidgetEntry: TimelineEntry {
     let preferences: AppPreferences
     let lastUpdated: Date?
     let isDemo: Bool
+    let keychainApprovalNeeded: Bool
     let isPlaceholder: Bool
 
     init(
@@ -174,6 +175,7 @@ struct BalanceWidgetEntry: TimelineEntry {
         preferences: AppPreferences = AppPreferences(),
         lastUpdated: Date?,
         isDemo: Bool,
+        keychainApprovalNeeded: Bool = false,
         isPlaceholder: Bool
     ) {
         self.date = date
@@ -181,6 +183,7 @@ struct BalanceWidgetEntry: TimelineEntry {
         self.preferences = preferences
         self.lastUpdated = lastUpdated
         self.isDemo = isDemo
+        self.keychainApprovalNeeded = keychainApprovalNeeded
         self.isPlaceholder = isPlaceholder
     }
 
@@ -395,6 +398,7 @@ struct BalanceTimelineProvider: TimelineProvider {
             preferences: state.preferences,
             lastUpdated: latest,
             isDemo: isDemo,
+            keychainApprovalNeeded: state.keychainApprovalNeeded,
             isPlaceholder: false
         )
     }
@@ -551,7 +555,23 @@ struct BalanceWidgetEntryView: View {
 
     private var subtleFooter: some View {
         HStack(spacing: 6) {
-            if entry.isDemo {
+            if entry.keychainApprovalNeeded, let unlockURL = URL(string: "creditbar://unlock") {
+                Link(destination: unlockURL) {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "lock.shield.fill")
+                            .font(.system(size: 8.5, weight: .semibold))
+                        Text("Unlock Keychain")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(Color(nsColor: .systemOrange))
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        Capsule().fill(Color(nsColor: .systemOrange).opacity(0.14))
+                    )
+                }
+            } else if entry.isDemo {
                 Text("DEMO")
                     .font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(.secondary)

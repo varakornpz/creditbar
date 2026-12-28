@@ -344,3 +344,67 @@ private struct OptionalDisclosureCardModifier: ViewModifier {
         }
     }
 }
+
+/// Calm amber notice shown when macOS Keychain requires re-approving access to saved API keys
+/// (for example right after an app update), explaining why macOS prompts for the login password.
+struct KeychainApprovalBanner: View {
+    let lockedNames: [String]
+    var compact: Bool = false
+    let onUnlock: () -> Void
+    var onEditFirst: (() -> Void)? = nil
+
+    private var providerSummary: String {
+        switch lockedNames.count {
+        case 0: return "saved API keys"
+        case 1: return lockedNames[0]
+        case 2: return "\(lockedNames[0]) & \(lockedNames[1])"
+        default: return "\(lockedNames[0]) & \(lockedNames.count - 1) others"
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: compact ? .top : .center, spacing: 9) {
+            Image(systemName: "lock.shield.fill")
+                .font(.system(size: compact ? 13 : 14, weight: .medium))
+                .foregroundStyle(CreditBarTheme.warning)
+                .padding(.top, compact ? 1 : 0)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Keychain approval needed")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+
+                Text(
+                    compact
+                        ? "After an update, macOS asks your login password once for \(providerSummary). Choose Always Allow."
+                        : "macOS requires your login password once after updating CreditBar to unlock Keychain access for \(providerSummary). Click Unlock and choose Always Allow."
+                )
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 6)
+
+            HStack(spacing: 6) {
+                if !compact, let onEditFirst {
+                    Button("Re-enter key", action: onEditFirst)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+
+                Button("Unlock", action: onUnlock)
+                    .buttonStyle(.bordered)
+                    .controlSize(compact ? .mini : .small)
+            }
+        }
+        .padding(.horizontal, compact ? 11 : 16)
+        .padding(.vertical, compact ? 9 : 10)
+        .background(CreditBarTheme.warning.opacity(0.11))
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(CreditBarTheme.warning.opacity(0.28))
+                .frame(height: 1)
+        }
+    }
+}

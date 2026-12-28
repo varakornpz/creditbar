@@ -31,8 +31,19 @@ final class CreditBarStore {
     #endif
     var isRefreshingAll: Bool = false
     var refreshingAccountIDs: Set<UUID> = []
+    var keychainLockedAccountIDs: Set<UUID> = []
     var lastSyncDate: Date?
     var statusBannerMessage: String?
+
+    var needsKeychainUnlock: Bool {
+        !keychainLockedAccountIDs.isEmpty
+    }
+
+    var keychainLockedAccountNames: [String] {
+        accounts
+            .filter { keychainLockedAccountIDs.contains($0.id) }
+            .map(\.displayName)
+    }
 
     /// In-Dashboard sheet coordination.
     var shouldPresentAddSheet: Bool = false
@@ -85,6 +96,7 @@ final class CreditBarStore {
             }
         )
         loadInitialSession()
+        probeKeychainAccess()
         scanLocalSubscriptions()
         startAutoRefreshLoop()
     }
@@ -412,6 +424,7 @@ final class CreditBarStore {
             history: history,
             customPresets: customPresets,
             preferences: preferences,
+            keychainApprovalNeeded: needsKeychainUnlock,
             updatedAt: Date()
         )
     }
@@ -498,7 +511,7 @@ final class CreditBarStore {
         if let account = accounts.first(where: { $0.id == accountID }), !account.usesKeychainSecret {
             return ""
         }
-        return activeSecretStore.loadSecret(for: accountID) ?? ""
+        return activeSecretStore.loadSecretResult(for: accountID, allowInteraction: false).value ?? ""
     }
 
     func upsertAccount(_ account: TrackedAccount, apiKey: String) {
@@ -506,9 +519,12 @@ final class CreditBarStore {
         if account.usesKeychainSecret && !trimmedKey.isEmpty {
             do {
                 try activeSecretStore.saveSecret(trimmedKey, for: account.id)
+                keychainLockedAccountIDs.remove(account.id)
             } catch {
                 statusBannerMessage = error.localizedDescription
             }
+        } else if !account.usesKeychainSecret {
+            keychainLockedAccountIDs.remove(account.id)
         }
 
         if let index = accounts.firstIndex(where: { $0.id == account.id }) {
@@ -533,6 +549,7 @@ final class CreditBarStore {
         accounts.removeAll { $0.id == id }
         snapshots.removeValue(forKey: id)
         history.removeAll { $0.accountID == id }
+        keychainLockedAccountIDs.remove(id)
         if removedAccount?.usesKeychainSecret ?? true {
             try? activeSecretStore.deleteSecret(for: id)
         }
@@ -651,9 +668,34 @@ final class CreditBarStore {
         persistState()
     }
 
-    // MARK: - Refreshing
+    // MARK: - Keychain Probe & Refreshing
 
-    func refreshAll() async {
+    /// Non-interactively checks whether any saved Keychain secret requires macOS approval
+    /// (for example after an ad-hoc build update), surfacing a calm amber notice instead of a surprise popup.
+    func probeKeychainAccess() {
+        guard !isDemoMode else {
+            keychainLockedAccountIDs.removeAll()
+            return
+        }
+        var locked: Set<UUID> = []
+        for account in accounts where account.isEnabled && account.usesKeychainSecret {
+            if case .interactionRequired = activeSecretStore.loadSecretResult(for: account.id, allowInteraction: false) {
+                locked.insert(account.id)
+            }
+        }
+        let changed = locked != keychainLockedAccountIDs
+        keychainLockedAccountIDs = locked
+        if changed {
+            persistState()
+        }
+    }
+
+    /// Explicitly prompts macOS Keychain once for locked secrets (rebind + session cache) and refreshes.
+    func unlockKeychainAndRefresh() async {
+        await refreshAll(allowKeychainInteraction: true)
+    }
+
+    func refreshAll(allowKeychainInteraction: Bool = false) async {
         guard !isRefreshingAll else { return }
         let targets = accounts.filter(\.isEnabled)
         guard !targets.isEmpty else { return }
@@ -664,12 +706,37 @@ final class CreditBarStore {
         let sessionIsDemo = isDemoMode
         let fetcher = activeFetcher
         let secretStore = activeSecretStore
-        let pairs: [(TrackedAccount, String)] = targets.map { account in
-            let secret = account.usesKeychainSecret ? (secretStore.loadSecret(for: account.id) ?? "") : ""
-            return (account, secret)
+
+        var pairs: [(TrackedAccount, String)] = []
+        var lockedNow: Set<UUID> = []
+        for account in targets {
+            if !account.usesKeychainSecret {
+                pairs.append((account, ""))
+                keychainLockedAccountIDs.remove(account.id)
+                continue
+            }
+            switch secretStore.loadSecretResult(for: account.id, allowInteraction: allowKeychainInteraction) {
+            case .found(let secret):
+                keychainLockedAccountIDs.remove(account.id)
+                pairs.append((account, secret))
+            case .notFound:
+                keychainLockedAccountIDs.remove(account.id)
+                pairs.append((account, ""))
+            case .interactionRequired:
+                lockedNow.insert(account.id)
+            }
         }
 
-        for account in targets {
+        if !lockedNow.isEmpty {
+            keychainLockedAccountIDs.formUnion(lockedNow)
+        }
+
+        guard !pairs.isEmpty else {
+            persistState()
+            return
+        }
+
+        for (account, _) in pairs {
             refreshingAccountIDs.insert(account.id)
         }
 
@@ -706,13 +773,32 @@ final class CreditBarStore {
         persistState()
     }
 
-    func refreshAccount(id: UUID) async {
+    func refreshAccount(id: UUID, allowKeychainInteraction: Bool = false) async {
         guard let account = accounts.first(where: { $0.id == id }) else { return }
         let sessionIsDemo = isDemoMode
+
+        let key: String
+        if account.usesKeychainSecret {
+            switch activeSecretStore.loadSecretResult(for: id, allowInteraction: allowKeychainInteraction) {
+            case .found(let secret):
+                keychainLockedAccountIDs.remove(id)
+                key = secret
+            case .notFound:
+                keychainLockedAccountIDs.remove(id)
+                key = ""
+            case .interactionRequired:
+                keychainLockedAccountIDs.insert(id)
+                persistState()
+                return
+            }
+        } else {
+            keychainLockedAccountIDs.remove(id)
+            key = ""
+        }
+
         refreshingAccountIDs.insert(id)
         defer { refreshingAccountIDs.remove(id) }
 
-        let key = account.usesKeychainSecret ? (activeSecretStore.loadSecret(for: id) ?? "") : ""
         let previousStatus = snapshots[id]?.status
         let snap = await activeFetcher.fetchBalance(for: account, apiKey: key)
 

@@ -357,6 +357,7 @@ public struct SharedAppState: Codable, Hashable, Sendable {
     public var history: [BalanceHistoryPoint]
     public var customPresets: [ProviderPreset]
     public var preferences: AppPreferences
+    public var keychainApprovalNeeded: Bool
     public var updatedAt: Date
 
     public init(
@@ -365,6 +366,7 @@ public struct SharedAppState: Codable, Hashable, Sendable {
         history: [BalanceHistoryPoint] = [],
         customPresets: [ProviderPreset] = [],
         preferences: AppPreferences = AppPreferences(),
+        keychainApprovalNeeded: Bool = false,
         updatedAt: Date = Date()
     ) {
         self.accounts = accounts
@@ -372,6 +374,22 @@ public struct SharedAppState: Codable, Hashable, Sendable {
         self.history = history
         self.customPresets = customPresets
         self.preferences = preferences
+        self.keychainApprovalNeeded = keychainApprovalNeeded
         self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case accounts, snapshots, history, customPresets, preferences, keychainApprovalNeeded, updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        accounts = try c.decodeIfPresent([TrackedAccount].self, forKey: .accounts) ?? []
+        snapshots = try c.decodeIfPresent([UUID: BalanceSnapshot].self, forKey: .snapshots) ?? [:]
+        history = try c.decodeIfPresent([BalanceHistoryPoint].self, forKey: .history) ?? []
+        customPresets = try c.decodeIfPresent([ProviderPreset].self, forKey: .customPresets) ?? []
+        preferences = try c.decodeIfPresent(AppPreferences.self, forKey: .preferences) ?? AppPreferences()
+        keychainApprovalNeeded = try c.decodeIfPresent(Bool.self, forKey: .keychainApprovalNeeded) ?? false
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
     }
 }

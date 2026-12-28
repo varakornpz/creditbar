@@ -131,4 +131,27 @@ struct SharedStoreTests {
         #expect(manualZAI.usesKeychainSecret == true)
         #expect(apiCredit.usesKeychainSecret == true)
     }
+
+    @Test("Distinguishes non-interactive Keychain lock from unlocked secret and persists keychainApprovalNeeded")
+    func secretStoreNonInteractiveProbeAndStateFlag() throws {
+        let id = UUID()
+        let store = InMemorySecretStore(initial: [id: "ou-secret-key"], lockedIDs: [id])
+
+        let silent = store.loadSecretResult(for: id, allowInteraction: false)
+        #expect(silent.requiresInteraction == true)
+        #expect(silent.value == nil)
+
+        let unlocked = store.loadSecretResult(for: id, allowInteraction: true)
+        #expect(unlocked == .found("ou-secret-key"))
+
+        // Once unlocked, subsequent non-interactive probes succeed silently
+        #expect(store.loadSecretResult(for: id, allowInteraction: false) == .found("ou-secret-key"))
+
+        // SharedAppState persists keychainApprovalNeeded and decodes legacy JSON cleanly
+        let legacyJSON = Data(#"{"accounts":[],"snapshots":[],"history":[],"customPresets":[],"preferences":{},"updatedAt":"2026-12-27T00:00:00Z"}"#.utf8)
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        let decodedLegacy = try dec.decode(SharedAppState.self, from: legacyJSON)
+        #expect(decodedLegacy.keychainApprovalNeeded == false)
+    }
 }

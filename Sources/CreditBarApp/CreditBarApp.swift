@@ -187,6 +187,9 @@ struct CreditBarApp: App {
         switch host {
         case "settings":
             WindowLauncher.openSettings(using: openWindow)
+        case "unlock":
+            WindowLauncher.openDashboard(using: openWindow)
+            Task { await store.unlockKeychainAndRefresh() }
         case "add":
             store.prepareStandaloneAdd()
             WindowLauncher.openAddProvider(using: openWindow)

@@ -371,6 +371,19 @@ struct DashboardWindowView: View {
                 DemoModeBanner(compact: false)
             }
             #endif
+            if store.needsKeychainUnlock {
+                let firstLocked = store.accounts.first { store.keychainLockedAccountIDs.contains($0.id) }
+                KeychainApprovalBanner(
+                    lockedNames: store.keychainLockedAccountNames,
+                    compact: false,
+                    onUnlock: {
+                        Task { await store.unlockKeychainAndRefresh() }
+                    },
+                    onEditFirst: firstLocked.map { account in
+                        { openEditProvider(account) }
+                    }
+                )
+            }
             if let message = store.statusBannerMessage, !message.isEmpty {
                 statusBannerStrip(message)
             }
