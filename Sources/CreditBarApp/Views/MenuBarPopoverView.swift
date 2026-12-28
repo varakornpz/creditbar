@@ -48,8 +48,7 @@ struct MenuBarPopoverView: View {
                         openEditProvider(detailAccount)
                     },
                     onOpenDashboard: {
-                        store.selectedAccountID = detailAccount.id
-                        store.showInspector = true
+                        store.dashboardSelection = .account(detailAccount.id)
                         openDashboard()
                     }
                 )
@@ -213,8 +212,7 @@ struct MenuBarPopoverView: View {
                                     }
                                 },
                                 onOpenDashboard: {
-                                    store.selectedAccountID = account.id
-                                    store.showInspector = true
+                                    store.dashboardSelection = .account(account.id)
                                     openDashboard()
                                 },
                                 onRefresh: {
@@ -258,8 +256,7 @@ struct MenuBarPopoverView: View {
                                     }
                                 },
                                 onOpenDashboard: {
-                                    store.selectedAccountID = account.id
-                                    store.showInspector = true
+                                    store.dashboardSelection = .account(account.id)
                                     openDashboard()
                                 },
                                 onRefresh: {
@@ -666,7 +663,7 @@ private struct MenuBarSubscriptionRow: View {
             Divider()
             Button("Open in Dashboard", action: onOpenDashboard)
             Divider()
-            Button("Hide from Menu Bar", action: onHide)
+            Button("Hide from Popover & Widgets", action: onHide)
         }
     }
 }
@@ -824,7 +821,7 @@ private struct MenuBarAPIRow: View {
             Divider()
             Button("Open in Dashboard", action: onOpenDashboard)
             Divider()
-            Button("Hide from Menu Bar", action: onHide)
+            Button("Hide from Popover & Widgets", action: onHide)
         }
     }
 

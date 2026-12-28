@@ -835,4 +835,25 @@ struct SubscriptionTests {
         openUncensored.isEnabled = true
         deepseekCNY.isEnabled = true
     }
+
+    @Test("Computes QuotaWindow elapsed fraction and pacing status cleanly")
+    func quotaWindowPacingMath() {
+        let now = Date(timeIntervalSince1970: 1_750_000_000)
+        // 5h window (18,000s) with 2.5h (9,000s) remaining -> 50% elapsed
+        let resetAt = now.addingTimeInterval(9_000)
+
+        let fastWindow = QuotaWindow(id: "session", label: "Session", usedPercent: 75, resetsAt: resetAt, periodSeconds: 18_000)
+        #expect(abs((fastWindow.elapsedFraction(now: now) ?? 0) - 0.50) < 0.001)
+        #expect(fastWindow.paceStatus(now: now) == .fastPace)
+
+        let onPaceWindow = QuotaWindow(id: "session", label: "Session", usedPercent: 52, resetsAt: resetAt, periodSeconds: 18_000)
+        #expect(onPaceWindow.paceStatus(now: now) == .onPace)
+
+        let underPaceWindow = QuotaWindow(id: "session", label: "Session", usedPercent: 20, resetsAt: resetAt, periodSeconds: 18_000)
+        #expect(underPaceWindow.paceStatus(now: now) == .underPace)
+
+        let noPeriodWindow = QuotaWindow(id: "session", label: "Session", usedPercent: 50, resetsAt: resetAt, periodSeconds: nil)
+        #expect(noPeriodWindow.elapsedFraction(now: now) == nil)
+        #expect(noPeriodWindow.paceStatus(now: now) == nil)
+    }
 }

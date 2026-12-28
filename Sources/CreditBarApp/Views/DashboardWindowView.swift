@@ -4,15 +4,6 @@ import Charts
 import UniformTypeIdentifiers
 import CreditBarCore
 
-enum DashboardFilter: Hashable {
-    case all
-    case subscriptions
-    case apiCredits
-    case pinned
-    case attention
-    case category(String)
-}
-
 enum DashboardSortOrder: String, CaseIterable, Identifiable {
     case manual
     case lowestRemaining
@@ -31,33 +22,13 @@ enum DashboardSortOrder: String, CaseIterable, Identifiable {
         case .nameAZ: return "Name (A–Z)"
         }
     }
-
-    var shortLabel: String {
-        switch self {
-        case .manual: return "Default"
-        case .lowestRemaining: return "Lowest"
-        case .highestRemaining: return "Highest"
-        case .soonestReset: return "Soonest Reset"
-        case .nameAZ: return "A–Z"
-        }
-    }
-}
-
-enum DashboardLayoutMode: String, CaseIterable, Identifiable {
-    case cards
-    case compact
-
-    var id: String { rawValue }
 }
 
 struct DashboardWindowView: View {
     @Environment(CreditBarStore.self) private var store
     @Environment(\.openWindow) private var openWindow
 
-    @State private var selectedFilter: DashboardFilter = .all
     @State private var sortOrder: DashboardSortOrder = .manual
-    @State private var layoutMode: DashboardLayoutMode = .cards
-    @State private var searchText: String = ""
     @State private var showingImportPresets = false
     @State private var showingExportPresets = false
     @State private var showingExportCSV = false
@@ -65,25 +36,60 @@ struct DashboardWindowView: View {
     @State private var importExportAlert: String?
     @State private var pendingDeleteAccount: TrackedAccount?
 
+    private var selectionBinding: Binding<DashboardDestination?> {
+        Binding(
+            get: { store.dashboardSelection },
+            set: { newValue in
+                store.dashboardSelection = newValue ?? .overview
+            }
+        )
+    }
+
+    private var activeDetailAccount: TrackedAccount? {
+        guard case .account(let id) = store.dashboardSelection else { return nil }
+        return store.accounts.first(where: { $0.id == id })
+    }
+
+    private var windowTitle: String {
+        if store.accounts.isEmpty {
+            return "CreditBar"
+        }
+        if let account = activeDetailAccount {
+            return account.displayName
+        }
+        return "Overview"
+    }
+
+    private var windowSubtitle: String {
+        guard !store.accounts.isEmpty else { return "" }
+        if let account = activeDetailAccount, let snap = store.snapshots[account.id] {
+            return "Synced \(BalanceFormatter.relativeTime(from: snap.fetchedAt))"
+        }
+        if let synced = store.lastSyncDate {
+            return "Updated \(BalanceFormatter.relativeTime(from: synced))"
+        }
+        return ""
+    }
+
     var body: some View {
-        NavigationSplitView {
-            sidebarContent
-                .navigationSplitViewColumnWidth(min: 186, ideal: 200, max: 230)
-        } detail: {
-            mainCanvas
+        Group {
+            if store.accounts.isEmpty {
+                emptyOnboardingView
+            } else {
+                NavigationSplitView {
+                    sidebarContent
+                        .navigationSplitViewColumnWidth(min: 214, ideal: 238, max: 270)
+                } detail: {
+                    detailPane
+                }
+            }
         }
-        .inspector(isPresented: Binding(
-            get: { store.showInspector && !store.accounts.isEmpty },
-            set: { store.showInspector = $0 }
-        )) {
-            inspectorContent
-                .inspectorColumnWidth(min: 296, ideal: 322, max: 368)
-        }
-        .frame(minWidth: 920, minHeight: 580)
-        .searchable(text: $searchText, placement: .toolbar, prompt: "Search providers")
+        .frame(minWidth: 840, minHeight: 540)
+        .navigationTitle(windowTitle)
+        .navigationSubtitle(windowSubtitle)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                if !store.accounts.isEmpty {
+                if !store.accounts.isEmpty && activeDetailAccount == nil && store.accounts.count > 1 {
                     Menu {
                         ForEach(DashboardSortOrder.allCases) { option in
                             Button {
@@ -97,34 +103,24 @@ struct DashboardWindowView: View {
                             }
                         }
                     } label: {
-                        Label("Sort: \(sortOrder.shortLabel)", systemImage: "arrow.up.arrow.down")
+                        Label("Sort", systemImage: "arrow.up.arrow.down")
                     }
-                    .help("Sort providers (\(sortOrder.label))")
+                    .help("Sort overview (\(sortOrder.label))")
+                }
 
-                    Picker("Layout", selection: $layoutMode) {
-                        Image(systemName: "square.grid.2x2")
-                            .tag(DashboardLayoutMode.cards)
-                            .help("Card view")
-                        Image(systemName: "list.bullet")
-                            .tag(DashboardLayoutMode.compact)
-                            .help("Compact table view")
+                if !store.accounts.isEmpty {
+                    Button {
+                        Task { await store.refreshAll() }
+                    } label: {
+                        Label("Refresh All", systemImage: "arrow.clockwise")
+                            .refreshSymbolRotation(isActive: store.isRefreshingAll)
                     }
-                    .pickerStyle(.segmented)
-                    .frame(width: 68)
-                    .help("Switch between Card view and Compact list")
+                    .disabled(store.isRefreshingAll || !store.hasEnabledAccounts)
+                    .help("Refresh all enabled providers (⌘R)")
                 }
 
                 Button {
-                    Task { await store.refreshAll() }
-                } label: {
-                    Label("Refresh All", systemImage: "arrow.clockwise")
-                        .refreshSymbolRotation(isActive: store.isRefreshingAll)
-                }
-                .disabled(store.isRefreshingAll || !store.hasEnabledAccounts)
-                .help("Refresh all enabled providers (⌘R)")
-
-                Button {
-                    openAddProvider(defaultDraftForCurrentFilter())
+                    openAddProvider(defaultDraftForCurrentSelection())
                 } label: {
                     Label("Add Provider", systemImage: "plus")
                 }
@@ -132,28 +128,33 @@ struct DashboardWindowView: View {
 
                 Menu {
                     Button {
-                        store.scanLocalSubscriptions()
-                    } label: {
-                        Label("Scan Local Subscriptions", systemImage: "magnifyingglass")
-                    }
-                    Divider()
-                    Button {
                         showingExportCSV = true
                     } label: {
                         Label("Export Balance History CSV…", systemImage: "tablecells")
                     }
                     .disabled(store.apiCreditAccounts.isEmpty)
+
                     Divider()
+
                     Button {
                         showingImportPresets = true
                     } label: {
-                        Label("Import Preset JSON…", systemImage: "square.and.arrow.down")
+                        Label("Import Presets JSON…", systemImage: "square.and.arrow.down")
                     }
                     Button {
                         showingExportPresets = true
                     } label: {
                         Label("Export Presets JSON…", systemImage: "square.and.arrow.up")
                     }
+
+                    Divider()
+
+                    Button {
+                        WindowLauncher.openSettings(using: openWindow)
+                    } label: {
+                        Label("Settings…", systemImage: "gearshape")
+                    }
+
                     #if CREDITBAR_DEMO
                     Divider()
                     if store.isDemoMode {
@@ -178,16 +179,6 @@ struct DashboardWindowView: View {
                 } label: {
                     Label("More", systemImage: "ellipsis.circle")
                 }
-
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        store.showInspector.toggle()
-                    }
-                } label: {
-                    Label("Inspector", systemImage: "sidebar.right")
-                }
-                .disabled(store.accounts.isEmpty)
-                .help(store.showInspector ? "Hide Inspector (⌘⌥I)" : "Show Inspector (⌘⌥I)")
             }
         }
         .fileImporter(
@@ -251,187 +242,184 @@ struct DashboardWindowView: View {
         .onAppear {
             store.scanLocalSubscriptions()
         }
-        .onChange(of: store.deepLinkRevealNonce) { _, _ in
-            if let id = store.selectedAccountID,
-               !filteredAccounts.contains(where: { $0.id == id }) {
-                searchText = ""
-                selectedFilter = .all
-            }
-        }
-        .onChange(of: selectedFilter) { _, _ in
-            syncSelectionToFilteredAccounts()
-        }
-        .onChange(of: searchText) { _, _ in
-            syncSelectionToFilteredAccounts()
-        }
     }
 
-    // MARK: - Sidebar
+    // MARK: - Master Sidebar (Overview + Direct Provider List)
 
     private var sidebarContent: some View {
-        List(selection: $selectedFilter) {
-            Section("Library") {
-                sidebarRow(
-                    title: "Overview",
-                    icon: "square.grid.2x2",
-                    count: store.accounts.count,
-                    tag: .all
-                )
-                sidebarRow(
-                    title: "Subscriptions",
-                    icon: "person.crop.circle",
-                    count: store.subscriptionAccounts.count,
-                    tag: .subscriptions
-                )
-                sidebarRow(
-                    title: "API Credits",
-                    icon: "creditcard",
-                    count: store.apiCreditAccounts.count,
-                    tag: .apiCredits
-                )
-                sidebarRow(
-                    title: "Pinned",
-                    icon: "pin",
-                    count: store.accounts.filter(\.isPinnedToMenuBar).count,
-                    tag: .pinned
-                )
-                sidebarRow(
-                    title: "Needs Attention",
-                    icon: "exclamationmark.triangle",
-                    count: store.attentionCount,
-                    badgeColor: store.attentionCount > 0 ? CreditBarTheme.warning : nil,
-                    tag: .attention
-                )
+        List(selection: selectionBinding) {
+            HStack(spacing: 8) {
+                Label("Overview", systemImage: "square.grid.2x2")
+                    .font(.body.weight(.medium))
+                Spacer()
+                if store.attentionCount > 0 {
+                    Text("\(store.attentionCount)")
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(CreditBarTheme.warning)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(CreditBarTheme.warning.opacity(0.14)))
+                }
+            }
+            .tag(DashboardDestination.overview)
+
+            if !store.subscriptionAccounts.isEmpty {
+                Section("Subscriptions") {
+                    ForEach(store.subscriptionAccounts) { account in
+                        sidebarProviderRow(account)
+                            .tag(DashboardDestination.account(account.id))
+                            .contextMenu { providerContextMenu(for: account) }
+                    }
+                }
             }
 
-            if !apiCategories.isEmpty {
-                Section("API Categories") {
-                    ForEach(apiCategories, id: \.self) { category in
-                        sidebarRow(
-                            title: category,
-                            icon: iconForCategory(category),
-                            count: store.apiCreditAccounts.filter { $0.category == category }.count,
-                            tag: .category(category)
-                        )
+            if !store.apiCreditAccounts.isEmpty {
+                Section("API Credits") {
+                    ForEach(store.apiCreditAccounts) { account in
+                        sidebarProviderRow(account)
+                            .tag(DashboardDestination.account(account.id))
+                            .contextMenu { providerContextMenu(for: account) }
                     }
                 }
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 0) {
-                Divider()
-                HStack(spacing: 8) {
-                    HoverUtilityButton(helpText: "Open Settings (⌘,)") {
-                        WindowLauncher.openSettings(using: openWindow)
-                    } label: {
-                        Label("Settings", systemImage: "gearshape")
-                            .font(.caption.weight(.medium))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-
-                    Spacer()
-
-                    Text(BalanceFormatter.relativeTime(from: store.lastSyncDate))
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .monospacedDigit()
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-            }
-        }
     }
 
-    private func sidebarRow(
-        title: String,
-        icon: String,
-        count: Int,
-        badgeColor: Color? = nil,
-        tag: DashboardFilter
-    ) -> some View {
-        HStack(spacing: 6) {
-            Label(title, systemImage: icon)
-            Spacer()
-            if count > 0 {
-                Text("\(count)")
-                    .font(.caption2.weight(.medium))
-                    .monospacedDigit()
-                    .foregroundStyle(badgeColor ?? .secondary)
-            }
-        }
-        .tag(tag)
-    }
+    private func sidebarProviderRow(_ account: TrackedAccount) -> some View {
+        let snapshot = store.snapshots[account.id]
+        return HStack(spacing: 8) {
+            ProviderMarkView(
+                account: account,
+                size: 14.5,
+                inset: 0.04,
+                tint: account.isEnabled ? CreditBarTheme.iconInk : .secondary
+            )
+            .frame(width: 17, height: 17)
+            .opacity(account.isEnabled ? 1.0 : 0.55)
 
-    // MARK: - Main Canvas
+            Text(account.displayName)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(account.isEnabled ? .primary : .secondary)
+                .lineLimit(1)
 
-    private var mainCanvas: some View {
-        VStack(spacing: 0) {
-            #if CREDITBAR_DEMO
-            if store.isDemoMode {
-                DemoModeBanner(compact: false)
-            }
-            #endif
-            if store.needsKeychainUnlock {
-                let firstLocked = store.accounts.first { store.keychainLockedAccountIDs.contains($0.id) }
-                KeychainApprovalBanner(
-                    lockedNames: store.keychainLockedAccountNames,
-                    compact: false,
-                    isUnlocking: store.isUnlockingKeychain,
-                    onUnlock: {
-                        Task { await store.unlockKeychainAndRefresh() }
-                    },
-                    onEditFirst: firstLocked.map { account in
-                        { openEditProvider(account) }
-                    }
-                )
-            }
-            if let message = store.statusBannerMessage, !message.isEmpty {
-                statusBannerStrip(message)
-            }
-            if store.accounts.isEmpty {
-                emptyOnboardingView
+            Spacer(minLength: 4)
+
+            if !account.isEnabled {
+                Text("Hidden")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.tertiary)
+            } else if store.refreshingAccountIDs.contains(account.id) {
+                ProgressView()
+                    .controlSize(.mini)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        if shouldShowOverviewHeader {
-                            overviewHeaderRow
-                        }
-
-                        if !store.isDemoMode && !store.visibleUnconnectedDetectedSubscriptions.isEmpty && (selectedFilter == .all || selectedFilter == .subscriptions) {
-                            detectedSubscriptionsStrip
-                        }
-
-                        if !filteredSubscriptions.isEmpty {
-                            subscriptionsSection
-                        }
-
-                        if !filteredAPIAccounts.isEmpty {
-                            apiCreditsSection
-                        }
-
-                        if filteredSubscriptions.isEmpty && filteredAPIAccounts.isEmpty {
-                            ContentUnavailableView(
-                                "No matching providers",
-                                systemImage: "magnifyingglass",
-                                description: Text("Try clearing your search or switching sidebar views.")
-                            )
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 56)
-                        }
+                HStack(spacing: 4) {
+                    if let status = snapshot?.status, status != .ok {
+                        StatusDot(status: status, size: 5.5)
                     }
-                    .padding(20)
-                    .frame(maxWidth: 980, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .top)
-                    .suppressAppKitScrollBars()
+                    if let metric = sidebarCompactMetric(for: account, snapshot: snapshot) {
+                        Text(metric)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
                 }
-                .cleanScrollIndicators()
-                .clipped()
-                .background(Color(nsColor: .windowBackgroundColor))
             }
         }
-        .navigationTitle(currentTitle)
+        .padding(.vertical, 1.5)
+    }
+
+    private func sidebarCompactMetric(for account: TrackedAccount, snapshot: BalanceSnapshot?) -> String? {
+        guard let snapshot else { return nil }
+        if account.isSubscription {
+            let visible = account.visibleQuotaWindows(from: snapshot.quotaWindows)
+            guard let tightest = visible.min(by: { $0.remainingPercent < $1.remainingPercent }) else {
+                return snapshot.isError ? "Err" : nil
+            }
+            return BalanceFormatter.formatPercent(tightest.displayedPercent(style: store.preferences.quotaMetricStyle))
+        }
+        if let remaining = snapshot.remaining {
+            return BalanceFormatter.format(remaining, currency: snapshot.currency, compact: true)
+        }
+        return snapshot.isError ? "Err" : nil
+    }
+
+    @ViewBuilder
+    private func providerContextMenu(for account: TrackedAccount) -> some View {
+        let docsURL = account.isSubscription
+            ? account.subscriptionProvider?.docsURL
+            : store.allPresets.first(where: { $0.id == account.presetID })?.docsURL
+
+        Button("Refresh Now") {
+            Task { await store.refreshAccount(id: account.id) }
+        }
+        Button(account.isSubscription ? "Edit Auth…" : "Edit Key & Endpoint…") {
+            openEditProvider(account)
+        }
+        Button(account.isPinnedToMenuBar ? "Unpin from Menu Bar" : "Pin to Menu Bar") {
+            store.togglePin(for: account.id)
+        }
+        Button(account.isEnabled ? "Hide from Popover & Widgets" : "Show in Popover & Widgets") {
+            store.toggleEnabled(for: account.id)
+        }
+        if let docsURL, let url = URL(string: docsURL) {
+            Divider()
+            Button(account.isSubscription ? "Open Usage & Plan…" : "Open Top-Up / Docs…") {
+                NSWorkspace.shared.open(url)
+            }
+        }
+        Divider()
+        Button("Remove…", role: .destructive) {
+            pendingDeleteAccount = account
+        }
+    }
+
+    // MARK: - Detail Pane (Overview OR Full-Width Provider Deep-Dive)
+
+    private var detailPane: some View {
+        VStack(spacing: 0) {
+            globalBanners
+
+            if let selected = activeDetailAccount {
+                AccountDetailPanel(
+                    account: selected,
+                    onEdit: { openEditProvider(selected) },
+                    onRequestDelete: { pendingDeleteAccount = selected }
+                )
+                .id(selected.id)
+            } else {
+                overviewCanvas
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    @ViewBuilder
+    private var globalBanners: some View {
+        #if CREDITBAR_DEMO
+        if store.isDemoMode {
+            DemoModeBanner(compact: false)
+        }
+        #endif
+        if store.needsKeychainUnlock {
+            let firstLocked = store.accounts.first { store.keychainLockedAccountIDs.contains($0.id) }
+            KeychainApprovalBanner(
+                lockedNames: store.keychainLockedAccountNames,
+                compact: false,
+                isUnlocking: store.isUnlockingKeychain,
+                onUnlock: {
+                    Task { await store.unlockKeychainAndRefresh() }
+                },
+                onEditFirst: firstLocked.map { account in
+                    { openEditProvider(account) }
+                }
+            )
+        }
+        if let message = store.statusBannerMessage, !message.isEmpty {
+            statusBannerStrip(message)
+        }
     }
 
     private func statusBannerStrip(_ message: String) -> some View {
@@ -462,255 +450,237 @@ struct DashboardWindowView: View {
         }
     }
 
-    // MARK: - Overview Header Cards (Clickable 2-Up Bento)
+    // MARK: - Overview Canvas (Spacious, Single Aligned Layout)
 
-    private var shouldShowOverviewHeader: Bool {
-        switch selectedFilter {
-        case .all, .subscriptions, .apiCredits:
-            return searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        default:
-            return false
-        }
-    }
+    private var overviewCanvas: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                telemetryStrip
 
-    private var overviewHeaderRow: some View {
-        HStack(alignment: .top, spacing: 12) {
-            if selectedFilter == .all || selectedFilter == .subscriptions {
-                subscriptionsSummaryCard
-            }
-            if selectedFilter == .all || selectedFilter == .apiCredits {
-                apiCreditsSummaryCard
-            }
-        }
-    }
-
-    private var subscriptionsSummaryCard: some View {
-        let activeCount = store.subscriptionAccounts.filter(\.isEnabled).count
-        let subAlerts = store.subscriptionAttentionCount
-        let tight = store.tightestSubscription
-        let nextReset = store.nextSubscriptionReset
-
-        return Button {
-            if let tight {
-                selectAccount(tight.account)
-            } else {
-                selectedFilter = .subscriptions
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Text("Subscriptions")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .layoutPriority(1)
-                    Spacer(minLength: 4)
-                    if subAlerts > 0 {
-                        Text("\(subAlerts) alert\(subAlerts == 1 ? "" : "s")")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(CreditBarTheme.warning)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                        Text("·")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    }
-                    Text("\(activeCount) active")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .monospacedDigit()
-                        .lineLimit(1)
+                if !store.isDemoMode && !store.visibleUnconnectedDetectedSubscriptions.isEmpty {
+                    detectedSubscriptionsStrip
                 }
-                .frame(height: 20)
 
-                if let tight {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(BalanceFormatter.formatPercent(tight.window.remainingPercent))
-                            .font(.system(size: 26, weight: .semibold))
-                            .monospacedDigit()
-                            .tracking(-0.3)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                        Text("lowest \(tight.window.displayTitle.lowercased())")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                if !orderedSubscriptions.isEmpty {
+                    subscriptionsTableSection
+                }
 
-                    HStack(spacing: 6) {
-                        ProviderMarkView(
-                            account: tight.account,
-                            size: 12,
-                            inset: 0.04,
-                            tint: CreditBarTheme.iconInk
-                        )
-                        Text(tight.account.displayName)
-                            .font(.caption.weight(.medium))
-                        if let exact = BalanceFormatter.exactResetTime(tight.window.resetsAt),
-                           let short = BalanceFormatter.compactResetCountdown(until: tight.window.resetsAt) {
-                            Text("· resets \(short) (\(exact))")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        } else if let nextReset, nextReset.account.id != tight.account.id,
-                                  let short = BalanceFormatter.compactResetCountdown(until: nextReset.resetsAt) {
-                            Text("· next \(nextReset.account.displayName) \(short)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        }
-                    }
-                    .lineLimit(1)
-                } else if !store.subscriptionAccounts.isEmpty {
-                    Text("—")
-                        .font(.system(size: 26, weight: .semibold))
-                    Text(
-                        store.enabledSubscriptionAccounts.isEmpty
-                            ? "All subscriptions are hidden"
-                            : "Refresh to load active quota windows"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                } else {
-                    Text("Not connected")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Text("Click + Add to connect ChatGPT, Claude, or Antigravity")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
+                if !orderedAPIAccounts.isEmpty {
+                    apiCreditsTableSection
+                }
+
+                if portfolioTrendPoints.count >= 2 {
+                    portfolioTrendCard
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity, minHeight: 108, maxHeight: 108, alignment: .topLeading)
-            .hairlineSurface(cornerRadius: 10)
-            .contentShape(Rectangle())
+            .padding(22)
+            .frame(maxWidth: 960, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .top)
+            .suppressAppKitScrollBars()
         }
-        .buttonStyle(.plain)
-        .help(tight != nil ? "Click to inspect \(tight!.account.displayName)" : "View Subscriptions")
+        .cleanScrollIndicators()
+        .clipped()
     }
 
-    private var apiCreditsSummaryCard: some View {
-        let activeWallets = store.apiCreditAccounts.filter(\.isEnabled).count
-        let apiAlerts = store.apiCreditAttentionCount
+    // MARK: - Single-Row Executive Telemetry Strip
+
+    private var telemetryStrip: some View {
+        let primaryTotal = store.totalsByCurrency.first
+        let secondaryTotals = Array(store.totalsByCurrency.dropFirst())
         let primaryBurn = store.totalDailyBurnByCurrency.first
+        let nextReset = store.nextSubscriptionReset
+        let alerts = store.attentionCount
+        let activeCount = store.accounts.filter(\.isEnabled).count
 
-        return Button {
-            if let lowestAPI = store.apiCreditAccounts
-                .filter({ $0.isEnabled && !$0.isSpendOnlyTracker && store.snapshots[$0.id]?.remaining != nil })
-                .min(by: { (store.snapshots[$0.id]?.remaining ?? .greatestFiniteMagnitude) < (store.snapshots[$1.id]?.remaining ?? .greatestFiniteMagnitude) }) {
-                selectAccount(lowestAPI)
-            } else {
-                selectedFilter = .apiCredits
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .center, spacing: 6) {
-                    Text("API Credits")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .layoutPriority(1)
-
-                    Spacer(minLength: 4)
-
-                    if combinedTrendPoints.count >= 2 {
-                        Chart(combinedTrendPoints, id: \.day) { item in
-                            AreaMark(
-                                x: .value("Day", item.day),
-                                y: .value("Balance", item.total)
-                            )
-                            .foregroundStyle(
-                                LinearGradient(
-                                    colors: [Color.primary.opacity(0.11), Color.primary.opacity(0.0)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                            .interpolationMethod(.monotone)
-
-                            LineMark(
-                                x: .value("Day", item.day),
-                                y: .value("Balance", item.total)
-                            )
-                            .foregroundStyle(Color.primary.opacity(0.5))
-                            .lineStyle(StrokeStyle(lineWidth: 1.4))
-                            .interpolationMethod(.monotone)
+        return HStack(spacing: 0) {
+            // Cell 1: Prepaid API Balance + Burn OR Active Subscriptions
+            Button {
+                if let urgentAPI = MenuBarAccountSelector.mostUrgentAccount(
+                    accounts: store.apiCreditAccounts,
+                    snapshots: store.snapshots
+                ) {
+                    store.dashboardSelection = .account(urgentAPI.id)
+                } else if let tight = store.tightestSubscription {
+                    store.dashboardSelection = .account(tight.account.id)
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    if let primaryTotal {
+                        Text("Prepaid API Total")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            Text(BalanceFormatter.format(primaryTotal.total, currency: primaryTotal.currency))
+                                .font(.system(size: 18, weight: .semibold))
+                                .monospacedDigit()
+                            Text(primaryTotal.currency)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
                         }
-                        .chartXAxis(.hidden)
-                        .chartYAxis(.hidden)
-                        .frame(width: 56, height: 18)
+                        HStack(spacing: 5) {
+                            if let burn = primaryBurn {
+                                Text("-\(BalanceFormatter.format(burn.dailyRate, currency: burn.currency, compact: true))/day")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            } else {
+                                Text("\(store.enabledAPICreditAccounts.count) active wallet\(store.enabledAPICreditAccounts.count == 1 ? "" : "s")")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            ForEach(secondaryTotals.prefix(1), id: \.currency) { extra in
+                                Text("· \(BalanceFormatter.format(extra.total, currency: extra.currency, compact: true))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                        }
+                        .lineLimit(1)
+                    } else if let tight = store.tightestSubscription {
+                        Text("Tightest Quota")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            Text(BalanceFormatter.formatPercent(tight.window.displayedPercent(style: store.preferences.quotaMetricStyle)))
+                                .font(.system(size: 18, weight: .semibold))
+                                .monospacedDigit()
+                            Text(store.preferences.quotaMetricStyle.shortSuffix)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text("\(tight.account.displayName) · \(tight.window.displayTitle)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     } else {
-                        Text("\(activeWallets) wallet\(activeWallets == 1 ? "" : "s")")
+                        Text("Active Providers")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Text("\(activeCount)")
+                            .font(.system(size: 18, weight: .semibold))
+                            .monospacedDigit()
+                        Text("Refresh to load live telemetry")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Divider()
+                .padding(.vertical, 10)
+
+            // Cell 2: Soonest Upcoming Quota Reset
+            Button {
+                if let nextReset {
+                    store.dashboardSelection = .account(nextReset.account.id)
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Next Quota Reset")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    if let nextReset,
+                       let countdown = BalanceFormatter.compactResetCountdown(until: nextReset.resetsAt) {
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            Text(countdown)
+                                .font(.system(size: 18, weight: .semibold))
+                                .monospacedDigit()
+                            if let clock = BalanceFormatter.exactResetTime(nextReset.resetsAt) {
+                                Text(clock)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                        }
+                        .lineLimit(1)
+                        Text("\(nextReset.account.displayName) · \(nextReset.window.displayTitle)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else {
+                        Text("—")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text(store.enabledSubscriptionAccounts.isEmpty ? "No active subscriptions" : "No reset schedule")
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
-                            .monospacedDigit()
                             .lineLimit(1)
                     }
                 }
-                .frame(height: 20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(nextReset == nil)
 
-                if let primary = store.totalsByCurrency.first {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(BalanceFormatter.format(primary.total, currency: primary.currency))
-                            .font(.system(size: 26, weight: .semibold))
-                            .monospacedDigit()
-                            .tracking(-0.3)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                        Text(primary.currency)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                } else {
-                    Text(store.apiCreditAccounts.isEmpty ? "No wallets" : "—")
-                        .font(.system(size: store.apiCreditAccounts.isEmpty ? 18 : 26, weight: .medium))
-                        .foregroundStyle(.secondary)
+            Divider()
+                .padding(.vertical, 10)
+
+            // Cell 3: Health & Attention
+            Button {
+                if let urgent = MenuBarAccountSelector.mostUrgentAccount(
+                    accounts: store.sortedAccounts,
+                    snapshots: store.snapshots
+                ) {
+                    store.dashboardSelection = .account(urgent.id)
                 }
-
-                HStack(spacing: 6) {
-                    Text("\(activeWallets) active")
-                        .font(.caption)
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Health")
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(.secondary)
-
-                    if let burn = primaryBurn {
-                        Text("· -\(BalanceFormatter.format(burn.dailyRate, currency: burn.currency, compact: true))/d")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
-
-                    if store.totalsByCurrency.count > 1 {
-                        ForEach(store.totalsByCurrency.dropFirst(), id: \.currency) { extra in
-                            Text("· \(BalanceFormatter.format(extra.total, currency: extra.currency))")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                    if alerts > 0 {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(CreditBarTheme.warning)
+                                .frame(width: 7, height: 7)
+                            Text("\(alerts) alert\(alerts == 1 ? "" : "s")")
+                                .font(.system(size: 18, weight: .semibold))
                                 .monospacedDigit()
                         }
-                    }
-
-                    if apiAlerts > 0 {
-                        Text("· \(apiAlerts) alert\(apiAlerts == 1 ? "" : "s")")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(CreditBarTheme.warning)
+                        if let urgent = MenuBarAccountSelector.mostUrgentAccount(
+                            accounts: store.sortedAccounts,
+                            snapshots: store.snapshots
+                        ) {
+                            Text("Check \(urgent.displayName)")
+                                .font(.caption2)
+                                .foregroundStyle(CreditBarTheme.warning)
+                                .lineLimit(1)
+                        }
+                    } else {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(CreditBarTheme.healthy)
+                                .frame(width: 7, height: 7)
+                            Text("All healthy")
+                                .font(.system(size: 18, weight: .semibold))
+                        }
+                        Text("\(activeCount) active · \(store.accounts.filter(\.isPinnedToMenuBar).count) pinned")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
                     }
                 }
-                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity, minHeight: 108, maxHeight: 108, alignment: .topLeading)
-            .hairlineSurface(cornerRadius: 10)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
-        .help("Click to inspect lowest-balance API wallet")
+        .hairlineSurface(cornerRadius: 10)
     }
 
-    // MARK: - Detected Local Subscriptions Banner
+    // MARK: - Detected Local Subscriptions Strip
 
     private var detectedSubscriptionsStrip: some View {
         HStack(spacing: 12) {
@@ -718,10 +688,10 @@ struct DashboardWindowView: View {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text("Detected on this Mac")
                     .font(.caption.weight(.semibold))
-                Text("Connect your signed-in local apps in one click.")
+                Text("Connect signed-in local apps in one click.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -772,127 +742,52 @@ struct DashboardWindowView: View {
         .hairlineSurface(cornerRadius: 10)
     }
 
-    // MARK: - Subscriptions Section (Cards or Compact List)
+    // MARK: - Unified Subscriptions Table
 
-    private var subscriptionsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private var subscriptionsTableSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Text("Subscriptions")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
-                Text("· \(filteredSubscriptions.count)")
+                Text("· \(orderedSubscriptions.count)")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .monospacedDigit()
                 Spacer()
-                Button {
-                    openAddProvider(NewAccountDraftRequest(kind: .subscription))
-                } label: {
-                    Label("Add", systemImage: "plus")
-                        .font(.caption.weight(.medium))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-
-            if layoutMode == .compact {
-                VStack(spacing: 0) {
-                    ForEach(Array(filteredSubscriptions.enumerated()), id: \.element.id) { index, account in
-                        DashboardCompactSubscriptionRow(
-                            account: account,
-                            snapshot: store.snapshots[account.id],
-                            preferences: store.preferences,
-                            isSelected: store.selectedAccountID == account.id,
-                            isRefreshing: store.refreshingAccountIDs.contains(account.id),
-                            docsURL: account.subscriptionProvider?.docsURL,
-                            onSelect: { selectAccount(account) },
-                            onRefresh: { Task { await store.refreshAccount(id: account.id) } },
-                            onEdit: { openEditProvider(account) },
-                            onTogglePin: { store.togglePin(for: account.id) },
-                            onToggleEnabled: { store.toggleEnabled(for: account.id) },
-                            onDelete: { pendingDeleteAccount = account }
-                        )
-                        if index < filteredSubscriptions.count - 1 {
-                            Divider().padding(.leading, 46)
-                        }
-                    }
-                }
-                .hairlineSurface(cornerRadius: 10)
-            } else {
-                let columns = [
-                    GridItem(.adaptive(minimum: 250, maximum: 520), spacing: 12)
-                ]
-
-                LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(filteredSubscriptions) { account in
-                        DashboardSubscriptionCard(
-                            account: account,
-                            snapshot: store.snapshots[account.id],
-                            preferences: store.preferences,
-                            isSelected: store.selectedAccountID == account.id,
-                            isRefreshing: store.refreshingAccountIDs.contains(account.id),
-                            docsURL: account.subscriptionProvider?.docsURL,
-                            onSelect: { selectAccount(account) },
-                            onRefresh: { Task { await store.refreshAccount(id: account.id) } },
-                            onEdit: { openEditProvider(account) },
-                            onTogglePin: { store.togglePin(for: account.id) },
-                            onToggleEnabled: { store.toggleEnabled(for: account.id) },
-                            onDelete: { pendingDeleteAccount = account }
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - API Credits Section (Ledger or Compact List)
-
-    private var apiCreditsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Text("API Credits")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Text("· \(filteredAPIAccounts.count)")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .monospacedDigit()
-                Spacer()
-                Button {
-                    openAddProvider(NewAccountDraftRequest(kind: .apiCredit, presetID: "openuncensored"))
-                } label: {
-                    Label("Add", systemImage: "plus")
-                        .font(.caption.weight(.medium))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
 
             VStack(spacing: 0) {
-                ForEach(Array(filteredAPIAccounts.enumerated()), id: \.element.id) { index, account in
-                    let presetDocs = store.allPresets.first(where: { $0.id == account.presetID })?.docsURL
-                    DashboardAPICreditRow(
+                HStack(spacing: 12) {
+                    Text("Provider")
+                        .frame(minWidth: 160, maxWidth: 210, alignment: .leading)
+                    Text("Quota Windows")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Next Reset")
+                        .frame(width: 112, alignment: .trailing)
+                    Spacer()
+                        .frame(width: 12)
+                }
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.tertiary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+
+                Divider()
+
+                ForEach(Array(orderedSubscriptions.enumerated()), id: \.element.id) { index, account in
+                    OverviewSubscriptionRow(
                         account: account,
                         snapshot: store.snapshots[account.id],
                         preferences: store.preferences,
-                        history: store.historyPoints(for: account.id, days: 7),
-                        burnRate: store.dailyBurnRate(for: account.id),
-                        daysRemaining: store.estimatedDaysRemaining(for: account.id),
-                        compact: layoutMode == .compact,
-                        isSelected: store.selectedAccountID == account.id,
                         isRefreshing: store.refreshingAccountIDs.contains(account.id),
-                        docsURL: presetDocs,
-                        onSelect: { selectAccount(account) },
-                        onRefresh: { Task { await store.refreshAccount(id: account.id) } },
-                        onEdit: { openEditProvider(account) },
-                        onTogglePin: { store.togglePin(for: account.id) },
-                        onToggleEnabled: { store.toggleEnabled(for: account.id) },
-                        onDelete: { pendingDeleteAccount = account }
+                        onSelect: { store.dashboardSelection = .account(account.id) },
+                        onEdit: { openEditProvider(account) }
                     )
+                    .contextMenu { providerContextMenu(for: account) }
 
-                    if index < filteredAPIAccounts.count - 1 {
-                        Divider()
-                            .padding(.leading, layoutMode == .compact ? 46 : 48)
+                    if index < orderedSubscriptions.count - 1 {
+                        Divider().padding(.leading, 48)
                     }
                 }
             }
@@ -900,26 +795,131 @@ struct DashboardWindowView: View {
         }
     }
 
-    // MARK: - Inspector
+    // MARK: - Unified API Credits Table
 
-    @ViewBuilder
-    private var inspectorContent: some View {
-        if let selected = selectedAccount {
-            AccountDetailPanel(
-                account: selected,
-                onEdit: { openEditProvider(selected) }
-            )
-        } else {
-            ContentUnavailableView(
-                "No Selection",
-                systemImage: "sidebar.right",
-                description: Text("Select a subscription or API provider to inspect quotas, history, and configuration.")
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    private var apiCreditsTableSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("API Credits")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text("· \(orderedAPIAccounts.count)")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
+                Spacer()
+            }
+
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    Text("Provider")
+                        .frame(minWidth: 160, maxWidth: .infinity, alignment: .leading)
+                    Text("Budget / Cap")
+                        .frame(width: 140, alignment: .leading)
+                    Text("7d Pace")
+                        .frame(width: 120, alignment: .trailing)
+                    Text("Balance / MTD")
+                        .frame(width: 98, alignment: .trailing)
+                    Spacer()
+                        .frame(width: 12)
+                }
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.tertiary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+
+                Divider()
+
+                ForEach(Array(orderedAPIAccounts.enumerated()), id: \.element.id) { index, account in
+                    let docsURL = store.allPresets.first(where: { $0.id == account.presetID })?.docsURL
+                    OverviewAPICreditRow(
+                        account: account,
+                        snapshot: store.snapshots[account.id],
+                        preferences: store.preferences,
+                        burnRate: store.dailyBurnRate(for: account.id),
+                        daysRemaining: store.estimatedDaysRemaining(for: account.id),
+                        isRefreshing: store.refreshingAccountIDs.contains(account.id),
+                        docsURL: docsURL,
+                        onSelect: { store.dashboardSelection = .account(account.id) },
+                        onEdit: { openEditProvider(account) }
+                    )
+                    .contextMenu { providerContextMenu(for: account) }
+
+                    if index < orderedAPIAccounts.count - 1 {
+                        Divider().padding(.leading, 48)
+                    }
+                }
+            }
+            .hairlineSurface(cornerRadius: 10)
         }
     }
 
-    // MARK: - Empty Onboarding View
+    // MARK: - Portfolio Balance Trend (Carry-Forward, Primary Currency)
+
+    private var primaryPortfolioCurrency: String {
+        store.totalsByCurrency.first?.currency ?? "USD"
+    }
+
+    private var portfolioTrendCard: some View {
+        let currency = primaryPortfolioCurrency
+        let firstVal = portfolioTrendPoints.first?.total
+        let lastVal = portfolioTrendPoints.last?.total
+        let delta: Double? = (firstVal != nil && lastVal != nil) ? (lastVal! - firstVal!) : nil
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Prepaid Balance Trend (7D · \(currency))")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if let delta, abs(delta) >= 0.01 {
+                    let sign = delta >= 0 ? "+" : "-"
+                    Text("\(sign)\(BalanceFormatter.format(abs(delta), currency: currency)) over 7d")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(delta < 0 ? .secondary : CreditBarTheme.healthy)
+                        .monospacedDigit()
+                }
+            }
+
+            Chart(portfolioTrendPoints, id: \.day) { item in
+                AreaMark(
+                    x: .value("Day", item.day),
+                    y: .value("Total", item.total)
+                )
+                .foregroundStyle(
+                    LinearGradient(
+                        colors: [Color.accentColor.opacity(0.16), Color.accentColor.opacity(0.0)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .interpolationMethod(.monotone)
+
+                LineMark(
+                    x: .value("Day", item.day),
+                    y: .value("Total", item.total)
+                )
+                .foregroundStyle(Color.accentColor)
+                .lineStyle(StrokeStyle(lineWidth: 1.75))
+                .interpolationMethod(.monotone)
+            }
+            .chartXAxis {
+                AxisMarks(values: .automatic(desiredCount: 5)) { _ in
+                    AxisGridLine()
+                    AxisValueLabel(format: .dateTime.day().month(.abbreviated))
+                }
+            }
+            .chartYAxis {
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 3))
+            }
+            .frame(height: 112)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .hairlineSurface(cornerRadius: 10)
+        }
+    }
+
+    // MARK: - Empty Onboarding View (No Empty Sidebar)
 
     private var emptyOnboardingView: some View {
         VStack(spacing: 22) {
@@ -992,8 +992,9 @@ struct DashboardWindowView: View {
                 HStack(spacing: 8) {
                     quickStartAPIChip("OpenUncensored", presetID: "openuncensored")
                     quickStartAPIChip("OpenRouter", presetID: "openrouter-credits")
+                    quickStartAPIChip("OpenAI API", presetID: "openai-admin-costs")
+                    quickStartAPIChip("Claude API", presetID: "anthropic-admin-costs")
                     quickStartAPIChip("DeepSeek", presetID: "deepseek")
-                    quickStartAPIChip("Custom JSON", presetID: "custom-json")
                 }
             }
 
@@ -1081,76 +1082,19 @@ struct DashboardWindowView: View {
         WindowLauncher.openAddProvider(using: openWindow)
     }
 
-    private func syncSelectionToFilteredAccounts() {
-        guard !filteredAccounts.isEmpty else { return }
-        if let id = store.selectedAccountID,
-           filteredAccounts.contains(where: { $0.id == id }) {
-            return
-        }
-        store.selectedAccountID = filteredAccounts.first?.id
-    }
-
-    private func selectAccount(_ account: TrackedAccount) {
-        store.selectedAccountID = account.id
-        if !store.showInspector {
-            withAnimation(.easeInOut(duration: 0.16)) {
-                store.showInspector = true
-            }
-        }
-    }
-
-    private func defaultDraftForCurrentFilter() -> NewAccountDraftRequest {
-        switch selectedFilter {
-        case .apiCredits, .category:
+    private func defaultDraftForCurrentSelection() -> NewAccountDraftRequest {
+        if let selected = activeDetailAccount, !selected.isSubscription {
             return NewAccountDraftRequest(kind: .apiCredit, presetID: "openuncensored")
-        default:
-            return NewAccountDraftRequest(kind: .subscription)
         }
+        return NewAccountDraftRequest(kind: .subscription)
     }
 
-    private var currentTitle: String {
-        switch selectedFilter {
-        case .all: return "Overview"
-        case .subscriptions: return "Subscriptions"
-        case .apiCredits: return "API Credits"
-        case .pinned: return "Pinned"
-        case .attention: return "Needs Attention"
-        case .category(let cat): return cat
-        }
+    private var orderedSubscriptions: [TrackedAccount] {
+        sortAccounts(store.subscriptionAccounts)
     }
 
-    private var apiCategories: [String] {
-        Array(Set(store.apiCreditAccounts.map(\.category))).sorted()
-    }
-
-    private var filteredAccounts: [TrackedAccount] {
-        let base = store.sortedAccounts.filter { account in
-            let matchesFilter: Bool
-            switch selectedFilter {
-            case .all:
-                matchesFilter = true
-            case .subscriptions:
-                matchesFilter = account.isSubscription
-            case .apiCredits:
-                matchesFilter = !account.isSubscription
-            case .pinned:
-                matchesFilter = account.isPinnedToMenuBar
-            case .attention:
-                let status = store.snapshots[account.id]?.status
-                matchesFilter = account.isEnabled && status != nil && status != .ok
-            case .category(let cat):
-                matchesFilter = !account.isSubscription && account.category == cat
-            }
-
-            guard matchesFilter else { return false }
-            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !query.isEmpty else { return true }
-            return account.displayName.localizedCaseInsensitiveContains(query)
-                || account.hostDisplay.localizedCaseInsensitiveContains(query)
-                || account.category.localizedCaseInsensitiveContains(query)
-                || (store.snapshots[account.id]?.planName?.localizedCaseInsensitiveContains(query) ?? false)
-        }
-        return sortAccounts(base)
+    private var orderedAPIAccounts: [TrackedAccount] {
+        sortAccounts(store.apiCreditAccounts)
     }
 
     private func sortAccounts(_ list: [TrackedAccount]) -> [TrackedAccount] {
@@ -1192,62 +1136,52 @@ struct DashboardWindowView: View {
         return Date.distantFuture
     }
 
-    private var filteredSubscriptions: [TrackedAccount] {
-        filteredAccounts.filter(\.isSubscription)
-    }
-
-    private var filteredAPIAccounts: [TrackedAccount] {
-        filteredAccounts.filter { !$0.isSubscription }
-    }
-
-    private var selectedAccount: TrackedAccount? {
-        if let id = store.selectedAccountID,
-           let match = filteredAccounts.first(where: { $0.id == id }) {
-            return match
-        }
-        if let firstFiltered = filteredAccounts.first {
-            return firstFiltered
-        }
-        if let id = store.selectedAccountID,
-           let match = store.accounts.first(where: { $0.id == id }) {
-            return match
-        }
-        return store.sortedAccounts.first
-    }
-
     private struct DailyTotalPoint {
         let day: Date
         let total: Double
     }
 
-    private var combinedTrendPoints: [DailyTotalPoint] {
+    /// Computes a 7-day daily balance total for the primary currency with carry-forward
+    /// per account so missed syncs on an individual day never cause artificial drops.
+    private var portfolioTrendPoints: [DailyTotalPoint] {
         let calendar = Calendar.current
         let cutoff = Date().addingTimeInterval(-7 * 86_400)
-        let spendOnlyIDs = Set(store.accounts.filter(\.isSpendOnlyTracker).map(\.id))
-        let usdPoints = store.history.filter {
-            $0.currency.uppercased() == "USD"
-                && $0.timestamp >= cutoff
-                && !spendOnlyIDs.contains($0.accountID)
-        }
-        guard !usdPoints.isEmpty else { return [] }
+        let targetCurrency = primaryPortfolioCurrency.uppercased()
+        let eligibleIDs = Set(
+            store.apiCreditAccounts
+                .filter { $0.isEnabled && !$0.isSpendOnlyTracker }
+                .map(\.id)
+        )
+        let matchingPoints = store.history
+            .filter {
+                eligibleIDs.contains($0.accountID)
+                    && $0.currency.uppercased() == targetCurrency
+                    && $0.timestamp >= cutoff
+            }
+            .sorted { $0.timestamp < $1.timestamp }
 
-        let byDay = Dictionary(grouping: usdPoints) { calendar.startOfDay(for: $0.timestamp) }
-        return byDay.keys.sorted().map { day in
+        guard !matchingPoints.isEmpty else { return [] }
+
+        let byDay = Dictionary(grouping: matchingPoints) { calendar.startOfDay(for: $0.timestamp) }
+        let sortedDays = byDay.keys.sorted()
+
+        var carriedValues: [UUID: Double] = [:]
+        // Seed carried values with any pre-cutoff latest reading so day 1 reflects all active wallets.
+        for accountID in eligibleIDs {
+            if let prior = store.history
+                .filter({ $0.accountID == accountID && $0.currency.uppercased() == targetCurrency && $0.timestamp < cutoff })
+                .max(by: { $0.timestamp < $1.timestamp }) {
+                carriedValues[accountID] = prior.remaining
+            }
+        }
+
+        return sortedDays.map { day in
             let dayPoints = byDay[day] ?? []
-            let latestPerAccount = Dictionary(grouping: dayPoints, by: \.accountID)
-                .compactMapValues { $0.max(by: { $0.timestamp < $1.timestamp })?.remaining }
-            let sum = latestPerAccount.values.reduce(0, +)
+            for point in dayPoints {
+                carriedValues[point.accountID] = point.remaining
+            }
+            let sum = carriedValues.values.reduce(0, +)
             return DailyTotalPoint(day: day, total: sum)
-        }
-    }
-
-    private func iconForCategory(_ category: String) -> String {
-        switch category {
-        case "Prepaid API": return "bolt.shield"
-        case "Router": return "point.3.connected.trianglepath.dotted"
-        case "Model Provider": return "cpu"
-        case "Self-Hosted Proxy": return "server.rack"
-        default: return "curlybraces"
         }
     }
 
@@ -1272,21 +1206,15 @@ struct DashboardWindowView: View {
     }
 }
 
-// MARK: - Subscription Card
+// MARK: - Overview Aligned Subscription Row (All Visible Windows, Zero Truncation)
 
-private struct DashboardSubscriptionCard: View {
+private struct OverviewSubscriptionRow: View {
     let account: TrackedAccount
     let snapshot: BalanceSnapshot?
     let preferences: AppPreferences
-    let isSelected: Bool
     let isRefreshing: Bool
-    let docsURL: String?
     let onSelect: () -> Void
-    let onRefresh: () -> Void
     let onEdit: () -> Void
-    let onTogglePin: () -> Void
-    let onToggleEnabled: () -> Void
-    let onDelete: () -> Void
 
     @State private var isHovered = false
 
@@ -1298,327 +1226,207 @@ private struct DashboardSubscriptionCard: View {
         account.visibleQuotaWindows(from: snapshot?.quotaWindows)
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                ProviderMarkView(
-                    account: account,
-                    size: 19,
-                    inset: 0.04,
-                    tint: account.isEnabled ? CreditBarTheme.iconInk : .secondary
-                )
-                .frame(width: 24, height: 24)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(account.displayName)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(account.isEnabled ? .primary : .secondary)
-                            .lineLimit(1)
-                        if preferences.showPlanBadge, let plan = snapshot?.planName, !plan.isEmpty {
-                            Text(plan)
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(
-                                    Capsule().fill(Color.primary.opacity(0.06))
-                                )
-                        }
-                        if !account.isEnabled {
-                            Text("Hidden")
-                                .font(.system(size: 9.5, weight: .medium))
-                                .foregroundStyle(.tertiary)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Capsule().fill(Color.primary.opacity(0.05)))
-                        }
-                        if account.isPinnedToMenuBar {
-                            Image(systemName: "pin.fill")
-                                .font(.system(size: 8.5))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    HStack(spacing: 5) {
-                        StatusDot(status: snapshot?.status, size: 6)
-                        let subtitle: String = {
-                            if snapshot?.isError == true {
-                                return snapshot?.errorMessage ?? "Sign-in needed"
-                            }
-                            if !preferences.showAccountEmail,
-                               let auth = account.subscriptionAuthMode?.label {
-                                return auth
-                            }
-                            return account.hostDisplay
-                        }()
-                        Text(subtitle)
-                            .font(.caption)
-                            .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .secondary)
-                            .lineLimit(1)
-                    }
-                }
-
-                Spacer(minLength: 6)
-
-                if isRefreshing {
-                    ProgressView()
-                        .controlSize(.small)
-                }
+    private var soonestReset: (window: QuotaWindow, date: Date)? {
+        let now = Date()
+        return visibleWindows
+            .compactMap { w -> (QuotaWindow, Date)? in
+                guard let d = w.resetsAt, d > now else { return nil }
+                return (w, d)
             }
+            .min { $0.1 < $1.1 }
+    }
 
-            if !visibleWindows.isEmpty {
-                VStack(spacing: 9) {
-                    ForEach(visibleWindows.prefix(2)) { window in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(window.displayTitle)
-                                    .font(.caption.weight(.medium))
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(alignment: .center, spacing: 12) {
+                // Col 1: Provider identity
+                HStack(spacing: 10) {
+                    ProviderMarkView(
+                        account: account,
+                        size: 18,
+                        inset: 0.04,
+                        tint: account.isEnabled ? CreditBarTheme.iconInk : .secondary
+                    )
+                    .frame(width: 22, height: 22)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text(account.displayName)
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(account.isEnabled ? .primary : .secondary)
+                                .lineLimit(1)
+                            if preferences.showPlanBadge, let plan = snapshot?.planName, !plan.isEmpty {
+                                Text(plan)
+                                    .font(.system(size: 9.5, weight: .medium))
                                     .foregroundStyle(.secondary)
-                                if preferences.showResetCountdown,
-                                   let reset = BalanceFormatter.compactResetCountdown(until: window.resetsAt) {
-                                    Text("· resets \(reset)")
-                                        .font(.caption2)
-                                        .foregroundStyle(.tertiary)
-                                        .monospacedDigit()
-                                }
-                                Spacer()
-                                Text("\(BalanceFormatter.formatPercent(window.displayedPercent(style: preferences.quotaMetricStyle))) \(preferences.quotaMetricStyle.shortSuffix)")
-                                    .font(.caption.weight(.semibold))
-                                    .monospacedDigit()
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(Color.primary.opacity(0.06)))
                             }
+                            if account.isPinnedToMenuBar {
+                                Image(systemName: "pin.fill")
+                                    .font(.system(size: 8))
+                                    .foregroundStyle(.secondary)
+                            }
+                            if !account.isEnabled {
+                                Text("Hidden")
+                                    .font(.system(size: 9, weight: .medium))
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
 
-                            if preferences.showProgressBars {
-                                GeometryReader { geo in
-                                    ZStack(alignment: .leading) {
-                                        Capsule().fill(Color.primary.opacity(0.08))
-                                        Capsule()
-                                            .fill(CreditBarTheme.quotaGaugeColor(
+                        HStack(spacing: 5) {
+                            StatusDot(status: snapshot?.status, size: 6)
+                            let subtitle: String = {
+                                if snapshot?.isError == true {
+                                    return snapshot?.errorMessage ?? "Sign-in needed"
+                                }
+                                if !preferences.showAccountEmail, let auth = account.subscriptionAuthMode?.label {
+                                    return auth
+                                }
+                                return account.hostDisplay
+                            }()
+                            Text(subtitle)
+                                .font(.caption2)
+                                .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                .frame(minWidth: 160, maxWidth: 210, alignment: .leading)
+
+                // Col 2: All Visible Quota Windows + Optional Extra Spend
+                VStack(alignment: .leading, spacing: 6) {
+                    if isRefreshing && visibleWindows.isEmpty {
+                        ProgressView().controlSize(.small)
+                    } else if !visibleWindows.isEmpty {
+                        LazyVGrid(
+                            columns: [
+                                GridItem(.flexible(minimum: 110), spacing: 14),
+                                GridItem(.flexible(minimum: 110), spacing: 14)
+                            ],
+                            alignment: .leading,
+                            spacing: 6
+                        ) {
+                            ForEach(visibleWindows) { window in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 4) {
+                                        Text(window.displayTitle)
+                                            .font(.caption2.weight(.medium))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 4)
+                                        Text("\(BalanceFormatter.formatPercent(window.displayedPercent(style: preferences.quotaMetricStyle))) \(preferences.quotaMetricStyle.shortSuffix)")
+                                            .font(.caption2.weight(.semibold))
+                                            .monospacedDigit()
+                                            .foregroundStyle(
+                                                window.remainingPercent <= 0.5
+                                                    ? CreditBarTheme.danger
+                                                    : (window.remainingPercent <= lowThreshold ? CreditBarTheme.warning : .primary)
+                                            )
+                                    }
+
+                                    if preferences.showProgressBars {
+                                        QuotaBarWithPace(
+                                            fraction: window.displayedFraction(style: preferences.quotaMetricStyle),
+                                            paceMarkerFraction: window.elapsedFraction().map {
+                                                preferences.quotaMetricStyle == .used ? $0 : (1.0 - $0)
+                                            },
+                                            fillColor: CreditBarTheme.quotaGaugeColor(
                                                 remainingPercent: window.remainingPercent,
                                                 lowThreshold: lowThreshold,
                                                 style: preferences.gaugeColorStyle
-                                            ))
-                                            .frame(width: max(3, geo.size.width * window.displayedFraction(style: preferences.quotaMetricStyle)))
+                                            ),
+                                            height: 4
+                                        )
                                     }
                                 }
-                                .frame(height: 4)
                             }
                         }
+
+                        if account.showExtraSpend, preferences.showExtraSpend,
+                           let extra = snapshot?.extraSpendText, !extra.isEmpty {
+                            Text(extra)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                        }
+                    } else if snapshot?.isError == true {
+                        HStack(spacing: 8) {
+                            Text(snapshot?.errorMessage ?? "Unable to fetch quota")
+                                .font(.caption)
+                                .foregroundStyle(CreditBarTheme.danger)
+                                .lineLimit(1)
+                            if snapshot?.status == .authError {
+                                Button("Re-sign in", action: onEdit)
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                            }
+                        }
+                    } else {
+                        Text("Waiting for first sync…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
-            } else if snapshot?.isError == true {
-                HStack(spacing: 8) {
-                    Text(snapshot?.errorMessage ?? "Unable to fetch quota.")
-                        .font(.caption)
-                        .foregroundStyle(CreditBarTheme.danger)
-                        .lineLimit(2)
-                    Spacer(minLength: 4)
-                    if snapshot?.status == .authError {
-                        Button("Re-sign in", action: onEdit)
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
-                    }
-                }
-            } else {
-                Text("Waiting for first sync…")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-            if account.showExtraSpend, preferences.showExtraSpend, let extra = snapshot?.extraSpendText, !extra.isEmpty {
-                Text(extra)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                    .lineLimit(1)
-            } else if visibleWindows.count > 2 {
-                Text("+\(visibleWindows.count - 2) more quota window\(visibleWindows.count - 2 == 1 ? "" : "s")")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isSelected
-                      ? Color.accentColor.opacity(0.08)
-                      : (isHovered ? Color(nsColor: .controlBackgroundColor).opacity(0.95) : Color(nsColor: .controlBackgroundColor)))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(
-                    isSelected ? Color.accentColor.opacity(0.55) : CreditBarTheme.cardBorder,
-                    lineWidth: 1
-                )
-        )
-        .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
-        .onTapGesture(perform: onSelect)
-        .contextMenu {
-            Button("Refresh Now", action: onRefresh)
-            Button("Edit / Re-authenticate…", action: onEdit)
-            Button(account.isPinnedToMenuBar ? "Unpin from Menu Bar" : "Pin to Menu Bar", action: onTogglePin)
-            Button(account.isEnabled ? "Hide from Menu Bar" : "Show in Menu Bar", action: onToggleEnabled)
-            if let docsURL, let url = URL(string: docsURL) {
-                Divider()
-                Button("Open Usage & Plan…") { NSWorkspace.shared.open(url) }
-            }
-            Divider()
-            Button("Remove…", role: .destructive, action: onDelete)
-        }
-    }
-}
-
-// MARK: - Compact Subscription Table Row
-
-private struct DashboardCompactSubscriptionRow: View {
-    let account: TrackedAccount
-    let snapshot: BalanceSnapshot?
-    let preferences: AppPreferences
-    let isSelected: Bool
-    let isRefreshing: Bool
-    let docsURL: String?
-    let onSelect: () -> Void
-    let onRefresh: () -> Void
-    let onEdit: () -> Void
-    let onTogglePin: () -> Void
-    let onToggleEnabled: () -> Void
-    let onDelete: () -> Void
-
-    @State private var isHovered = false
-
-    private var visibleWindows: [QuotaWindow] {
-        account.visibleQuotaWindows(from: snapshot?.quotaWindows)
-    }
-
-    var body: some View {
-        HStack(spacing: 10) {
-            ProviderMarkView(
-                account: account,
-                size: 16,
-                inset: 0.04,
-                tint: account.isEnabled ? CreditBarTheme.iconInk : .secondary
-            )
-            .frame(width: 20, height: 20)
-
-            StatusDot(status: snapshot?.status, size: 6)
-
-            Text(account.displayName)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(account.isEnabled ? .primary : .secondary)
-                .lineLimit(1)
-
-            if preferences.showPlanBadge, let plan = snapshot?.planName, !plan.isEmpty {
-                Text(plan)
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(Capsule().fill(Color.primary.opacity(0.06)))
-            }
-
-            if !account.isEnabled {
-                Text("Hidden")
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(.tertiary)
-            }
-
-            if account.isPinnedToMenuBar {
-                Image(systemName: "pin.fill")
-                    .font(.system(size: 8.5))
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer(minLength: 8)
-
-            if isRefreshing {
-                ProgressView().controlSize(.small)
-            } else if !visibleWindows.isEmpty {
-                HStack(spacing: 12) {
-                    ForEach(visibleWindows.prefix(2)) { window in
-                        HStack(spacing: 4) {
-                            Text(window.compactTag)
+                // Col 3: Soonest Reset
+                VStack(alignment: .trailing, spacing: 2) {
+                    if isRefreshing {
+                        ProgressView().controlSize(.small)
+                    } else if let soonest = soonestReset,
+                              let countdown = BalanceFormatter.compactResetCountdown(until: soonest.date) {
+                        Text(countdown)
+                            .font(.caption.weight(.semibold))
+                            .monospacedDigit()
+                        if let exact = BalanceFormatter.exactResetTime(soonest.date) {
+                            Text(exact)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        } else {
+                            Text(soonest.window.compactTag)
                                 .font(.caption2)
                                 .foregroundStyle(.tertiary)
-                            Text(BalanceFormatter.formatPercent(window.displayedPercent(style: preferences.quotaMetricStyle)))
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(
-                                    window.remainingPercent <= (account.lowBalanceThreshold ?? 15.0)
-                                        ? CreditBarTheme.warning
-                                        : .primary
-                                )
                         }
-                    }
-
-                    if let soonest = visibleWindows.compactMap(\.resetsAt).min(),
-                       let countdown = BalanceFormatter.compactResetCountdown(until: soonest) {
-                        Text("↻ \(countdown)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                            .frame(minWidth: 52, alignment: .trailing)
+                    } else {
+                        Text("—")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
                     }
                 }
-            } else if snapshot?.status == .authError {
-                Button("Re-sign in", action: onEdit)
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-            } else {
-                Text(snapshot?.errorMessage ?? "—")
-                    .font(.caption2)
-                    .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .secondary)
-                    .lineLimit(1)
+                .frame(width: 112, alignment: .trailing)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .opacity(isHovered ? 0.9 : 0.35)
+                    .frame(width: 12)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(isHovered ? Color.primary.opacity(0.035) : Color.clear)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8.5)
-        .background(
-            isSelected
-                ? Color.accentColor.opacity(0.10)
-                : (isHovered ? Color.primary.opacity(0.035) : Color.clear)
-        )
-        .contentShape(Rectangle())
+        .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .onTapGesture(perform: onSelect)
-        .contextMenu {
-            Button("Refresh Now", action: onRefresh)
-            Button("Edit / Re-authenticate…", action: onEdit)
-            Button(account.isPinnedToMenuBar ? "Unpin from Menu Bar" : "Pin to Menu Bar", action: onTogglePin)
-            Button(account.isEnabled ? "Hide from Menu Bar" : "Show in Menu Bar", action: onToggleEnabled)
-            if let docsURL, let url = URL(string: docsURL) {
-                Divider()
-                Button("Open Usage & Plan…") { NSWorkspace.shared.open(url) }
-            }
-            Divider()
-            Button("Remove…", role: .destructive, action: onDelete)
-        }
     }
 }
 
-// MARK: - API Credit Ledger Row
+// MARK: - Overview Aligned API Credit Row (Dedicated Columns)
 
-private struct DashboardAPICreditRow: View {
+private struct OverviewAPICreditRow: View {
     let account: TrackedAccount
     let snapshot: BalanceSnapshot?
     let preferences: AppPreferences
-    let history: [BalanceHistoryPoint]
     let burnRate: Double?
     let daysRemaining: Int?
-    let compact: Bool
-    let isSelected: Bool
     let isRefreshing: Bool
     let docsURL: String?
     let onSelect: () -> Void
-    let onRefresh: () -> Void
     let onEdit: () -> Void
-    let onTogglePin: () -> Void
-    let onToggleEnabled: () -> Void
-    let onDelete: () -> Void
 
     @State private var isHovered = false
 
@@ -1630,191 +1438,224 @@ private struct DashboardAPICreditRow: View {
         snapshot?.ceiling(referenceBudget: account.referenceBudget) ?? .none
     }
 
-    private var secondaryMetricText: String {
-        if account.isSpendOnlyTracker {
-            return "MTD spend"
-        }
-        if preferences.showBurnRate && account.showBurnRate,
-           let pace = BalanceFormatter.paceSummary(
-            dailyBurnRate: burnRate,
-            daysRemaining: daysRemaining,
-            currency: currency
-        ) {
-            return pace
-        }
-        switch ceiling {
-        case .apiTotal(let total):
-            return "of \(BalanceFormatter.format(total, currency: currency, compact: true))"
-        case .referenceBudget(let ref):
-            return "ref \(BalanceFormatter.format(ref, currency: currency, compact: true))"
-        case .none:
-            return BalanceFormatter.relativeTime(from: snapshot?.fetchedAt)
-        }
-    }
-
     private var needsTopUpAction: Bool {
         guard let status = snapshot?.status else { return false }
         return (status == .lowBalance || status == .depleted) && docsURL != nil
     }
 
     var body: some View {
-        VStack(spacing: compact ? 0 : 8) {
-            HStack(spacing: compact ? 10 : 12) {
-                ProviderMarkView(
-                    account: account,
-                    size: compact ? 16 : 19,
-                    inset: 0.04,
-                    tint: account.isEnabled ? CreditBarTheme.iconInk : .secondary
-                )
-                .frame(width: compact ? 20 : 24, height: compact ? 20 : 24)
+        Button(action: onSelect) {
+            HStack(alignment: .center, spacing: 12) {
+                // Col 1: Identity
+                HStack(spacing: 10) {
+                    ProviderMarkView(
+                        account: account,
+                        size: 18,
+                        inset: 0.04,
+                        tint: account.isEnabled ? CreditBarTheme.iconInk : .secondary
+                    )
+                    .frame(width: 22, height: 22)
 
-                if compact {
-                    StatusDot(status: snapshot?.status, size: 6)
-                }
-
-                VStack(alignment: .leading, spacing: compact ? 0 : 2) {
-                    HStack(spacing: 6) {
-                        Text(account.displayName)
-                            .font(.system(size: compact ? 13 : 13.5, weight: .semibold))
-                            .foregroundStyle(account.isEnabled ? .primary : .secondary)
-                            .lineLimit(1)
-                        if account.isPinnedToMenuBar {
-                            Image(systemName: "pin.fill")
-                                .font(.system(size: 8.5))
-                                .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text(account.displayName)
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(account.isEnabled ? .primary : .secondary)
+                                .lineLimit(1)
+                            if account.isPinnedToMenuBar {
+                                Image(systemName: "pin.fill")
+                                    .font(.system(size: 8))
+                                    .foregroundStyle(.secondary)
+                            }
+                            if !account.isEnabled {
+                                Text("Hidden")
+                                    .font(.system(size: 9, weight: .medium))
+                                    .foregroundStyle(.tertiary)
+                            }
                         }
-                        if !account.isEnabled {
-                            Text("Hidden")
-                                .font(.system(size: 9.5, weight: .medium))
-                                .foregroundStyle(.tertiary)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Capsule().fill(Color.primary.opacity(0.05)))
-                        }
-                    }
 
-                    if !compact {
                         HStack(spacing: 5) {
                             StatusDot(status: snapshot?.status, size: 6)
                             Text(snapshot?.isError == true ? (snapshot?.errorMessage ?? "Error") : account.hostDisplay)
-                                .font(.caption)
+                                .font(.caption2)
                                 .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .secondary)
                                 .lineLimit(1)
                         }
                     }
                 }
+                .frame(minWidth: 160, maxWidth: .infinity, alignment: .leading)
 
-                Spacer(minLength: 10)
-
-                if snapshot?.status == .parseError {
-                    Button("Fix mapping", action: onEdit)
+                // Col 2: Budget / Cap OR Actionable Recovery
+                VStack(alignment: .leading, spacing: 3) {
+                    if snapshot?.status == .parseError {
+                        Button("Fix mapping", action: onEdit)
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                    } else if snapshot?.status == .authError {
+                        Button("Fix key", action: onEdit)
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                    } else if needsTopUpAction, let docsURL, let url = URL(string: docsURL) {
+                        Button {
+                            NSWorkspace.shared.open(url)
+                        } label: {
+                            Label("Top up", systemImage: "arrow.up.right")
+                                .font(.caption2.weight(.medium))
+                        }
                         .buttonStyle(.bordered)
                         .controlSize(.mini)
-                } else if snapshot?.status == .authError {
-                    Button("Fix key", action: onEdit)
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                } else if needsTopUpAction, let docsURL, let url = URL(string: docsURL) {
-                    Button {
-                        NSWorkspace.shared.open(url)
-                    } label: {
-                        Label("Top up", systemImage: "arrow.up.right")
-                            .font(.caption2.weight(.medium))
+                    } else {
+                        switch ceiling {
+                        case .apiTotal(let total):
+                            let pct = snapshot?.remainingFraction(referenceBudget: nil).map { Int(($0 * 100).rounded()) }
+                            HStack(spacing: 4) {
+                                Text(account.isAdminCostTracker ? "Budget \(BalanceFormatter.format(total, currency: currency, compact: true))" : "of \(BalanceFormatter.format(total, currency: currency, compact: true))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                                if let pct {
+                                    Spacer(minLength: 2)
+                                    Text("\(pct)%")
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(.tertiary)
+                                        .monospacedDigit()
+                                }
+                            }
+                            if preferences.showProgressBars, let frac = snapshot?.remainingFraction(referenceBudget: nil) {
+                                QuotaBarWithPace(
+                                    fraction: frac,
+                                    paceMarkerFraction: nil,
+                                    fillColor: CreditBarTheme.gaugeColor(for: snapshot?.status, style: preferences.gaugeColorStyle),
+                                    height: 3.5
+                                )
+                            }
+                        case .referenceBudget(let ref):
+                            let pct = snapshot?.remainingFraction(referenceBudget: ref).map { Int(($0 * 100).rounded()) }
+                            HStack(spacing: 4) {
+                                Text("Ref \(BalanceFormatter.format(ref, currency: currency, compact: true))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                                if let pct {
+                                    Spacer(minLength: 2)
+                                    Text("\(pct)%")
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(.tertiary)
+                                        .monospacedDigit()
+                                }
+                            }
+                            if preferences.showProgressBars, let frac = snapshot?.remainingFraction(referenceBudget: ref) {
+                                QuotaBarWithPace(
+                                    fraction: frac,
+                                    paceMarkerFraction: nil,
+                                    fillColor: CreditBarTheme.gaugeColor(for: snapshot?.status, style: preferences.gaugeColorStyle),
+                                    height: 3.5
+                                )
+                            }
+                        case .none:
+                            Text(account.isSpendOnlyTracker ? "Admin MTD tracker" : "Prepaid · no cap")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        }
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
                 }
+                .frame(width: 140, alignment: .leading)
 
-                if !compact && history.count >= 2 {
-                    Chart(history) { pt in
-                        LineMark(
-                            x: .value("T", pt.timestamp),
-                            y: .value("Bal", pt.remaining)
-                        )
-                        .foregroundStyle(CreditBarTheme.gaugeColor(for: snapshot?.status, style: preferences.gaugeColorStyle))
-                        .lineStyle(StrokeStyle(lineWidth: 1.4))
-                        .interpolationMethod(.monotone)
-                    }
-                    .chartXAxis(.hidden)
-                    .chartYAxis(.hidden)
-                    .frame(width: 72, height: 22)
-                }
-
-                if compact {
-                    HStack(spacing: 10) {
-                        Text(secondaryMetricText)
+                // Col 3: 7d Pace & Runway
+                VStack(alignment: .trailing, spacing: 1) {
+                    if account.isSpendOnlyTracker {
+                        let utcDay: Int = {
+                            var cal = Calendar(identifier: .gregorian)
+                            cal.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+                            return max(cal.component(.day, from: snapshot?.fetchedAt ?? Date()), 1)
+                        }()
+                        if let spend = snapshot?.used ?? snapshot?.remaining {
+                            Text("\(BalanceFormatter.format(spend / Double(utcDay), currency: currency, compact: true))/d avg")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        } else {
+                            Text("—")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                    } else if preferences.showBurnRate && account.showBurnRate,
+                              let pace = BalanceFormatter.paceSummary(
+                                dailyBurnRate: burnRate,
+                                daysRemaining: daysRemaining,
+                                currency: currency
+                              ) {
+                        Text(pace)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
-                            .lineLimit(1)
-
-                        if isRefreshing {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text(BalanceFormatter.format(snapshot?.remaining, currency: currency))
-                                .font(.system(size: 13, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .primary)
-                                .frame(minWidth: 74, alignment: .trailing)
-                        }
-                    }
-                } else {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        if isRefreshing {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Text(BalanceFormatter.format(snapshot?.remaining, currency: currency))
-                                .font(.system(size: 14.5, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .primary)
-                        }
-
-                        Text(secondaryMetricText)
+                    } else {
+                        Text("—")
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
+                            .foregroundStyle(.tertiary)
                     }
-                    .frame(minWidth: 102, alignment: .trailing)
                 }
-            }
+                .frame(width: 120, alignment: .trailing)
 
-            if !compact && preferences.showProgressBars,
-               let fraction = snapshot?.remainingFraction(referenceBudget: account.referenceBudget) {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(0.07))
-                        Capsule()
-                            .fill(CreditBarTheme.gaugeColor(for: snapshot?.status, style: preferences.gaugeColorStyle))
-                            .frame(width: max(3, geo.size.width * fraction))
+                // Col 4: Primary Balance / MTD Spend
+                VStack(alignment: .trailing, spacing: 1) {
+                    if isRefreshing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text(BalanceFormatter.format(snapshot?.remaining, currency: currency))
+                            .font(.system(size: 14, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .primary)
+                        Text(account.isSpendOnlyTracker ? "MTD spend" : currency)
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.tertiary)
                     }
                 }
-                .frame(height: 2.5)
-                .padding(.leading, 36)
+                .frame(width: 98, alignment: .trailing)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .opacity(isHovered ? 0.9 : 0.35)
+                    .frame(width: 12)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(isHovered ? Color.primary.opacity(0.035) : Color.clear)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, compact ? 8.5 : 11)
-        .background(
-            isSelected
-                ? Color.accentColor.opacity(0.10)
-                : (isHovered ? Color.primary.opacity(0.035) : Color.clear)
-        )
-        .contentShape(Rectangle())
+        .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .onTapGesture(perform: onSelect)
-        .contextMenu {
-            Button("Refresh Now", action: onRefresh)
-            Button("Edit Endpoint & Key…", action: onEdit)
-            Button(account.isPinnedToMenuBar ? "Unpin from Menu Bar" : "Pin to Menu Bar", action: onTogglePin)
-            Button(account.isEnabled ? "Hide from Menu Bar" : "Show in Menu Bar", action: onToggleEnabled)
-            if let docsURL, let url = URL(string: docsURL) {
-                Divider()
-                Button("Open Top-Up / Docs…") { NSWorkspace.shared.open(url) }
+    }
+}
+
+/// Shared clean progress bar with an optional subtle vertical time-elapsed pace marker.
+struct QuotaBarWithPace: View {
+    let fraction: Double
+    let paceMarkerFraction: Double?
+    let fillColor: Color
+    var height: CGFloat = 5
+    var opacity: Double = 1.0
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.08))
+                Capsule()
+                    .fill(fillColor)
+                    .opacity(opacity)
+                    .frame(width: max(3, geo.size.width * min(max(fraction, 0), 1)))
+                if let marker = paceMarkerFraction, marker > 0.04, marker < 0.96 {
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.42))
+                        .frame(width: 1.5, height: height + 3)
+                        .offset(x: geo.size.width * marker - 0.75)
+                }
             }
-            Divider()
-            Button("Remove…", role: .destructive, action: onDelete)
         }
+        .frame(height: height)
     }
 }
 

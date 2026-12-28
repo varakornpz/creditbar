@@ -460,6 +460,40 @@ public struct QuotaWindow: Codable, Identifiable, Hashable, Sendable {
         }
     }
 
+    /// Fraction of the current quota window duration that has already elapsed (`0.0...1.0`),
+    /// when both `periodSeconds` and a future `resetsAt` timestamp are available.
+    public func elapsedFraction(now: Date = Date()) -> Double? {
+        guard let periodSeconds, periodSeconds > 0, let resetsAt else { return nil }
+        let remainingSec = resetsAt.timeIntervalSince(now)
+        guard remainingSec > 0 else { return nil }
+        let total = Double(periodSeconds)
+        guard remainingSec <= total else { return nil }
+        return min(max(1.0 - (remainingSec / total), 0.0), 1.0)
+    }
+
+    /// Compares consumed quota against elapsed window time to classify consumption pace.
+    public enum PaceStatus: Equatable, Sendable {
+        case underPace
+        case onPace
+        case fastPace
+
+        public var label: String {
+            switch self {
+            case .underPace: return "Under pace"
+            case .onPace: return "On pace"
+            case .fastPace: return "Fast pace"
+            }
+        }
+    }
+
+    public func paceStatus(now: Date = Date()) -> PaceStatus? {
+        guard let elapsed = elapsedFraction(now: now) else { return nil }
+        let delta = usedFraction - elapsed
+        if delta >= 0.15 { return .fastPace }
+        if delta <= -0.10 { return .underPace }
+        return .onPace
+    }
+
     /// Clear window label for meters and popovers, always calling out 5h vs Weekly explicitly.
     public var displayTitle: String {
         let lower = label.lowercased()

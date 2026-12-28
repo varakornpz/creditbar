@@ -395,7 +395,7 @@ struct CreditBarApp: App {
                     wireDeepLinkHandler()
                 }
         }
-        .defaultSize(width: 1140, height: 700)
+        .defaultSize(width: 1040, height: 680)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Add Provider…") {
@@ -421,10 +421,11 @@ struct CreditBarApp: App {
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(store.isRefreshingAll || !store.hasEnabledAccounts)
 
-                Button(store.showInspector ? "Hide Inspector" : "Show Inspector") {
-                    store.showInspector.toggle()
+                Button("Overview") {
+                    store.dashboardSelection = .overview
                 }
-                .keyboardShortcut("i", modifiers: [.command, .option])
+                .keyboardShortcut("0", modifiers: .command)
+                .disabled(store.accounts.isEmpty)
             }
         }
 

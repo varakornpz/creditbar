@@ -30,6 +30,12 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 }
 
+/// Top-level navigation selection in the 2-column Master–Detail Dashboard.
+enum DashboardDestination: Hashable {
+    case overview
+    case account(UUID)
+}
+
 /// Pre-configuration payload when launching the Add Provider sheet from Menu Bar, empty state, or shortcuts.
 struct NewAccountDraftRequest: Equatable {
     var kind: AccountKind = .subscription
@@ -47,8 +53,20 @@ final class CreditBarStore {
     var customPresets: [ProviderPreset] = []
     var preferences: AppPreferences = AppPreferences()
 
-    var selectedAccountID: UUID?
-    var showInspector: Bool = true
+    var dashboardSelection: DashboardDestination = .overview
+    var selectedAccountID: UUID? {
+        get {
+            if case .account(let id) = dashboardSelection { return id }
+            return nil
+        }
+        set {
+            if let id = newValue {
+                dashboardSelection = .account(id)
+            } else {
+                dashboardSelection = .overview
+            }
+        }
+    }
     #if CREDITBAR_DEMO
     var isDemoMode: Bool = false
     #else
@@ -254,12 +272,12 @@ final class CreditBarStore {
         statusBannerMessage = nil
     }
 
-    /// The enabled subscription currently tightest on quota (lowest remaining %).
+    /// The enabled subscription currently tightest on visible quota (lowest remaining %).
     var tightestSubscription: (account: TrackedAccount, window: QuotaWindow)? {
         var best: (TrackedAccount, QuotaWindow)?
         for account in subscriptionAccounts where account.isEnabled {
             guard let snap = snapshots[account.id], let windows = snap.quotaWindows else { continue }
-            for window in windows {
+            for window in account.visibleQuotaWindows(from: windows) {
                 if let currentBest = best {
                     if window.remainingPercent < currentBest.1.remainingPercent {
                         best = (account, window)
@@ -432,8 +450,7 @@ final class CreditBarStore {
 
     func selectAccountFromDeepLink(id: UUID) {
         if accounts.contains(where: { $0.id == id }) {
-            selectedAccountID = id
-            showInspector = true
+            dashboardSelection = .account(id)
             deepLinkRevealNonce = UUID()
         }
     }
@@ -543,10 +560,9 @@ final class CreditBarStore {
         self.lastSyncDate = state.snapshots.values.map(\.fetchedAt).max()
         applyThemePreference()
         applyDockIconPreference()
-        if let existing = selectedAccountID, state.accounts.contains(where: { $0.id == existing }) {
-            self.selectedAccountID = existing
-        } else {
-            self.selectedAccountID = sortedAccounts.first?.id
+        if case .account(let existing) = dashboardSelection,
+           !state.accounts.contains(where: { $0.id == existing }) {
+            dashboardSelection = .overview
         }
     }
 
@@ -685,8 +701,6 @@ final class CreditBarStore {
             preferences.menuBarDisplayMode = .pinnedAccount
         }
 
-        selectedAccountID = account.id
-        showInspector = true
         persistState()
 
         Task {
@@ -703,8 +717,8 @@ final class CreditBarStore {
         if removedAccount?.usesKeychainSecret ?? true {
             try? activeSecretStore.deleteSecret(for: id)
         }
-        if selectedAccountID == id {
-            selectedAccountID = sortedAccounts.first?.id
+        if dashboardSelection == .account(id) {
+            dashboardSelection = .overview
         }
         persistState()
     }
