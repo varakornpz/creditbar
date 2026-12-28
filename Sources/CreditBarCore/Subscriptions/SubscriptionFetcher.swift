@@ -49,8 +49,11 @@ public final class SubscriptionFetcher: Sendable {
             return errorResult(accountID: account.id, status: .authError, message: hint, now: now)
         }
 
-        // Proactively refresh expiring OAuth token if we have a refresh token
-        if bundle.isExpiringSoon, bundle.refreshToken != nil {
+        let canRefreshOwnedToken = account.usesKeychainSecret
+
+        // Proactively refresh expiring OAuth token only for CreditBar-owned Keychain sessions
+        // (never rotate tokens owned by external CLIs like Codex CLI / Claude Code / Cursor).
+        if canRefreshOwnedToken, bundle.isExpiringSoon, bundle.refreshToken != nil {
             if let renewed = try? await oauthClient.refreshToken(provider: provider, bundle: bundle) {
                 bundle = renewed
                 onTokenRefreshed?(account.id, renewed)
@@ -59,8 +62,9 @@ public final class SubscriptionFetcher: Sendable {
 
         let firstAttempt = await performFetch(provider: provider, account: account, bundle: bundle, now: now)
 
-        // Retry once after token refresh on HTTP 401/403 when a refresh token is available
-        if firstAttempt.snapshot.status == .authError,
+        // Retry once after token refresh on HTTP 401/403 when CreditBar owns the refresh token
+        if canRefreshOwnedToken,
+           firstAttempt.snapshot.status == .authError,
            bundle.refreshToken != nil,
            let renewed = try? await oauthClient.refreshToken(provider: provider, bundle: bundle) {
             onTokenRefreshed?(account.id, renewed)
@@ -82,10 +86,9 @@ public final class SubscriptionFetcher: Sendable {
             }
             return SubscriptionTokenBundle.decode(from: storedSecret)
         }
-        if let decoded = SubscriptionTokenBundle.decode(from: storedSecret) {
-            return decoded
-        }
-        return LocalCredentialDetector.detect(provider: provider)?.tokenBundle
+        // Explicitly configured Browser Sign-In (.oauth) or Manual Token (.manualToken) accounts
+        // must never silently fall back to an unrelated local CLI session on disk.
+        return SubscriptionTokenBundle.decode(from: storedSecret)
     }
 
     private func performFetch(

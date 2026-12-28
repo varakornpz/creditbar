@@ -42,6 +42,30 @@ public enum BalanceFormatter {
         return "\(Int(clamped.rounded()))%"
     }
 
+    /// Parses user-typed threshold / budget input (e.g. `"$50"`, `"15%"`, `"1,200.50"`, or `""`).
+    /// - Returns `(true, nil)` when the field is empty (meaning "clear / disable alert").
+    /// - Returns `(true, Double)` for valid non-negative finite numbers.
+    /// - Returns `(false, nil)` for malformed or negative text so callers can preserve the previous value instead of wiping it.
+    public static func parseThresholdInput(_ raw: String) -> (valid: Bool, value: Double?) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return (true, nil)
+        }
+        let cleaned = trimmed
+            .replacingOccurrences(of: ",", with: "")
+            .replacingOccurrences(of: "$", with: "")
+            .replacingOccurrences(of: "¥", with: "")
+            .replacingOccurrences(of: "€", with: "")
+            .replacingOccurrences(of: "£", with: "")
+            .replacingOccurrences(of: "฿", with: "")
+            .replacingOccurrences(of: "%", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, let number = Double(cleaned), number.isFinite, number >= 0 else {
+            return (false, nil)
+        }
+        return (true, number)
+    }
+
     public static func relativeTime(from date: Date?, now: Date = Date()) -> String {
         guard let date else { return "Never" }
         let seconds = Int(now.timeIntervalSince(date))

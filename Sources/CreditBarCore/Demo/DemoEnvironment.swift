@@ -365,6 +365,10 @@ public final class DemoBalanceFetcher: BalanceFetching, @unchecked Sendable {
             return simulateSubscription(for: account, deductUsage: deductUsage)
         }
 
+        if account.isAdminCostTracker {
+            return simulateAdminCostTracker(for: account, deductUsage: deductUsage)
+        }
+
         let now = Date()
         let (balance, total) = nextValues(for: account, deductUsage: deductUsage)
         let payloadData = makeSimulatedPayload(for: account, remaining: balance, total: total)
@@ -463,7 +467,7 @@ public final class DemoBalanceFetcher: BalanceFetching, @unchecked Sendable {
         }
 
         let status = SubscriptionUsageParser.computeSubscriptionStatus(
-            windows: windows,
+            windows: account.visibleQuotaWindows(from: windows),
             lowThresholdPercent: account.lowBalanceThreshold
         )
         let previewObj: [String: Any] = [
@@ -490,6 +494,67 @@ public final class DemoBalanceFetcher: BalanceFetching, @unchecked Sendable {
             extraSpendText: extra
         )
         return ConnectionTestResult(snapshot: snap, prettyJSON: pretty, discoveredNumericFields: [])
+    }
+
+    private func simulateAdminCostTracker(for account: TrackedAccount, deductUsage: Bool) -> ConnectionTestResult {
+        let now = Date()
+        let isAnthropic = account.presetID == "anthropic-admin-costs"
+            || account.endpointURL.localizedCaseInsensitiveContains("/v1/organizations/cost_report")
+
+        let spend: Double = lock.withLock {
+            let current = simulatedBalances[account.id] ?? (isAnthropic ? 18.45 : 34.80)
+            let next = deductUsage ? ((current + (isAnthropic ? 0.65 : 1.10)) * 100).rounded() / 100 : current
+            simulatedBalances[account.id] = next
+            return next
+        }
+
+        let startTS = Int(BalanceFetcher.startOfCurrentUTCMonth(now: now).timeIntervalSince1970)
+        let endTS = Int(now.timeIntervalSince1970)
+        let payloadObj: [String: Any]
+        if isAnthropic {
+            payloadObj = [
+                "data": [[
+                    "starting_at": ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: TimeInterval(startTS))),
+                    "ending_at": ISO8601DateFormatter().string(from: now),
+                    "results": [[
+                        "amount": String(format: "%.2f", spend * 100.0),
+                        "currency": "USD"
+                    ]]
+                ]],
+                "has_more": false
+            ]
+        } else {
+            payloadObj = [
+                "object": "page",
+                "data": [[
+                    "object": "bucket",
+                    "start_time": startTS,
+                    "end_time": endTS,
+                    "results": [[
+                        "object": "organization.costs.result",
+                        "amount": [
+                            "value": spend,
+                            "currency": "usd"
+                        ]
+                    ]]
+                ]],
+                "has_more": false
+            ]
+        }
+
+        let data = (try? JSONSerialization.data(withJSONObject: payloadObj, options: [.sortedKeys])) ?? Data("{}".utf8)
+        let pretty = JSONPathExtractor.prettyPrint(data: data)
+        let snap = BalanceFetcher.makeAdminCostSnapshot(
+            account: account,
+            monthlySpend: spend,
+            currency: "USD",
+            httpStatusCode: 200,
+            rawResponsePreview: pretty,
+            fetchedAt: now
+        )
+        let discovered = (try? JSONSerialization.jsonObject(with: data))
+            .map { JSONPathExtractor.discoverNumericFields(in: $0) } ?? []
+        return ConnectionTestResult(snapshot: snap, prettyJSON: pretty, discoveredNumericFields: discovered)
     }
 
     private func defaultDemoWindows(for provider: SubscriptionProvider, now: Date) -> [QuotaWindow] {

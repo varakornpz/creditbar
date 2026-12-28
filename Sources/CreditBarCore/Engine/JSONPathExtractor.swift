@@ -162,7 +162,8 @@ public enum JSONPathExtractor {
             if CFGetTypeID(number) == CFBooleanGetTypeID() {
                 return nil
             }
-            return number.doubleValue
+            let d = number.doubleValue
+            return d.isFinite ? d : nil
         }
         if let str = value as? String {
             let cleaned = str
@@ -171,7 +172,8 @@ public enum JSONPathExtractor {
                 .replacingOccurrences(of: "$", with: "")
                 .replacingOccurrences(of: "¥", with: "")
                 .replacingOccurrences(of: "€", with: "")
-            return Double(cleaned)
+            guard let d = Double(cleaned), d.isFinite else { return nil }
+            return d
         }
         return nil
     }

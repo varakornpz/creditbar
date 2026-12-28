@@ -216,9 +216,9 @@ public enum SubscriptionProvider: String, Codable, CaseIterable, Hashable, Senda
         case .copilot:
             return [("premium", "Premium"), ("chat", "Chat"), ("completions", "Completions")]
         case .gemini:
-            return [("gemini-pro", "Gemini Pro"), ("gemini-flash", "Gemini Flash"), ("flash-lite", "Flash Lite")]
+            return [("pro", "Gemini Pro"), ("flash", "Gemini Flash"), ("flash-lite", "Flash Lite")]
         case .grok:
-            return [("session", "5h Session"), ("weekly", "Weekly")]
+            return [("weekly", "Weekly")]
         case .amp:
             return [("agent", "Agent usage"), ("orb", "Orb hours")]
         case .devin:

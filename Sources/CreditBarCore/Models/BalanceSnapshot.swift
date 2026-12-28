@@ -7,6 +7,15 @@ public enum SnapshotStatus: String, Codable, Sendable {
     case authError
     case networkError
     case parseError
+
+    public var isError: Bool {
+        switch self {
+        case .authError, .networkError, .parseError:
+            return true
+        case .ok, .lowBalance, .depleted:
+            return false
+        }
+    }
 }
 
 /// Distinguishes between a true ceiling/total returned by the provider's API,

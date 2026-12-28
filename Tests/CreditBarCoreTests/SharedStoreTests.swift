@@ -300,4 +300,69 @@ struct SharedStoreTests {
         let fifteenMinAgo = now.addingTimeInterval(-15 * 60)
         #expect(SharedStore.nextAutoRefreshDelay(lastSyncDate: fifteenMinAgo, intervalMinutes: 15, now: now) == 0)
     }
+
+    @Test("KeychainSecretStore serializes concurrent vault mutations without losing keys")
+    func concurrentVaultMutationsPreserveAllSecrets() async throws {
+        final class ThreadSafeMockBackend: KeychainBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            var items: [String: Data] = [:]
+
+            func readItem(service: String, account: String, allowInteraction: Bool) -> KeychainReadOutcome {
+                lock.lock()
+                defer { lock.unlock() }
+                if let data = items[account] { return .found(data) }
+                return .notFound
+            }
+
+            func writeItem(service: String, account: String, data: Data) throws {
+                // Brief yield to maximize race overlap if caller forgot to serialize read-modify-write.
+                Thread.sleep(forTimeInterval: 0.002)
+                lock.lock()
+                items[account] = data
+                lock.unlock()
+            }
+
+            func deleteItem(service: String, account: String) throws {
+                lock.lock()
+                items.removeValue(forKey: account)
+                lock.unlock()
+            }
+        }
+
+        let backend = ThreadSafeMockBackend()
+        let store = KeychainSecretStore(service: "com.creditbar.concurrent", backend: backend)
+        let pairs = (0..<16).map { idx in (UUID(), "secret-\(idx)") }
+
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for (id, secret) in pairs {
+                group.addTask {
+                    try store.saveSecret(secret, for: id)
+                }
+            }
+            try await group.waitForAll()
+        }
+
+        // Verify both cached reads and fresh cold reads from the persisted vault contain every single secret.
+        let coldStore = KeychainSecretStore(service: "com.creditbar.concurrent", backend: backend)
+        for (id, expected) in pairs {
+            #expect(store.loadSecretResult(for: id, allowInteraction: false) == .found(expected))
+            #expect(coldStore.loadSecretResult(for: id, allowInteraction: false) == .found(expected))
+        }
+    }
+
+    @Test("Parses threshold inputs safely and caps extreme runway estimates")
+    func thresholdInputParsingAndRunwayCap() {
+        #expect(BalanceFormatter.parseThresholdInput("") == (true, nil))
+        #expect(BalanceFormatter.parseThresholdInput("   ") == (true, nil))
+        #expect(BalanceFormatter.parseThresholdInput("$1,250.50") == (true, 1250.50))
+        #expect(BalanceFormatter.parseThresholdInput("15%") == (true, 15.0))
+        #expect(BalanceFormatter.parseThresholdInput("¥20") == (true, 20.0))
+        #expect(BalanceFormatter.parseThresholdInput("abc") == (false, nil))
+        #expect(BalanceFormatter.parseThresholdInput("-5") == (false, nil))
+        #expect(BalanceFormatter.parseThresholdInput("NaN") == (false, nil))
+        #expect(BalanceFormatter.parseThresholdInput("Infinity") == (false, nil))
+
+        // Huge remaining / tiny burn rate must cap safely instead of trapping Int conversion
+        #expect(SharedStore.estimatedDaysRemaining(remaining: 1e15, dailyBurnRate: 0.002) == 9999)
+    }
 }

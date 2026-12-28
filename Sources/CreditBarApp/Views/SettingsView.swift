@@ -15,7 +15,7 @@ struct SettingsView: View {
     @State private var launchAtLoginStatusNote: String?
     @State private var notificationDenied = false
     @State private var rescanFeedbackText: String?
-    @State private var collapsedAccountIDs: Set<UUID> = []
+    @State private var expandedAccountIDs: Set<UUID> = []
 
     private var selectedTabBinding: Binding<SettingsTab> {
         Binding(
@@ -168,7 +168,7 @@ struct SettingsView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer(minLength: 8)
-                        Button("Open Settings") {
+                        Button("System Settings…") {
                             if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
                                 NSWorkspace.shared.open(url)
                             }
@@ -316,7 +316,7 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("No providers connected yet")
                                 .font(.body)
-                            Text("Click Add Provider… above to connect a Subscription or Pay-as-you-go API, or connect a detected app below.")
+                            Text("Click Add Provider… above to connect a Subscription or API Credits provider, or connect a detected app below.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -326,11 +326,11 @@ struct SettingsView: View {
             } else {
                 let ordered = store.sortedAccounts
                 VStack(spacing: 10) {
-                    ForEach(Array(ordered.enumerated()), id: \.element.id) { index, account in
+                    ForEach(ordered) { account in
                         unifiedProviderCard(
                             for: account,
-                            canMoveUp: index > 0,
-                            canMoveDown: index < ordered.count - 1
+                            canMoveUp: store.canMoveAccount(id: account.id, delta: -1),
+                            canMoveDown: store.canMoveAccount(id: account.id, delta: 1)
                         )
                     }
                 }
@@ -426,7 +426,7 @@ struct SettingsView: View {
         let snapshot = store.snapshots[account.id]
         let badgeText = providerKindBadge(for: account, snapshot: snapshot)
         let subtitle = providerRowSummary(for: account, snapshot: snapshot)
-        let isExpanded = account.isEnabled && !collapsedAccountIDs.contains(account.id)
+        let isExpanded = account.isEnabled && expandedAccountIDs.contains(account.id)
         let showResetLink = account.isSubscription && !account.hiddenQuotaWindowIDs.isEmpty && account.isEnabled
 
         SettingsCard {
@@ -434,10 +434,10 @@ struct SettingsView: View {
                 if account.isEnabled {
                     Button {
                         withAnimation(.easeInOut(duration: 0.16)) {
-                            if collapsedAccountIDs.contains(account.id) {
-                                collapsedAccountIDs.remove(account.id)
+                            if expandedAccountIDs.contains(account.id) {
+                                expandedAccountIDs.remove(account.id)
                             } else {
-                                collapsedAccountIDs.insert(account.id)
+                                expandedAccountIDs.insert(account.id)
                             }
                         }
                     } label: {
@@ -450,6 +450,9 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.plain)
                     .help(isExpanded ? "Collapse field options" : "Expand field options")
+                } else {
+                    Color.clear
+                        .frame(width: 14, height: 18)
                 }
 
                 ProviderMarkView(
@@ -547,42 +550,44 @@ struct SettingsView: View {
                     let activeIDs = activeQuotaWindowIDs(for: account, options: options)
                     let showsExtraSpendRow = (account.subscriptionProvider?.supportsExtraSpend ?? false) || snapshot?.extraSpendText != nil
 
-                    if showResetLink {
-                        HStack {
-                            Text("Visible quota fields")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.tertiary)
-                            Spacer()
-                            AccentLinkButton("Show all") {
-                                store.resetQuotaWindowVisibility(accountID: account.id)
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.top, 7)
-                        .padding(.bottom, 2)
-                    }
-
-                    ForEach(options) { option in
-                        let isOn = activeIDs.contains(option.id)
-                        let isLastActive = isOn && activeIDs.count == 1
-                        SettingsToggleRow(
-                            title: option.title,
-                            subtitle: option.liveSummary,
-                            isDisabled: isLastActive,
-                            helpText: isLastActive ? "At least one quota window stays visible" : "Show or hide \(option.title)",
-                            isOn: Binding(
-                                get: { isOn },
-                                set: { newValue in
-                                    guard !(isLastActive && !newValue) else { return }
-                                    store.setQuotaWindowVisibility(
-                                        accountID: account.id,
-                                        windowID: option.id,
-                                        isVisible: newValue
-                                    )
+                    if options.count > 1 {
+                        if showResetLink {
+                            HStack {
+                                Text("Visible quota fields")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(.tertiary)
+                                Spacer()
+                                AccentLinkButton("Show all") {
+                                    store.resetQuotaWindowVisibility(accountID: account.id)
                                 }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.top, 7)
+                            .padding(.bottom, 2)
+                        }
+
+                        ForEach(options) { option in
+                            let isOn = activeIDs.contains(option.id)
+                            let isLastActive = isOn && activeIDs.count == 1
+                            SettingsToggleRow(
+                                title: option.title,
+                                subtitle: option.liveSummary,
+                                isDisabled: isLastActive,
+                                helpText: isLastActive ? "At least one quota window stays visible" : "Show or hide \(option.title)",
+                                isOn: Binding(
+                                    get: { isOn },
+                                    set: { newValue in
+                                        guard !(isLastActive && !newValue) else { return }
+                                        store.setQuotaWindowVisibility(
+                                            accountID: account.id,
+                                            windowID: option.id,
+                                            isVisible: newValue
+                                        )
+                                    }
+                                )
                             )
-                        )
-                        SettingsRowDivider()
+                            SettingsRowDivider()
+                        }
                     }
 
                     if showsExtraSpendRow {
@@ -599,33 +604,39 @@ struct SettingsView: View {
 
                     SettingsToggleRow(
                         title: "Pin to Menu Bar",
-                        subtitle: "Show live quota % directly in the top Menu Bar",
+                        subtitle: pinToMenuBarSubtitle(defaultText: "Show live quota % directly in the top Menu Bar"),
                         isOn: Binding(
                             get: { account.isPinnedToMenuBar },
                             set: { store.setPinned(accountID: account.id, isPinned: $0) }
                         )
                     )
                 } else {
-                    let pace = BalanceFormatter.paceSummary(
-                        dailyBurnRate: store.dailyBurnRate(for: account.id),
-                        daysRemaining: store.estimatedDaysRemaining(for: account.id),
-                        currency: snapshot?.currency ?? account.defaultCurrency
-                    )
-
-                    SettingsToggleRow(
-                        title: "Daily burn rate & runway",
-                        subtitle: pace,
-                        isOn: Binding(
-                            get: { account.showBurnRate },
-                            set: { store.setShowBurnRate(accountID: account.id, show: $0) }
+                    if !account.isSpendOnlyTracker {
+                        let pace = BalanceFormatter.paceSummary(
+                            dailyBurnRate: store.dailyBurnRate(for: account.id),
+                            daysRemaining: store.estimatedDaysRemaining(for: account.id),
+                            currency: snapshot?.currency ?? account.defaultCurrency
                         )
-                    )
 
-                    SettingsRowDivider()
+                        SettingsToggleRow(
+                            title: "Daily burn rate & runway",
+                            subtitle: pace,
+                            isOn: Binding(
+                                get: { account.showBurnRate },
+                                set: { store.setShowBurnRate(accountID: account.id, show: $0) }
+                            )
+                        )
+
+                        SettingsRowDivider()
+                    }
 
                     SettingsToggleRow(
                         title: "Pin to Menu Bar",
-                        subtitle: "Show live balance directly in the top Menu Bar",
+                        subtitle: pinToMenuBarSubtitle(
+                            defaultText: account.isSpendOnlyTracker
+                                ? "Show live MTD spend directly in the top Menu Bar"
+                                : "Show live balance directly in the top Menu Bar"
+                        ),
                         isOn: Binding(
                             get: { account.isPinnedToMenuBar },
                             set: { store.setPinned(accountID: account.id, isPinned: $0) }
@@ -817,7 +828,7 @@ struct SettingsView: View {
 
         settingsSection(
             title: "Quotas & Labels",
-            footer: "Global display defaults applied across the Menu Bar, Popover, Dashboard, Inspector, and Desktop Widgets."
+            footer: "Global display defaults applied across the Menu Bar, Popover, Dashboard, and Desktop Widgets."
         ) {
             SettingsCard {
                 SettingsRow {
@@ -1014,6 +1025,17 @@ struct SettingsView: View {
 
     // MARK: - Formatting Helpers
 
+    private func pinToMenuBarSubtitle(defaultText: String) -> String {
+        if store.preferences.hideMenuBarValues && store.preferences.menuBarDisplayMode != .iconOnly {
+            return "Hidden while Privacy mode is on in Display settings"
+        }
+        let mode = store.preferences.menuBarDisplayMode
+        if mode != .pinnedAccount && mode != .iconOnly {
+            return "Menu Bar currently shows \(mode.label) (change in Display)"
+        }
+        return defaultText
+    }
+
     private func providerKindBadge(for account: TrackedAccount, snapshot: BalanceSnapshot?) -> String {
         if account.isSubscription {
             if let plan = snapshot?.planName, !plan.isEmpty {
@@ -1021,13 +1043,14 @@ struct SettingsView: View {
             }
             return "Subscription"
         }
-        return account.isAdminCostTracker ? "Admin Costs" : "Pay-as-you-go"
+        return account.isAdminCostTracker ? "Admin Costs" : "API Credits"
     }
 
     private func providerRowSummary(for account: TrackedAccount, snapshot: BalanceSnapshot?) -> String {
         var parts: [String] = []
         if account.isSubscription {
-            if let email = account.accountEmail?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty {
+            if store.preferences.showAccountEmail,
+               let email = account.accountEmail?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty {
                 parts.append(email)
             } else if let auth = account.subscriptionAuthMode {
                 parts.append(auth.label)
@@ -1089,8 +1112,8 @@ struct SettingsView: View {
             return live.map { window in
                 let pct = BalanceFormatter.formatPercent(window.displayedPercent(style: metricStyle))
                 var summary = "\(pct) \(metricStyle.shortSuffix)"
-                if let reset = BalanceFormatter.compactResetCountdown(until: window.resetsAt) {
-                    summary += " · resets \(reset)"
+                if let resetLabel = BalanceFormatter.resetCountdown(until: window.resetsAt) {
+                    summary += " · \(resetLabel.lowercased())"
                 } else if let detail = window.detailText, !detail.isEmpty {
                     summary += " · \(detail)"
                 }

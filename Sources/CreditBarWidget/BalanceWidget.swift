@@ -120,9 +120,21 @@ struct WidgetAccountItem: Identifiable {
             if let first = primaryQuotaWindow, let second = secondaryQuotaWindow {
                 return "\(BalanceFormatter.formatPercent(first.displayedPercent(style: metricStyle)))·\(BalanceFormatter.formatPercent(second.displayedPercent(style: metricStyle)))"
             }
-            return BalanceFormatter.formatPercent(primaryQuotaWindow?.displayedPercent(style: metricStyle))
+            if let only = primaryQuotaWindow {
+                return BalanceFormatter.formatPercent(only.displayedPercent(style: metricStyle))
+            }
+            if let status, status.isError {
+                return status == .authError ? "Auth" : "Err"
+            }
+            return "—"
         }
-        return BalanceFormatter.format(remaining, currency: currency, compact: true)
+        if let remaining {
+            return BalanceFormatter.format(remaining, currency: currency, compact: true)
+        }
+        if let status, status.isError {
+            return status == .authError ? "Auth" : "Err"
+        }
+        return "—"
     }
 
     var fullValueText: String {
@@ -134,15 +146,25 @@ struct WidgetAccountItem: Identifiable {
             if let first = primaryQuotaWindow, let second = secondaryQuotaWindow {
                 let firstTag = first.compactTag
                 let secondTag = second.compactTag == firstTag ? second.label : second.compactTag
-                return "\(firstTag) \(BalanceFormatter.formatPercent(first.displayedPercent(style: metricStyle))) · \(secondTag) \(BalanceFormatter.formatPercent(second.displayedPercent(style: metricStyle)))"
+                let suffix = metricStyle == .used ? " used" : ""
+                return "\(firstTag) \(BalanceFormatter.formatPercent(first.displayedPercent(style: metricStyle))) · \(secondTag) \(BalanceFormatter.formatPercent(second.displayedPercent(style: metricStyle)))\(suffix)"
             }
             if let only = primaryQuotaWindow {
                 let pct = BalanceFormatter.formatPercent(only.displayedPercent(style: metricStyle))
                 return metricStyle == .used ? "\(only.compactTag) \(pct) used" : "\(only.compactTag) \(pct)"
             }
+            if let status, status.isError {
+                return status == .authError ? "Sign-in needed" : "Error"
+            }
             return "—"
         }
-        return BalanceFormatter.format(remaining, currency: currency)
+        if let remaining {
+            return BalanceFormatter.format(remaining, currency: currency)
+        }
+        if let status, status.isError {
+            return status == .authError ? "Auth error" : "Error"
+        }
+        return "—"
     }
 
     func inlineHintText(showReset: Bool, showBurnRate: Bool) -> String? {
@@ -511,7 +533,7 @@ struct BalanceWidgetEntryView: View {
         }
     }
 
-    // MARK: - Medium Widget (up to 5 rich rows or 10 in 2-column grid, headerless)
+    // MARK: - Medium Widget (up to 4 rich rows or 10 in 2-column grid, headerless)
 
     private var mediumLayout: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -520,7 +542,7 @@ struct BalanceWidgetEntryView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("All providers are hidden")
                         .font(.caption.weight(.semibold))
-                    Text("Click to re-enable your services in Settings → Providers.")
+                    Text("Click to re-enable your providers in Settings → Providers.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -535,10 +557,10 @@ struct BalanceWidgetEntryView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-            } else if entry.items.count <= 5 {
+            } else if entry.items.count <= 4 {
                 let expandedMeters = entry.items.count <= 2
                 VStack(spacing: expandedMeters ? 10 : 8) {
-                    ForEach(entry.items.prefix(5)) { item in
+                    ForEach(entry.items.prefix(4)) { item in
                         Link(destination: item.deepLinkURL) {
                             widgetAccountRow(item, showSubline: true, expandedMeters: expandedMeters)
                         }
@@ -577,7 +599,7 @@ struct BalanceWidgetEntryView: View {
                 VStack(spacing: 6) {
                     Text("All providers are hidden")
                         .font(.subheadline.weight(.medium))
-                    Text("Click to open Settings → Providers and re-enable the services you want to display.")
+                    Text("Click to open Settings → Providers and re-enable the providers you want to display.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -640,21 +662,24 @@ struct BalanceWidgetEntryView: View {
                 } else {
                     Link(destination: unlockURL) { pill }
                 }
-            } else if entry.isDemo {
-                Text("DEMO")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(Color.secondary.opacity(0.35), lineWidth: 1)
-                    )
-            } else if hiddenOverflowCount > 0 {
-                Text("+\(hiddenOverflowCount) more")
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+            } else {
+                if entry.isDemo {
+                    Text("DEMO")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.secondary.opacity(0.35), lineWidth: 1)
+                        )
+                }
+                if hiddenOverflowCount > 0 {
+                    Text("+\(hiddenOverflowCount) more")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
             }
             Spacer()
             Text(BalanceFormatter.relativeTime(from: entry.lastUpdated))
@@ -768,7 +793,8 @@ struct BalanceWidgetEntryView: View {
                                         .lineLimit(1)
                                 }
                                 Spacer(minLength: 4)
-                                Text(BalanceFormatter.formatPercent(window.displayedPercent(style: prefs.quotaMetricStyle)))
+                                let pct = BalanceFormatter.formatPercent(window.displayedPercent(style: prefs.quotaMetricStyle))
+                                Text(prefs.quotaMetricStyle == .used ? "\(pct) used" : pct)
                                     .font(.system(size: 10, weight: .semibold))
                                     .foregroundStyle(Color(nsColor: .labelColor))
                                     .monospacedDigit()
@@ -778,7 +804,7 @@ struct BalanceWidgetEntryView: View {
                                     fraction: window.displayedFraction(style: prefs.quotaMetricStyle),
                                     color: quotaGaugeColor(
                                         window.remainingPercent,
-                                        lowThreshold: item.lowBalanceThreshold ?? 15.0,
+                                        lowThreshold: item.lowBalanceThreshold,
                                         style: prefs.gaugeColorStyle
                                     )
                                 )
@@ -793,12 +819,22 @@ struct BalanceWidgetEntryView: View {
                             fraction: window.displayedFraction(style: prefs.quotaMetricStyle),
                             color: quotaGaugeColor(
                                 window.remainingPercent,
-                                lowThreshold: item.lowBalanceThreshold ?? 15.0,
+                                lowThreshold: item.lowBalanceThreshold,
                                 style: prefs.gaugeColorStyle
                             )
                         )
                     }
                 }
+            } else if showSubline && prefs.showProgressBars && item.isSubscription,
+                      let only = item.primaryQuotaWindow {
+                widgetProgressBar(
+                    fraction: only.displayedFraction(style: prefs.quotaMetricStyle),
+                    color: quotaGaugeColor(
+                        only.remainingPercent,
+                        lowThreshold: item.lowBalanceThreshold,
+                        style: prefs.gaugeColorStyle
+                    )
+                )
             } else if showSubline && prefs.showProgressBars, let fraction = item.gaugeFraction {
                 widgetProgressBar(fraction: fraction, color: gaugeColor(item.status, style: prefs.gaugeColorStyle))
             }
@@ -817,11 +853,11 @@ struct BalanceWidgetEntryView: View {
         .frame(height: 2.5)
     }
 
-    private func quotaGaugeColor(_ remainingPercent: Double, lowThreshold: Double, style: GaugeColorStyle) -> Color {
+    private func quotaGaugeColor(_ remainingPercent: Double, lowThreshold: Double?, style: GaugeColorStyle) -> Color {
         if remainingPercent <= 0.5 {
             return Color(nsColor: .systemRed)
         }
-        if remainingPercent <= lowThreshold {
+        if let lowThreshold, remainingPercent <= lowThreshold {
             return Color(nsColor: .systemOrange)
         }
         switch style {
@@ -830,7 +866,8 @@ struct BalanceWidgetEntryView: View {
         case .accent:
             return Color.accentColor.opacity(0.85)
         case .semantic:
-            return remainingPercent <= max(35.0, lowThreshold + 15.0)
+            let warnCeiling = lowThreshold.map { max($0 + 20.0, 35.0) } ?? 35.0
+            return remainingPercent <= warnCeiling
                 ? Color(nsColor: .systemOrange).opacity(0.9)
                 : Color(nsColor: .systemGreen).opacity(0.82)
         }

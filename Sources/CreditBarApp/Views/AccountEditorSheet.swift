@@ -123,10 +123,21 @@ struct AccountEditorSheet: View {
             Divider()
             sheetFooter
         }
-        .frame(width: 620, height: 760)
+        .frame(minWidth: 600, idealWidth: 620, maxWidth: 680, minHeight: 520, idealHeight: 670)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear(perform: populateInitialValues)
         .onDisappear(perform: cancelActiveSignIn)
+        .onChange(of: store.accounts) { _, currentAccounts in
+            if let existing = existingAccount,
+               !currentAccounts.contains(where: { $0.id == existing.id }) {
+                closeEditor()
+            }
+        }
+        .onChange(of: store.isAddProviderWindowOpen) { _, isOpen in
+            if isStandaloneWindow && !isOpen {
+                cancelActiveSignIn()
+            }
+        }
         .alert(
             duplicateAlertTitle,
             isPresented: Binding(
@@ -268,7 +279,7 @@ struct AccountEditorSheet: View {
             selection: $accountKind,
             items: [
                 (.subscription, "Subscription", "\(SubscriptionProvider.allCases.count) AI plans · ChatGPT, Claude, Antigravity…"),
-                (.apiCredit, "API Credits", "Prepaid wallets & custom JSON")
+                (.apiCredit, "API Credits", "Prepaid wallets, admin costs & custom JSON")
             ]
         )
         .onChange(of: accountKind) { _, newKind in
@@ -775,6 +786,7 @@ struct AccountEditorSheet: View {
                     Image(systemName: showManualToken ? "eye.slash" : "eye")
                 }
                 .buttonStyle(.bordered)
+                .help(showManualToken ? "Hide token" : "Reveal token")
             }
             Text(
                 subscriptionProvider.usesAPIKeyForManualAuth
@@ -817,7 +829,7 @@ struct AccountEditorSheet: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 96, alignment: .trailing)
                     HStack(spacing: 8) {
-                        TextField("15", text: $lowQuotaThresholdText)
+                        TextField("Off", text: $lowQuotaThresholdText)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 60)
                             .monospacedDigit()
@@ -911,8 +923,8 @@ struct AccountEditorSheet: View {
     }
 
     private var parsedReferenceBudget: Double? {
-        guard let value = Double(referenceBudgetText.trimmingCharacters(in: .whitespacesAndNewlines)),
-              value > 0 else {
+        let parsed = BalanceFormatter.parseThresholdInput(referenceBudgetText)
+        guard parsed.valid, let value = parsed.value, value > 0 else {
             return nil
         }
         return value
@@ -1227,23 +1239,26 @@ struct AccountEditorSheet: View {
                 }
 
                 GridRow {
-                    Text("Ref. budget")
+                    Text(isSelectedAdminCostPreset ? "Monthly budget" : "Ref. budget")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .frame(width: 96, alignment: .trailing)
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         TextField("Optional", text: $referenceBudgetText)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 78)
                             .monospacedDigit()
+                        Text(defaultCurrency)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         Text(
                             isSelectedAdminCostPreset
-                                ? "Optional monthly budget (computes remaining = budget − spend)"
-                                : "Optional gauge target for prepaid wallets"
+                                ? "· Optional cap (computes remaining = budget − spend)"
+                                : "· Optional gauge target for prepaid wallets"
                         )
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                     }
                 }
             }
@@ -1388,7 +1403,10 @@ struct AccountEditorSheet: View {
                     runLiveTest()
                 } label: {
                     if isTesting {
-                        ProgressView().controlSize(.small)
+                        HStack(spacing: 5) {
+                            ProgressView().controlSize(.mini)
+                            Text("Testing…")
+                        }
                     } else {
                         Label("Test Connection", systemImage: "play.fill")
                     }
@@ -1403,9 +1421,10 @@ struct AccountEditorSheet: View {
                 HStack(spacing: 8) {
                     StatusDot(status: result.snapshot.status, size: 8)
                     if accountKind == .subscription, let windows = result.snapshot.quotaWindows, !windows.isEmpty {
+                        let style = store.preferences.quotaMetricStyle
                         let summary = windows
                             .prefix(2)
-                            .map { "\($0.label): \(BalanceFormatter.formatPercent($0.remainingPercent)) left" }
+                            .map { "\($0.label): \(BalanceFormatter.formatPercent($0.displayedPercent(style: style))) \(style.shortSuffix)" }
                             .joined(separator: " · ")
                         Text(summary)
                             .font(.callout.weight(.semibold))
@@ -1618,6 +1637,9 @@ struct AccountEditorSheet: View {
     }
 
     private var subscriptionFooterHint: String {
+        if displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Enter a display name to continue."
+        }
         switch subscriptionAuthMode {
         case .oauth:
             return "Sign in with \(subscriptionProvider.displayName) or switch auth mode to continue."
@@ -1635,6 +1657,9 @@ struct AccountEditorSheet: View {
     // MARK: - Validation & Helpers
 
     private var apiCreditFooterHint: String? {
+        if displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Enter a display name to continue."
+        }
         if !hasValidEndpointURL {
             return "Enter a valid http:// or https:// balance endpoint URL."
         }
@@ -1712,7 +1737,7 @@ struct AccountEditorSheet: View {
                 subscriptionProvider = account.subscriptionProvider ?? .chatgpt
                 subscriptionAuthMode = account.subscriptionAuthMode ?? .oauth
                 accountEmail = account.accountEmail ?? ""
-                lowQuotaThresholdText = account.lowBalanceThreshold.map { String(Int($0.rounded())) } ?? "15"
+                lowQuotaThresholdText = account.lowBalanceThreshold.map { String(Int($0.rounded())) } ?? ""
                 let saved = store.loadAPIKey(for: account.id)
                 if let bundle = SubscriptionTokenBundle.decode(from: saved) {
                     tokenBundle = bundle
@@ -1742,7 +1767,8 @@ struct AccountEditorSheet: View {
                 }
                 lowBalanceThresholdText = account.lowBalanceThreshold.map { String(format: "%.2f", $0) } ?? ""
                 referenceBudgetText = account.referenceBudget.map { String(format: "%.2f", $0) } ?? ""
-                showAdvancedConfig = true
+                showAdvancedConfig = ["custom-json", "oneapi-proxy"].contains(account.presetID)
+                    || store.snapshots[account.id]?.status == .parseError
             }
             return
         }
@@ -1850,7 +1876,8 @@ struct AccountEditorSheet: View {
         updated.snapshot.remaining = value
         updated.snapshot.matchedRemainingPath = path
         updated.snapshot.errorMessage = nil
-        let lowThreshold = Double(lowBalanceThresholdText.trimmingCharacters(in: .whitespacesAndNewlines))
+        let lowParsed = BalanceFormatter.parseThresholdInput(lowBalanceThresholdText)
+        let lowThreshold = lowParsed.valid ? lowParsed.value : nil
         if value <= 0 {
             updated.snapshot.status = .depleted
         } else if let lowThreshold, value <= lowThreshold {
@@ -1977,7 +2004,10 @@ struct AccountEditorSheet: View {
 
     private func buildDraftAccount() -> TrackedAccount {
         if accountKind == .subscription {
-            let threshold = Double(lowQuotaThresholdText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 15.0
+            let parsedThreshold = BalanceFormatter.parseThresholdInput(lowQuotaThresholdText)
+            let threshold: Double? = parsedThreshold.valid
+                ? parsedThreshold.value.map { min(max($0.rounded(), 1), 99) }
+                : (existingAccount?.lowBalanceThreshold ?? 15.0)
             let trimmedEmail = accountEmail.trimmingCharacters(in: .whitespacesAndNewlines)
             return TrackedAccount.subscription(
                 id: existingAccount?.id ?? UUID(),
@@ -1996,9 +2026,12 @@ struct AccountEditorSheet: View {
         }
 
         let preset = currentPreset
-        let threshold = Double(lowBalanceThresholdText.trimmingCharacters(in: .whitespacesAndNewlines))
-        let parsedRef = Double(referenceBudgetText.trimmingCharacters(in: .whitespacesAndNewlines))
-        let referenceBudget = (parsedRef ?? 0) > 0 ? parsedRef : nil
+        let parsedLow = BalanceFormatter.parseThresholdInput(lowBalanceThresholdText)
+        let threshold: Double? = parsedLow.valid ? parsedLow.value : existingAccount?.lowBalanceThreshold
+        let parsedRef = BalanceFormatter.parseThresholdInput(referenceBudgetText)
+        let referenceBudget: Double? = parsedRef.valid
+            ? parsedRef.value.flatMap { $0 > 0 ? $0 : nil }
+            : existingAccount?.referenceBudget
         return TrackedAccount(
             id: existingAccount?.id ?? UUID(),
             displayName: displayName.trimmingCharacters(in: .whitespacesAndNewlines),

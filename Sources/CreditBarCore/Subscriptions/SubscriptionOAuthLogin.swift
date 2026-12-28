@@ -1140,13 +1140,16 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
                 connection.cancel()
                 return
             }
-            defer { connection.cancel() }
             guard let data, let requestText = String(data: data, encoding: .utf8),
                   let firstLine = requestText.split(separator: "\r\n").first else {
+                connection.cancel()
                 return
             }
             let parts = firstLine.split(separator: " ")
-            guard parts.count >= 2 else { return }
+            guard parts.count >= 2 else {
+                connection.cancel()
+                return
+            }
             let target = String(parts[1])
             guard let comps = URLComponents(string: "http://\(self.redirectHost)\(target)"),
                   comps.path == self.callbackPath else {
@@ -1221,7 +1224,9 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
         let header = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(bodyData.count)\r\nConnection: close\r\n\r\n"
         var full = Data(header.utf8)
         full.append(bodyData)
-        connection.send(content: full, completion: .idempotent)
+        connection.send(content: full, completion: .contentProcessed { _ in
+            connection.cancel()
+        })
     }
 
     private func finish(with result: Result<String, Error>) {

@@ -77,6 +77,8 @@ final class CreditBarStore {
     var refreshingAccountIDs: Set<UUID> = []
     var keychainLockedAccountIDs: Set<UUID> = []
     var lastSyncDate: Date?
+    /// Tracks the last full `refreshAll()` timestamp so single-account refreshes never postpone auto-refresh for stale providers.
+    private var lastFullSyncDate: Date?
     var statusBannerMessage: String?
 
     var selectedSettingsTab: SettingsTab = .general
@@ -125,7 +127,7 @@ final class CreditBarStore {
 
     private let sharedStore: SharedStore
     private let liveSecretStore: SecretStoreProtocol
-    private let liveFetcher: BalanceFetching
+    private var liveFetcher: BalanceFetching
     #if CREDITBAR_DEMO
     private var demoSecretStore: InMemorySecretStore = InMemorySecretStore()
     private let demoFetcher: DemoBalanceFetcher = DemoBalanceFetcher()
@@ -157,11 +159,25 @@ final class CreditBarStore {
     ) {
         self.sharedStore = sharedStore
         self.liveSecretStore = secretStore
-        self.liveFetcher = fetcher ?? BalanceFetcher(
-            onSubscriptionTokenRefreshed: { accountID, updatedBundle in
-                try? secretStore.saveSecret(updatedBundle.encodedString(), for: accountID)
-            }
-        )
+        self.liveFetcher = fetcher ?? BalanceFetcher()
+        if fetcher == nil {
+            self.liveFetcher = BalanceFetcher(
+                onSubscriptionTokenRefreshed: { [weak self] accountID, updatedBundle in
+                    let encoded = updatedBundle.encodedString()
+                    Task { @MainActor [weak self] in
+                        guard let self,
+                              !self.isDemoMode,
+                              let account = self.accounts.first(where: { $0.id == accountID }),
+                              account.usesKeychainSecret else {
+                            return
+                        }
+                        Task.detached(priority: .utility) {
+                            try? secretStore.saveSecret(encoded, for: accountID)
+                        }
+                    }
+                }
+            )
+        }
         loadInitialSession()
         probeKeychainAccess()
         scanLocalSubscriptions()
@@ -558,6 +574,7 @@ final class CreditBarStore {
         self.customPresets = state.customPresets
         self.preferences = state.preferences
         self.lastSyncDate = state.snapshots.values.map(\.fetchedAt).max()
+        self.lastFullSyncDate = self.lastSyncDate
         applyThemePreference()
         applyDockIconPreference()
         if case .account(let existing) = dashboardSelection,
@@ -612,6 +629,7 @@ final class CreditBarStore {
         let liveSnapshot = currentStateSnapshot()
         stashedLiveState = liveSnapshot
         try? sharedStore.saveState(liveSnapshot)
+        keychainLockedAccountIDs.removeAll()
         isDemoMode = true
         resetDemoMode()
     }
@@ -675,10 +693,12 @@ final class CreditBarStore {
 
     func upsertAccount(_ account: TrackedAccount, apiKey: String) {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        var didSaveSecret = false
         if account.usesKeychainSecret && !trimmedKey.isEmpty {
             do {
                 try activeSecretStore.saveSecret(trimmedKey, for: account.id)
                 keychainLockedAccountIDs.remove(account.id)
+                didSaveSecret = true
             } catch {
                 statusBannerMessage = error.localizedDescription
             }
@@ -686,7 +706,8 @@ final class CreditBarStore {
             keychainLockedAccountIDs.remove(account.id)
         }
 
-        let previouslyPinned = accounts.first(where: { $0.id == account.id })?.isPinnedToMenuBar ?? false
+        let previousAccount = accounts.first(where: { $0.id == account.id })
+        let previouslyPinned = previousAccount?.isPinnedToMenuBar ?? false
         if let index = accounts.firstIndex(where: { $0.id == account.id }) {
             accounts[index] = account
         } else {
@@ -695,10 +716,22 @@ final class CreditBarStore {
             accounts.append(newAccount)
         }
 
+        // If an Admin Cost Tracker switched between MTD spend and Monthly Budget mode,
+        // drop prior history points whose Y-axis units no longer match.
+        if let previousAccount, previousAccount.isSpendOnlyTracker != account.isSpendOnlyTracker {
+            history.removeAll { $0.accountID == account.id }
+        }
+
+        recomputeSnapshotStatus(for: account.id)
+
         // If the user explicitly pinned a provider while Menu Bar was Icon Only, switch to Pinned mode
         // so the percentage/balance immediately appears in the top Menu Bar.
         if account.isPinnedToMenuBar && !previouslyPinned && preferences.menuBarDisplayMode == .iconOnly {
             preferences.menuBarDisplayMode = .pinnedAccount
+        }
+
+        if didSaveSecret {
+            probeKeychainAccess()
         }
 
         persistState()
@@ -713,7 +746,11 @@ final class CreditBarStore {
         accounts.removeAll { $0.id == id }
         snapshots.removeValue(forKey: id)
         history.removeAll { $0.accountID == id }
+        refreshingAccountIDs.remove(id)
         keychainLockedAccountIDs.remove(id)
+        if standaloneEditorAccount?.id == id {
+            standaloneEditorAccount = nil
+        }
         if removedAccount?.usesKeychainSecret ?? true {
             try? activeSecretStore.deleteSecret(for: id)
         }
@@ -756,12 +793,25 @@ final class CreditBarStore {
         }
     }
 
-    /// Moves an account up (`delta < 0`) or down (`delta > 0`) in the display order (`sortOrder`).
+    /// Returns whether an account can move up (`delta < 0`) or down (`delta > 0`) within its Pinned/Unpinned group.
+    func canMoveAccount(id: UUID, delta: Int) -> Bool {
+        let ordered = sortedAccounts
+        guard let currentIndex = ordered.firstIndex(where: { $0.id == id }) else { return false }
+        let targetIndex = currentIndex + delta
+        guard ordered.indices.contains(targetIndex) else { return false }
+        return ordered[currentIndex].isPinnedToMenuBar == ordered[targetIndex].isPinnedToMenuBar
+    }
+
+    /// Moves an account up (`delta < 0`) or down (`delta > 0`) in the display order (`sortOrder`),
+    /// staying strictly inside its Pinned or Unpinned partition so order never snaps back.
     func moveAccount(id: UUID, delta: Int) {
         var ordered = sortedAccounts
         guard let currentIndex = ordered.firstIndex(where: { $0.id == id }) else { return }
         let targetIndex = currentIndex + delta
-        guard ordered.indices.contains(targetIndex) else { return }
+        guard ordered.indices.contains(targetIndex),
+              ordered[currentIndex].isPinnedToMenuBar == ordered[targetIndex].isPinnedToMenuBar else {
+            return
+        }
         let moving = ordered.remove(at: currentIndex)
         ordered.insert(moving, at: targetIndex)
         for (idx, item) in ordered.enumerated() {
@@ -800,27 +850,61 @@ final class CreditBarStore {
         updateReferenceBudget: Bool = false
     ) {
         guard let index = accounts.firstIndex(where: { $0.id == accountID }) else { return }
+        let previousSpendOnly = accounts[index].isSpendOnlyTracker
         accounts[index].lowBalanceThreshold = lowBalanceThreshold
         if updateReferenceBudget {
             accounts[index].referenceBudget = referenceBudget
         }
-        // Immediately recalculate cached snapshot for Admin Cost Trackers when Ref. budget or Low alert changes
-        // so switching between MTD spend mode and Monthly Budget mode takes effect without waiting for a network fetch.
-        let updatedAccount = accounts[index]
-        if updatedAccount.isAdminCostTracker,
-           let existingSnap = snapshots[accountID],
-           !existingSnap.isError,
-           let monthlySpend = existingSnap.used ?? existingSnap.remaining {
-            snapshots[accountID] = BalanceFetcher.makeAdminCostSnapshot(
-                account: updatedAccount,
-                monthlySpend: monthlySpend,
-                currency: existingSnap.currency,
-                httpStatusCode: existingSnap.httpStatusCode,
-                rawResponsePreview: existingSnap.rawResponsePreview,
-                fetchedAt: existingSnap.fetchedAt
-            )
+        if previousSpendOnly != accounts[index].isSpendOnlyTracker {
+            history.removeAll { $0.accountID == accountID }
         }
+        recomputeSnapshotStatus(for: accountID)
         persistState()
+    }
+
+    /// Re-evaluates a cached snapshot's status (and Admin Cost Tracker remaining/used projection)
+    /// immediately after threshold, reference budget, or visible-window changes.
+    private func recomputeSnapshotStatus(for accountID: UUID) {
+        guard let account = accounts.first(where: { $0.id == accountID }),
+              var existingSnap = snapshots[accountID],
+              !existingSnap.isError else {
+            return
+        }
+
+        if account.isSubscription {
+            let visible = account.visibleQuotaWindows(from: existingSnap.quotaWindows)
+            existingSnap.status = SubscriptionUsageParser.computeSubscriptionStatus(
+                windows: visible,
+                lowThresholdPercent: account.lowBalanceThreshold
+            )
+            snapshots[accountID] = existingSnap
+            return
+        }
+
+        if account.isAdminCostTracker {
+            if let monthlySpend = existingSnap.used ?? existingSnap.remaining {
+                snapshots[accountID] = BalanceFetcher.makeAdminCostSnapshot(
+                    account: account,
+                    monthlySpend: monthlySpend,
+                    currency: existingSnap.currency,
+                    httpStatusCode: existingSnap.httpStatusCode,
+                    rawResponsePreview: existingSnap.rawResponsePreview,
+                    fetchedAt: existingSnap.fetchedAt
+                )
+            }
+            return
+        }
+
+        if let remaining = existingSnap.remaining {
+            if remaining <= 0.0001 {
+                existingSnap.status = .depleted
+            } else if let threshold = account.lowBalanceThreshold, remaining <= threshold {
+                existingSnap.status = .lowBalance
+            } else {
+                existingSnap.status = .ok
+            }
+            snapshots[accountID] = existingSnap
+        }
     }
 
     func exportHistoryCSVData() -> Data {
@@ -867,12 +951,14 @@ final class CreditBarStore {
         } else if !accounts[index].hiddenQuotaWindowIDs.contains(windowID) {
             accounts[index].hiddenQuotaWindowIDs.append(windowID)
         }
+        recomputeSnapshotStatus(for: accountID)
         persistState()
     }
 
     func resetQuotaWindowVisibility(accountID: UUID) {
         guard let index = accounts.firstIndex(where: { $0.id == accountID }) else { return }
         accounts[index].hiddenQuotaWindowIDs = []
+        recomputeSnapshotStatus(for: accountID)
         persistState()
     }
 
@@ -904,6 +990,7 @@ final class CreditBarStore {
         guard !isUnlockingKeychain else { return }
         isUnlockingKeychain = true
 
+        let previouslyLocked = keychainLockedAccountIDs
         let secretStore = activeSecretStore
         let keychainIDs = accounts.filter(\.usesKeychainSecret).map(\.id)
 
@@ -916,7 +1003,14 @@ final class CreditBarStore {
         persistState()
 
         if stillLocked.count < keychainIDs.count || stillLocked.isEmpty {
-            await refreshAll(allowKeychainInteraction: false)
+            if !isRefreshingAll {
+                await refreshAll(allowKeychainInteraction: false)
+            } else {
+                let newlyUnlocked = previouslyLocked.subtracting(stillLocked)
+                for id in newlyUnlocked where accounts.contains(where: { $0.id == id && $0.isEnabled }) {
+                    await refreshAccount(id: id, allowKeychainInteraction: false)
+                }
+            }
         }
     }
 
@@ -984,21 +1078,24 @@ final class CreditBarStore {
         }
 
         for snap in fetchedSnapshots {
+            refreshingAccountIDs.remove(snap.accountID)
+            guard let account = accounts.first(where: { $0.id == snap.accountID }) else {
+                continue
+            }
             let previousStatus = snapshots[snap.accountID]?.status
             snapshots[snap.accountID] = snap
             history = SharedStore.appendingHistory(from: snap, into: history)
-            refreshingAccountIDs.remove(snap.accountID)
-
-            if let account = accounts.first(where: { $0.id == snap.accountID }) {
-                maybeNotifyLowBalance(account: account, previous: previousStatus, current: snap)
-            }
+            maybeNotifyLowBalance(account: account, previous: previousStatus, current: snap)
         }
 
-        lastSyncDate = Date()
+        let now = Date()
+        lastSyncDate = now
+        lastFullSyncDate = now
         persistState()
     }
 
     func refreshAccount(id: UUID, allowKeychainInteraction: Bool = false) async {
+        guard !refreshingAccountIDs.contains(id) else { return }
         guard let account = accounts.first(where: { $0.id == id }) else { return }
         let sessionIsDemo = isDemoMode
 
@@ -1027,12 +1124,15 @@ final class CreditBarStore {
         let previousStatus = snapshots[id]?.status
         let snap = await activeFetcher.fetchBalance(for: account, apiKey: key)
 
-        guard sessionIsDemo == isDemoMode else { return }
+        guard sessionIsDemo == isDemoMode,
+              let currentAccount = accounts.first(where: { $0.id == id }) else {
+            return
+        }
 
         snapshots[id] = snap
         history = SharedStore.appendingHistory(from: snap, into: history)
         lastSyncDate = Date()
-        maybeNotifyLowBalance(account: account, previous: previousStatus, current: snap)
+        maybeNotifyLowBalance(account: currentAccount, previous: previousStatus, current: snap)
         persistState()
     }
 
@@ -1119,7 +1219,7 @@ final class CreditBarStore {
                 let delay: TimeInterval = forceThisTick
                     ? 0
                     : SharedStore.nextAutoRefreshDelay(
-                        lastSyncDate: self.lastSyncDate,
+                        lastSyncDate: self.lastFullSyncDate,
                         intervalMinutes: intervalMinutes
                     )
                 forceThisTick = false
@@ -1129,9 +1229,9 @@ final class CreditBarStore {
                     guard !Task.isCancelled else { break }
                 }
 
-                // Re-check after waking from sleep in case a manual refresh occurred while waiting.
+                // Re-check after waking from sleep in case a manual full refresh occurred while waiting.
                 let remaining = SharedStore.nextAutoRefreshDelay(
-                    lastSyncDate: self.lastSyncDate,
+                    lastSyncDate: self.lastFullSyncDate,
                     intervalMinutes: max(self.preferences.refreshIntervalMinutes, 1)
                 )
                 if delay > 0 && remaining > 1 {
@@ -1142,10 +1242,10 @@ final class CreditBarStore {
                     await self.refreshAll(allowKeychainInteraction: false)
                 }
 
-                // Always wait at least 1 full interval if nothing updated `lastSyncDate`
+                // Always wait at least 1 full interval if nothing updated `lastFullSyncDate`
                 // (e.g. all accounts are locked in Keychain or empty) so we never spin in a tight loop.
                 let nextDelay = SharedStore.nextAutoRefreshDelay(
-                    lastSyncDate: self.lastSyncDate,
+                    lastSyncDate: self.lastFullSyncDate,
                     intervalMinutes: max(self.preferences.refreshIntervalMinutes, 1)
                 )
                 if nextDelay < 1 {

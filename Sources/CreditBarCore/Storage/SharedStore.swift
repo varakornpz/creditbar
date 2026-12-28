@@ -187,10 +187,12 @@ public final class SharedStore: @unchecked Sendable {
 
     /// Estimates remaining runway in days from current remaining balance and daily burn rate.
     public static func estimatedDaysRemaining(remaining: Double?, dailyBurnRate: Double?) -> Int? {
-        guard let remaining, remaining > 0, let rate = dailyBurnRate, rate > 0.001 else {
+        guard let remaining, remaining.isFinite, remaining > 0,
+              let rate = dailyBurnRate, rate.isFinite, rate > 0.001 else {
             return nil
         }
-        return max(Int((remaining / rate).rounded(.down)), 0)
+        let ratio = min(remaining / rate, 9999.0)
+        return max(Int(ratio.rounded(.down)), 0)
     }
 
     /// Computes how many seconds to wait before the next automatic refresh given `lastSyncDate`

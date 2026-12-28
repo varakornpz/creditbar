@@ -180,6 +180,8 @@ private struct AppWindowBridge: NSViewRepresentable {
         var isFloating: Bool = false
 
         private weak var observedWindow: NSWindow?
+        /// Guards against re-registering a closing window during SwiftUI state updates triggered by `willClose`.
+        private var isClosing: Bool = false
 
         deinit {
             NotificationCenter.default.removeObserver(self)
@@ -193,7 +195,7 @@ private struct AppWindowBridge: NSViewRepresentable {
         @MainActor
         func syncWindowState() {
             attachIfNeeded(to: window)
-            guard let window else { return }
+            guard let window, !isClosing else { return }
             window.level = isFloating ? .floating : .normal
             if window.isVisible {
                 AppWindowCoordinator.shared.register(window: window, id: windowID, isFloating: isFloating)
@@ -208,6 +210,7 @@ private struct AppWindowBridge: NSViewRepresentable {
                 NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: oldWindow)
             }
             observedWindow = newWindow
+            isClosing = false
 
             guard let newWindow, !windowID.isEmpty else { return }
             AppWindowCoordinator.shared.register(window: newWindow, id: windowID, isFloating: isFloating)
@@ -227,11 +230,13 @@ private struct AppWindowBridge: NSViewRepresentable {
         }
 
         @objc private func handleWindowWillClose(_ notification: Notification) {
+            isClosing = true
             let closingWindow = notification.object as? NSWindow ?? observedWindow
             AppWindowCoordinator.shared.unregister(window: closingWindow, id: windowID)
         }
 
         @objc private func handleWindowDidBecomeKey(_ notification: Notification) {
+            isClosing = false
             guard let keyWindow = notification.object as? NSWindow ?? observedWindow else { return }
             AppWindowCoordinator.shared.register(
                 window: keyWindow,
@@ -328,6 +333,7 @@ enum WindowLauncher {
 @MainActor
 final class CreditBarAppDelegate: NSObject, NSApplicationDelegate {
     private var pendingURLs: [URL] = []
+    private(set) var didReceiveDeepLink: Bool = false
     var onReopenApp: (() -> Void)?
     var onOpenDeepLink: ((URL) -> Void)? {
         didSet {
@@ -356,6 +362,9 @@ final class CreditBarAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
+        if !urls.isEmpty {
+            didReceiveDeepLink = true
+        }
         if let handler = onOpenDeepLink {
             for url in urls {
                 handler(url)
@@ -423,9 +432,16 @@ struct CreditBarApp: App {
 
                 Button("Overview") {
                     store.dashboardSelection = .overview
+                    WindowLauncher.openDashboard(using: openWindow)
                 }
                 .keyboardShortcut("0", modifiers: .command)
-                .disabled(store.accounts.isEmpty)
+
+                Divider()
+
+                Button(store.preferences.hideMenuBarValues ? "Show Menu Bar Values" : "Hide Menu Bar Values") {
+                    store.updatePreferences { $0.hideMenuBarValues.toggle() }
+                }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
             }
         }
 
@@ -443,8 +459,7 @@ struct CreditBarApp: App {
                 wireDeepLinkHandler()
             }
         }
-        .windowResizability(.contentSize)
-        .defaultSize(width: 620, height: 760)
+        .defaultSize(width: 620, height: 670)
 
         Window("CreditBar Settings", id: CreditBarWindowID.settings) {
             SettingsView()
@@ -481,7 +496,9 @@ struct CreditBarApp: App {
         // double-clicking CreditBar see an immediate welcome screen instead of an invisible Menu Bar icon.
         if !UserDefaults.standard.bool(forKey: Self.initialLaunchDefaultsKey) {
             UserDefaults.standard.set(true, forKey: Self.initialLaunchDefaultsKey)
-            if store.accounts.isEmpty && !AppWindowCoordinator.shared.hasActiveAppWindow {
+            if store.accounts.isEmpty
+                && !appDelegate.didReceiveDeepLink
+                && !AppWindowCoordinator.shared.hasActiveAppWindow {
                 DispatchQueue.main.async {
                     WindowLauncher.openDashboard(using: openWindow)
                 }
@@ -589,18 +606,29 @@ struct MenuBarM2Entry: Equatable {
     }
 }
 
-/// Renders the macOS `MenuBarExtra` status label with live `@Environment(\.colorScheme)` awareness
-/// so M11 Soft Pill Chips adapt their frosted dark/light scrim cleanly to the Menu Bar appearance.
+/// Renders the macOS `MenuBarExtra` status label with live system Menu Bar appearance awareness
+/// so M11 Soft Pill Chips adapt their frosted dark/light scrim cleanly to the actual macOS Menu Bar
+/// even when the user forces Light or Dark mode inside CreditBar's own windows.
 private struct MenuBarStatusLabel: View {
     let store: CreditBarStore
     @Environment(\.colorScheme) private var colorScheme
+    @State private var systemMenuBarIsDark: Bool = Self.readSystemIsDark()
+
+    private var effectiveMenuBarIsDark: Bool {
+        store.preferences.theme == .system ? (colorScheme == .dark) : systemMenuBarIsDark
+    }
+
+    private static func readSystemIsDark() -> Bool {
+        UserDefaults.standard.string(forKey: "AppleInterfaceStyle")?
+            .caseInsensitiveCompare("Dark") == .orderedSame
+    }
 
     var body: some View {
         Group {
             if let rendered = MenuBarItemRenderer.render(
                 entries: store.menuBarM2Entries,
                 style: store.preferences.menuBarLayoutStyle,
-                isDark: colorScheme == .dark
+                isDark: effectiveMenuBarIsDark
             ) {
                 Image(nsImage: rendered)
                     .renderingMode(rendered.isTemplate ? .template : .original)
@@ -612,6 +640,13 @@ private struct MenuBarStatusLabel: View {
             }
         }
         .accessibilityLabel(store.menuBarAccessibilitySummary)
+        .onReceive(
+            DistributedNotificationCenter.default().publisher(
+                for: Notification.Name("AppleInterfaceThemeChangedNotification")
+            )
+        ) { _ in
+            systemMenuBarIsDark = Self.readSystemIsDark()
+        }
     }
 }
 

@@ -83,6 +83,9 @@ struct MenuBarPopoverView: View {
                         }
                     )
                 }
+                if store.preferences.hideMenuBarValues && store.preferences.menuBarDisplayMode != .iconOnly {
+                    privacyModeBanner
+                }
                 accountListSection
                 Divider()
                 footerSection
@@ -171,9 +174,9 @@ struct MenuBarPopoverView: View {
                 Image(systemName: "pause.circle")
                     .font(.system(size: 20, weight: .light))
                     .foregroundStyle(.secondary)
-                Text("All services are hidden")
+                Text("All providers are hidden")
                     .font(.subheadline.weight(.medium))
-                Text("Re-enable a service in Settings → Providers to display it here.")
+                Text("Re-enable a provider in Settings → Providers to display it here.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -297,6 +300,28 @@ struct MenuBarPopoverView: View {
                     listContentHeight = height
                 }
             }
+        }
+    }
+
+    private var privacyModeBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "eye.slash")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text("Menu Bar values hidden (Privacy)")
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            AccentLinkButton("Show") {
+                store.updatePreferences { $0.hideMenuBarValues = false }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color.primary.opacity(0.04))
+        .overlay(alignment: .bottom) {
+            Divider().opacity(0.6)
         }
     }
 
@@ -466,8 +491,8 @@ private struct MenuBarSubscriptionRow: View {
         preferences.popoverDensity == .compact
     }
 
-    private var lowThreshold: Double {
-        account.lowBalanceThreshold ?? 15.0
+    private var lowThreshold: Double? {
+        account.lowBalanceThreshold
     }
 
     private var filteredWindows: [QuotaWindow] {
@@ -486,7 +511,7 @@ private struct MenuBarSubscriptionRow: View {
         if window.remainingPercent <= 0.5 {
             return CreditBarTheme.danger
         }
-        if window.remainingPercent <= lowThreshold {
+        if let lowThreshold, window.remainingPercent <= lowThreshold {
             return CreditBarTheme.warning
         }
         return .primary
@@ -617,7 +642,7 @@ private struct MenuBarSubscriptionRow: View {
                         }
 
                         if hiddenWindowCount > 0 {
-                            Text("+\(hiddenWindowCount) more in Dashboard")
+                            Text("+\(hiddenWindowCount) more window\(hiddenWindowCount == 1 ? "" : "s")")
                                 .font(.system(size: 10))
                                 .foregroundStyle(.tertiary)
                         }
@@ -724,7 +749,7 @@ private struct MenuBarAPIRow: View {
     var body: some View {
         Button(action: onInspect) {
             VStack(spacing: isCompact ? 4 : 6) {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     ProviderMarkView(
                         account: account,
                         size: isCompact ? 15 : 16,
@@ -736,7 +761,7 @@ private struct MenuBarAPIRow: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
                             Text(account.displayName)
-                                .font(.system(size: isCompact ? 12.5 : 13, weight: .medium))
+                                .font(.system(size: isCompact ? 12.5 : 13, weight: .semibold))
                                 .lineLimit(1)
                             if account.isPinnedToMenuBar {
                                 Image(systemName: "pin.fill")
@@ -1013,6 +1038,14 @@ private struct MenuBarAccountDetailView: View {
                         .padding(.vertical, 1)
                         .background(Capsule().fill(Color.primary.opacity(0.06)))
                 }
+                if !account.isEnabled {
+                    Text("Hidden")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Color.primary.opacity(0.05)))
+                }
             }
 
             Spacer(minLength: 4)
@@ -1031,7 +1064,7 @@ private struct MenuBarAccountDetailView: View {
 
     private var subscriptionMetricsCard: some View {
         let metricStyle = store.preferences.quotaMetricStyle
-        let lowThreshold = account.lowBalanceThreshold ?? 15.0
+        let lowThreshold = account.lowBalanceThreshold
 
         return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
@@ -1039,7 +1072,7 @@ private struct MenuBarAccountDetailView: View {
                 Text(CreditBarTheme.statusLabel(for: snapshot?.status, isSubscription: true))
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(.secondary)
-                if let email = account.accountEmail, !email.isEmpty {
+                if store.preferences.showAccountEmail, let email = account.accountEmail, !email.isEmpty {
                     Text("·")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
@@ -1061,6 +1094,7 @@ private struct MenuBarAccountDetailView: View {
                     ForEach(windows) { window in
                         let isHidden = account.hiddenQuotaWindowIDs.contains(window.id)
                         let pctText = BalanceFormatter.formatPercent(window.displayedPercent(style: metricStyle))
+                        let isLow = lowThreshold.map { window.remainingPercent <= $0 } ?? false
 
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(alignment: .firstTextBaseline, spacing: 5) {
@@ -1082,7 +1116,7 @@ private struct MenuBarAccountDetailView: View {
                                     .foregroundStyle(
                                         window.remainingPercent <= 0.5
                                             ? CreditBarTheme.danger
-                                            : (window.remainingPercent <= lowThreshold ? CreditBarTheme.warning : .primary)
+                                            : (isLow ? CreditBarTheme.warning : .primary)
                                     )
                             }
 
@@ -1124,27 +1158,14 @@ private struct MenuBarAccountDetailView: View {
                                             .font(.system(size: 10))
                                             .foregroundStyle(.secondary)
                                             .monospacedDigit()
-                                    } else {
-                                        Text("Resets \(short)")
+                                    } else if let countdown = BalanceFormatter.resetCountdown(until: window.resetsAt) {
+                                        Text(countdown)
                                             .font(.system(size: 10))
                                             .foregroundStyle(.secondary)
                                             .monospacedDigit()
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    if let extra = snapshot?.extraSpendText, !extra.isEmpty {
-                        Divider().opacity(0.5)
-                        HStack {
-                            Text("Additional usage")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Text(extra)
-                                .font(.caption2.weight(.medium))
-                                .monospacedDigit()
                         }
                     }
                 }
@@ -1164,6 +1185,19 @@ private struct MenuBarAccountDetailView: View {
                 Text("Waiting for first sync…")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            if let extra = snapshot?.extraSpendText, !extra.isEmpty {
+                Divider().opacity(0.5)
+                HStack {
+                    Text("Additional usage")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(extra)
+                        .font(.caption2.weight(.medium))
+                        .monospacedDigit()
+                }
             }
         }
         .padding(11)
@@ -1344,7 +1378,7 @@ private struct MenuBarAccountDetailView: View {
                             .font(.system(size: 10))
                             .foregroundStyle(.tertiary)
                         if let rate = burnRate {
-                            Text("\(BalanceFormatter.format(rate, currency: currency))/day")
+                            Text("-\(BalanceFormatter.format(rate, currency: currency))/day")
                                 .font(.caption.weight(.medium))
                                 .monospacedDigit()
                         } else {
@@ -1359,7 +1393,7 @@ private struct MenuBarAccountDetailView: View {
                             .font(.system(size: 10))
                             .foregroundStyle(.tertiary)
                         if let days = runwayDays {
-                            Text("~\(days) days")
+                            Text(days > 365 ? ">1 year" : "~\(days) days")
                                 .font(.caption.weight(.medium))
                                 .monospacedDigit()
                         } else {
@@ -1376,6 +1410,17 @@ private struct MenuBarAccountDetailView: View {
     }
 
     // MARK: - Inline Quick Controls Card
+
+    private var pinModeContextNote: String? {
+        if store.preferences.hideMenuBarValues && store.preferences.menuBarDisplayMode != .iconOnly {
+            return "Hidden while Privacy mode is on"
+        }
+        let mode = store.preferences.menuBarDisplayMode
+        if mode != .pinnedAccount && mode != .iconOnly {
+            return "Menu Bar currently shows \(mode.label)"
+        }
+        return nil
+    }
 
     private var quickControlsCard: some View {
         let showsExtraSpendToggle = account.isSubscription
@@ -1402,6 +1447,7 @@ private struct MenuBarAccountDetailView: View {
             VStack(spacing: 7) {
                 controlToggleRow(
                     title: "Pin to Menu Bar",
+                    subtitle: pinModeContextNote,
                     isOn: Binding(
                         get: { account.isPinnedToMenuBar },
                         set: { store.setPinned(accountID: account.id, isPinned: $0) }
@@ -1462,7 +1508,7 @@ private struct MenuBarAccountDetailView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
-                        TextField("15", text: $lowAlertDraft)
+                        TextField("Off", text: $lowAlertDraft)
                             .textFieldStyle(.roundedBorder)
                             .font(.caption.monospacedDigit())
                             .multilineTextAlignment(.trailing)
@@ -1513,7 +1559,7 @@ private struct MenuBarAccountDetailView: View {
                     }
 
                     HStack(spacing: 6) {
-                        Text("Ref. budget")
+                        Text(account.isAdminCostTracker ? "Monthly budget" : "Ref. budget")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -1541,14 +1587,22 @@ private struct MenuBarAccountDetailView: View {
 
     private func controlToggleRow(
         title: String,
+        subtitle: String? = nil,
         secondaryTitle: Bool = false,
         isDisabled: Bool = false,
         isOn: Binding<Bool>
     ) -> some View {
         HStack {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(secondaryTitle ? .secondary : .primary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(secondaryTitle ? .secondary : .primary)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.tertiary)
+                }
+            }
             Spacer(minLength: 8)
             Toggle("", isOn: isOn)
                 .labelsHidden()
@@ -1619,7 +1673,7 @@ private struct MenuBarAccountDetailView: View {
 
     private func syncDrafts() {
         if account.isSubscription {
-            lowAlertDraft = account.lowBalanceThreshold.map { String(Int($0.rounded())) } ?? "15"
+            lowAlertDraft = account.lowBalanceThreshold.map { String(Int($0.rounded())) } ?? ""
             refBudgetDraft = ""
         } else {
             lowAlertDraft = account.lowBalanceThreshold.map { String(format: "%.2f", $0) } ?? ""
@@ -1647,30 +1701,42 @@ private struct MenuBarAccountDetailView: View {
     }
 
     private func commitSubscriptionThreshold() {
-        let trimmed = lowAlertDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsed = trimmed.isEmpty ? nil : min(max(Double(trimmed) ?? 15, 1), 99)
-        guard parsed != account.lowBalanceThreshold else { return }
-        store.updateQuickThresholds(accountID: account.id, lowBalanceThreshold: parsed)
+        let parsed = BalanceFormatter.parseThresholdInput(lowAlertDraft)
+        guard parsed.valid else {
+            syncDrafts()
+            return
+        }
+        let normalized = parsed.value.map { min(max($0.rounded(), 1), 99) }
+        guard normalized != account.lowBalanceThreshold else {
+            syncDrafts()
+            return
+        }
+        store.updateQuickThresholds(accountID: account.id, lowBalanceThreshold: normalized)
+        syncDrafts()
         flashSaved()
     }
 
     private func commitAPIThresholds() {
-        let lowTrimmed = lowAlertDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let refTrimmed = refBudgetDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lowVal = lowTrimmed.isEmpty ? nil : Double(lowTrimmed)
+        let lowParsed = BalanceFormatter.parseThresholdInput(lowAlertDraft)
+        let refParsed = BalanceFormatter.parseThresholdInput(refBudgetDraft)
+        let lowVal = lowParsed.valid ? lowParsed.value : account.lowBalanceThreshold
         let refVal: Double?
-        if let parsed = Double(refTrimmed), parsed > 0 {
-            refVal = parsed
+        if refParsed.valid {
+            refVal = refParsed.value.flatMap { $0 > 0 ? $0 : nil }
         } else {
-            refVal = nil
+            refVal = account.referenceBudget
         }
-        guard lowVal != account.lowBalanceThreshold || refVal != account.referenceBudget else { return }
+        guard lowVal != account.lowBalanceThreshold || refVal != account.referenceBudget else {
+            syncDrafts()
+            return
+        }
         store.updateQuickThresholds(
             accountID: account.id,
             lowBalanceThreshold: lowVal,
             referenceBudget: refVal,
             updateReferenceBudget: true
         )
+        syncDrafts()
         flashSaved()
     }
 }

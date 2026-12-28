@@ -53,13 +53,13 @@ enum CreditBarTheme {
     /// Gauge color for an individual subscription quota window based on its remaining percentage.
     static func quotaGaugeColor(
         remainingPercent: Double,
-        lowThreshold: Double = 15.0,
+        lowThreshold: Double? = 15.0,
         style: GaugeColorStyle = .monochrome
     ) -> Color {
-        if remainingPercent <= 0.1 {
+        if remainingPercent <= 0.5 {
             return danger
         }
-        if remainingPercent <= lowThreshold {
+        if let lowThreshold, remainingPercent <= lowThreshold {
             return warning
         }
         switch style {
@@ -68,7 +68,8 @@ enum CreditBarTheme {
         case .accent:
             return Color.accentColor.opacity(0.85)
         case .semantic:
-            return remainingPercent <= max(lowThreshold + 20.0, 35.0)
+            let warnCeiling = lowThreshold.map { max($0 + 20.0, 35.0) } ?? 35.0
+            return remainingPercent <= warnCeiling
                 ? warning.opacity(0.9)
                 : healthy.opacity(0.82)
         }

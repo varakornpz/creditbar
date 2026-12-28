@@ -1136,7 +1136,9 @@ public enum SubscriptionUsageParser {
 
         if let usedPct = intervalUsedPercent(chosen) {
             let endDate = parseFlexibleDate(chosen["end_time"])
-                ?? parseNumber(chosen["remains_time"]).map { ms in now.addingTimeInterval(ms > 100_000 ? ms / 1000.0 : ms) }
+                ?? parseNumber(chosen["remains_time"]).flatMap { ms in
+                    ms > 0 ? now.addingTimeInterval(ms / 1000.0) : nil
+                }
             var detail: String?
             if let total = parseNumber(chosen["current_interval_total_count"]), total > 0,
                let rem = parseNumber(chosen["current_interval_usage_count"]) {
@@ -1154,7 +1156,9 @@ public enum SubscriptionUsageParser {
 
         if let weekUsed = weeklyUsedPercent(chosen) {
             let endDate = parseFlexibleDate(chosen["weekly_end_time"])
-                ?? parseNumber(chosen["weekly_remains_time"]).map { ms in now.addingTimeInterval(ms > 100_000 ? ms / 1000.0 : ms) }
+                ?? parseNumber(chosen["weekly_remains_time"]).flatMap { ms in
+                    ms > 0 ? now.addingTimeInterval(ms / 1000.0) : nil
+                }
             var detail: String?
             if let total = parseNumber(chosen["current_weekly_total_count"]), total > 0,
                let rem = parseNumber(chosen["current_weekly_usage_count"]) {
@@ -1403,7 +1407,8 @@ public enum SubscriptionUsageParser {
         pretty: String,
         now: Date
     ) -> BalanceSnapshot {
-        let status = computeSubscriptionStatus(windows: windows, lowThresholdPercent: account.lowBalanceThreshold)
+        let visibleWindows = account.visibleQuotaWindows(from: windows)
+        let status = computeSubscriptionStatus(windows: visibleWindows, lowThresholdPercent: account.lowBalanceThreshold)
         return BalanceSnapshot(
             accountID: account.id,
             status: status,
@@ -1446,8 +1451,7 @@ public enum SubscriptionUsageParser {
         if lowestRemaining <= 0.1 {
             return .depleted
         }
-        let threshold = lowThresholdPercent ?? 15.0
-        if lowestRemaining <= threshold {
+        if let threshold = lowThresholdPercent, lowestRemaining <= threshold {
             return .lowBalance
         }
         return .ok
@@ -1544,7 +1548,7 @@ public enum SubscriptionUsageParser {
     }
 
     public static func parseFlexibleDate(_ value: Any?) -> Date? {
-        if let num = parseNumber(value), num.isFinite {
+        if let num = parseNumber(value), num.isFinite, num > 0 {
             let secs = abs(num) > 1e11 ? num / 1000.0 : num
             return Date(timeIntervalSince1970: secs)
         }

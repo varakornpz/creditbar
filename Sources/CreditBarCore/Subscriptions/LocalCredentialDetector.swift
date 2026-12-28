@@ -387,11 +387,13 @@ public enum LocalCredentialDetector {
 
     private static func readSQLiteValues(dbPath: String, table: String, keys: [String]) -> [String: String] {
         var db: OpaquePointer?
-        let uri = "file:\(dbPath)?mode=ro&immutable=1"
-        var rc = sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil)
+        // Prefer standard read-only open first so uncommitted `-wal` journal updates from running apps
+        // (Cursor / Kiro) are visible; fall back to `immutable=1` if the directory isn't writable for -shm.
+        var rc = sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY, nil)
         if rc != SQLITE_OK {
             if db != nil { sqlite3_close(db); db = nil }
-            rc = sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY, nil)
+            let uri = "file:\(dbPath)?mode=ro&immutable=1"
+            rc = sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil)
         }
         guard rc == SQLITE_OK, let db else {
             if db != nil { sqlite3_close(db) }

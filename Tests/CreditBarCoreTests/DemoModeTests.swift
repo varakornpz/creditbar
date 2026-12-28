@@ -109,4 +109,23 @@ struct DemoModeTests {
         #expect(effectiveAfterExit.state.accounts.count == 1)
         #expect(effectiveAfterExit.state.accounts.first?.displayName == "My Real Production Key")
     }
+
+    @Test("DemoBalanceFetcher simulates OpenAI and Claude Admin Cost Trackers cleanly")
+    func demoSimulatesAdminCostTrackers() async {
+        let fetcher = DemoBalanceFetcher(simulatedLatencyMilliseconds: 0)
+        let presets = Dictionary(uniqueKeysWithValues: PresetCatalog.loadBuiltInPresets().map { ($0.id, $0) })
+
+        let openAI = TrackedAccount.from(preset: presets["openai-admin-costs"]!)
+        let openAIResult = await fetcher.testConnection(for: openAI, apiKey: "")
+        #expect(openAIResult.snapshot.status == .ok)
+        #expect((openAIResult.snapshot.used ?? 0) > 0)
+        #expect(openAIResult.snapshot.extraSpendText == "MTD spend")
+
+        var budgetedClaude = TrackedAccount.from(preset: presets["anthropic-admin-costs"]!)
+        budgetedClaude.referenceBudget = 100.0
+        let claudeResult = await fetcher.testConnection(for: budgetedClaude, apiKey: "")
+        #expect(claudeResult.snapshot.status == .ok)
+        #expect(claudeResult.snapshot.total == 100.0)
+        #expect(abs((claudeResult.snapshot.remaining ?? 0) + (claudeResult.snapshot.used ?? 0) - 100.0) < 0.01)
+    }
 }

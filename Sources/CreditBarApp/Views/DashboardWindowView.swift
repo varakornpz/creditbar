@@ -35,6 +35,8 @@ struct DashboardWindowView: View {
     @State private var importExportAlertTitle = "Presets"
     @State private var importExportAlert: String?
     @State private var pendingDeleteAccount: TrackedAccount?
+    @State private var hoveredPortfolioPoint: DailyTotalPoint?
+    @State private var hoveredTelemetryCell: Int? = nil
 
     private var selectionBinding: Binding<DashboardDestination?> {
         Binding(
@@ -103,7 +105,10 @@ struct DashboardWindowView: View {
                             }
                         }
                     } label: {
-                        Label("Sort", systemImage: "arrow.up.arrow.down")
+                        Label(
+                            "Sort",
+                            systemImage: sortOrder == .manual ? "arrow.up.arrow.down" : "line.3.horizontal.decrease.circle.fill"
+                        )
                     }
                     .help("Sort overview (\(sortOrder.label))")
                 }
@@ -179,6 +184,7 @@ struct DashboardWindowView: View {
                 } label: {
                     Label("More", systemImage: "ellipsis.circle")
                 }
+                .help("More actions")
             }
         }
         .fileImporter(
@@ -203,7 +209,7 @@ struct DashboardWindowView: View {
             isPresented: $showingExportCSV,
             document: UsageCSVDocument(data: store.exportHistoryCSVData()),
             contentType: .commaSeparatedText,
-            defaultFilename: "creditbar-usage-history"
+            defaultFilename: "creditbar-balance-history"
         ) { result in
             switch result {
             case .success:
@@ -263,6 +269,7 @@ struct DashboardWindowView: View {
                 }
             }
             .tag(DashboardDestination.overview)
+            .help("Overview (⌘0)")
 
             if !store.subscriptionAccounts.isEmpty {
                 Section("Subscriptions") {
@@ -457,6 +464,10 @@ struct DashboardWindowView: View {
             VStack(alignment: .leading, spacing: 20) {
                 telemetryStrip
 
+                if !store.hasEnabledAccounts {
+                    allHiddenNoticeStrip
+                }
+
                 if !store.isDemoMode && !store.visibleUnconnectedDetectedSubscriptions.isEmpty {
                     detectedSubscriptionsStrip
                 }
@@ -482,18 +493,62 @@ struct DashboardWindowView: View {
         .clipped()
     }
 
+    private var allHiddenNoticeStrip: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "eye.slash")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("All providers are hidden from Popover & Widgets")
+                    .font(.caption.weight(.semibold))
+                Text("Re-enable providers to resume auto-refresh and Menu Bar display.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Button("Show All") {
+                store.enableAllAccounts()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .hairlineSurface(cornerRadius: 10)
+    }
+
     // MARK: - Single-Row Executive Telemetry Strip
+
+    private var totalMTDSpendUSD: (currency: String, total: Double, count: Int)? {
+        let trackers = store.enabledAPICreditAccounts.filter(\.isSpendOnlyTracker)
+        guard !trackers.isEmpty else { return nil }
+        var sum = 0.0
+        var currency = "USD"
+        var syncedCount = 0
+        for account in trackers {
+            guard let snap = store.snapshots[account.id], let spend = snap.used ?? snap.remaining else { continue }
+            sum += spend
+            currency = snap.currency.uppercased()
+            syncedCount += 1
+        }
+        guard syncedCount > 0 else { return nil }
+        return (currency, sum, syncedCount)
+    }
 
     private var telemetryStrip: some View {
         let primaryTotal = store.totalsByCurrency.first
         let secondaryTotals = Array(store.totalsByCurrency.dropFirst())
-        let primaryBurn = store.totalDailyBurnByCurrency.first
+        let primaryBurn = primaryTotal.flatMap { total in
+            store.totalDailyBurnByCurrency.first(where: { $0.currency == total.currency })
+        }
+        let mtdSpend = primaryTotal == nil ? totalMTDSpendUSD : nil
         let nextReset = store.nextSubscriptionReset
         let alerts = store.attentionCount
         let activeCount = store.accounts.filter(\.isEnabled).count
+        let cell1Interactive = primaryTotal != nil || mtdSpend != nil || store.tightestSubscription != nil
 
         return HStack(spacing: 0) {
-            // Cell 1: Prepaid API Balance + Burn OR Active Subscriptions
+            // Cell 1: Prepaid API Balance + Burn OR MTD Spend OR Tightest Quota
             Button {
                 if let urgentAPI = MenuBarAccountSelector.mostUrgentAccount(
                     accounts: store.apiCreditAccounts,
@@ -536,6 +591,22 @@ struct DashboardWindowView: View {
                             }
                         }
                         .lineLimit(1)
+                    } else if let mtdSpend {
+                        Text("Month-to-Date Spend")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            Text(BalanceFormatter.format(mtdSpend.total, currency: mtdSpend.currency))
+                                .font(.system(size: 18, weight: .semibold))
+                                .monospacedDigit()
+                            Text(mtdSpend.currency)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text("\(mtdSpend.count) admin cost tracker\(mtdSpend.count == 1 ? "" : "s")")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     } else if let tight = store.tightestSubscription {
                         Text("Tightest Quota")
                             .font(.caption2.weight(.medium))
@@ -568,9 +639,13 @@ struct DashboardWindowView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
+                .background(hoveredTelemetryCell == 1 && cell1Interactive ? Color.primary.opacity(0.035) : Color.clear)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(!cell1Interactive)
+            .onHover { hoveredTelemetryCell = $0 ? 1 : (hoveredTelemetryCell == 1 ? nil : hoveredTelemetryCell) }
+            .help(cell1Interactive ? "Jump to most urgent provider" : "")
 
             Divider()
                 .padding(.vertical, 10)
@@ -616,17 +691,20 @@ struct DashboardWindowView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
+                .background(hoveredTelemetryCell == 2 && nextReset != nil ? Color.primary.opacity(0.035) : Color.clear)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(nextReset == nil)
+            .onHover { hoveredTelemetryCell = $0 ? 2 : (hoveredTelemetryCell == 2 ? nil : hoveredTelemetryCell) }
+            .help(nextReset.map { "Inspect \($0.account.displayName)" } ?? "")
 
             Divider()
                 .padding(.vertical, 10)
 
             // Cell 3: Health & Attention
             Button {
-                if let urgent = MenuBarAccountSelector.mostUrgentAccount(
+                if alerts > 0, let urgent = MenuBarAccountSelector.mostUrgentAccount(
                     accounts: store.sortedAccounts,
                     snapshots: store.snapshots
                 ) {
@@ -673,9 +751,13 @@ struct DashboardWindowView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
+                .background(hoveredTelemetryCell == 3 && alerts > 0 ? Color.primary.opacity(0.035) : Color.clear)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(alerts == 0)
+            .onHover { hoveredTelemetryCell = $0 ? 3 : (hoveredTelemetryCell == 3 ? nil : hoveredTelemetryCell) }
+            .help(alerts > 0 ? "Jump to provider needing attention" : "")
         }
         .hairlineSurface(cornerRadius: 10)
     }
@@ -760,7 +842,7 @@ struct DashboardWindowView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     Text("Provider")
-                        .frame(minWidth: 160, maxWidth: 210, alignment: .leading)
+                        .frame(width: 196, alignment: .leading)
                     Text("Quota Windows")
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text("Next Reset")
@@ -862,17 +944,25 @@ struct DashboardWindowView: View {
 
     private var portfolioTrendCard: some View {
         let currency = primaryPortfolioCurrency
-        let firstVal = portfolioTrendPoints.first?.total
-        let lastVal = portfolioTrendPoints.last?.total
+        let points = portfolioTrendPoints
+        let firstVal = points.first?.total
+        let lastVal = points.last?.total
         let delta: Double? = (firstVal != nil && lastVal != nil) ? (lastVal! - firstVal!) : nil
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Prepaid Balance Trend (7D · \(currency))")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                if let hovered = hoveredPortfolioPoint {
+                    Text("\(Self.portfolioDayFormatter.string(from: hovered.day)) · \(BalanceFormatter.format(hovered.total, currency: currency))")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .monospacedDigit()
+                } else {
+                    Text("Prepaid Balance Trend (7D · \(currency))")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
-                if let delta, abs(delta) >= 0.01 {
+                if hoveredPortfolioPoint == nil, let delta, abs(delta) >= 0.01 {
                     let sign = delta >= 0 ? "+" : "-"
                     Text("\(sign)\(BalanceFormatter.format(abs(delta), currency: currency)) over 7d")
                         .font(.caption.weight(.medium))
@@ -881,27 +971,41 @@ struct DashboardWindowView: View {
                 }
             }
 
-            Chart(portfolioTrendPoints, id: \.day) { item in
-                AreaMark(
-                    x: .value("Day", item.day),
-                    y: .value("Total", item.total)
-                )
-                .foregroundStyle(
-                    LinearGradient(
-                        colors: [Color.accentColor.opacity(0.16), Color.accentColor.opacity(0.0)],
-                        startPoint: .top,
-                        endPoint: .bottom
+            Chart {
+                ForEach(points, id: \.day) { item in
+                    AreaMark(
+                        x: .value("Day", item.day),
+                        y: .value("Total", item.total)
                     )
-                )
-                .interpolationMethod(.monotone)
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [Color.accentColor.opacity(0.16), Color.accentColor.opacity(0.0)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .interpolationMethod(.monotone)
 
-                LineMark(
-                    x: .value("Day", item.day),
-                    y: .value("Total", item.total)
-                )
-                .foregroundStyle(Color.accentColor)
-                .lineStyle(StrokeStyle(lineWidth: 1.75))
-                .interpolationMethod(.monotone)
+                    LineMark(
+                        x: .value("Day", item.day),
+                        y: .value("Total", item.total)
+                    )
+                    .foregroundStyle(Color.accentColor)
+                    .lineStyle(StrokeStyle(lineWidth: 1.75))
+                    .interpolationMethod(.monotone)
+                }
+
+                if let hovered = hoveredPortfolioPoint {
+                    RuleMark(x: .value("Selected", hovered.day))
+                        .foregroundStyle(Color.primary.opacity(0.25))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    PointMark(
+                        x: .value("Selected", hovered.day),
+                        y: .value("Total", hovered.total)
+                    )
+                    .symbolSize(40)
+                    .foregroundStyle(Color.accentColor)
+                }
             }
             .chartXAxis {
                 AxisMarks(values: .automatic(desiredCount: 5)) { _ in
@@ -910,7 +1014,41 @@ struct DashboardWindowView: View {
                 }
             }
             .chartYAxis {
-                AxisMarks(position: .leading, values: .automatic(desiredCount: 3))
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
+                    AxisGridLine()
+                    AxisValueLabel {
+                        if let amount = value.as(Double.self) {
+                            Text(BalanceFormatter.format(amount, currency: currency, compact: true))
+                                .font(.caption2)
+                                .monospacedDigit()
+                        }
+                    }
+                }
+            }
+            .chartOverlay { proxy in
+                GeometryReader { geo in
+                    Rectangle()
+                        .fill(.clear)
+                        .contentShape(Rectangle())
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case .active(let location):
+                                guard let plotFrame = proxy.plotFrame else { return }
+                                let origin = geo[plotFrame].origin
+                                let xPos = location.x - origin.x
+                                guard xPos >= 0, xPos <= geo[plotFrame].width,
+                                      let date: Date = proxy.value(atX: xPos) else {
+                                    hoveredPortfolioPoint = nil
+                                    return
+                                }
+                                hoveredPortfolioPoint = points.min {
+                                    abs($0.day.timeIntervalSince(date)) < abs($1.day.timeIntervalSince(date))
+                                }
+                            case .ended:
+                                hoveredPortfolioPoint = nil
+                            }
+                        }
+                }
             }
             .frame(height: 112)
             .padding(.horizontal, 14)
@@ -918,6 +1056,13 @@ struct DashboardWindowView: View {
             .hairlineSurface(cornerRadius: 10)
         }
     }
+
+    private static let portfolioDayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "MMM d"
+        return f
+    }()
 
     // MARK: - Empty Onboarding View (No Empty Sidebar)
 
@@ -1124,14 +1269,15 @@ struct DashboardWindowView: View {
     }
 
     private func soonestResetSortKey(_ account: TrackedAccount) -> Date {
+        let now = Date()
         if account.isSubscription, let snap = store.snapshots[account.id] {
             let visible = account.visibleQuotaWindows(from: snap.quotaWindows)
-            if let earliest = visible.compactMap(\.resetsAt).min() {
+            if let earliest = visible.compactMap(\.resetsAt).filter({ $0 > now }).min() {
                 return earliest
             }
         }
         if let days = store.estimatedDaysRemaining(for: account.id) {
-            return Date().addingTimeInterval(Double(days) * 86_400)
+            return now.addingTimeInterval(Double(days) * 86_400)
         }
         return Date.distantFuture
     }
@@ -1218,8 +1364,8 @@ private struct OverviewSubscriptionRow: View {
 
     @State private var isHovered = false
 
-    private var lowThreshold: Double {
-        account.lowBalanceThreshold ?? 15.0
+    private var lowThreshold: Double? {
+        account.lowBalanceThreshold
     }
 
     private var visibleWindows: [QuotaWindow] {
@@ -1293,7 +1439,7 @@ private struct OverviewSubscriptionRow: View {
                         }
                     }
                 }
-                .frame(minWidth: 160, maxWidth: 210, alignment: .leading)
+                .frame(width: 196, alignment: .leading)
 
                 // Col 2: All Visible Quota Windows + Optional Extra Spend
                 VStack(alignment: .leading, spacing: 6) {
@@ -1316,13 +1462,14 @@ private struct OverviewSubscriptionRow: View {
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
                                         Spacer(minLength: 4)
+                                        let isLow = lowThreshold.map { window.remainingPercent <= $0 } ?? false
                                         Text("\(BalanceFormatter.formatPercent(window.displayedPercent(style: preferences.quotaMetricStyle))) \(preferences.quotaMetricStyle.shortSuffix)")
                                             .font(.caption2.weight(.semibold))
                                             .monospacedDigit()
                                             .foregroundStyle(
                                                 window.remainingPercent <= 0.5
                                                     ? CreditBarTheme.danger
-                                                    : (window.remainingPercent <= lowThreshold ? CreditBarTheme.warning : .primary)
+                                                    : (isLow ? CreditBarTheme.warning : .primary)
                                             )
                                     }
 
@@ -1439,7 +1586,7 @@ private struct OverviewAPICreditRow: View {
     }
 
     private var needsTopUpAction: Bool {
-        guard let status = snapshot?.status else { return false }
+        guard !account.isAdminCostTracker, let status = snapshot?.status else { return false }
         return (status == .lowBalance || status == .depleted) && docsURL != nil
     }
 

@@ -141,7 +141,9 @@ public final class SystemKeychainBackend: KeychainBackend, Sendable {
             if addStatus == errSecSuccess {
                 return
             }
-            throw SecretStoreError.keychainFailure(addStatus)
+            if addStatus != errSecDuplicateItem {
+                throw SecretStoreError.keychainFailure(addStatus)
+            }
         }
 
         let attributesToUpdate: [String: Any] = [
@@ -177,7 +179,10 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
 
     private let service: String
     private let backend: KeychainBackend
-    private let lock = NSLock()
+    /// Protects fast in-memory `vaultCache` and `didRebindVaultACL` reads/writes (never held across Keychain prompts).
+    private let cacheLock = NSLock()
+    /// Serializes vault read-modify-write transactions so concurrent OAuth token refreshes never clobber each other.
+    private let mutationLock = NSRecursiveLock()
     /// Loaded vault dictionary (`[accountUUIDString: secret]`), cached for the app session.
     private var vaultCache: [String: String]?
     /// Tracks whether we already rebound the single vault ACL to this binary during this session.
@@ -192,9 +197,11 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
     }
 
     public func saveSecret(_ value: String, for accountID: UUID) throws {
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
         var vault = try ensureVaultLoadedForMutation()
         vault[accountID.uuidString] = value
-        try persistVault(vault)
+        try persistVaultLocked(vault)
         // Clean up any legacy per-account Keychain item now that the single vault holds this key.
         try? backend.deleteItem(service: service, account: accountID.uuidString)
     }
@@ -206,7 +213,7 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
 
         // 1. Load the consolidated vault item (non-interactively first; interactively if allowed).
         switch loadVaultIfNeeded(allowInteraction: allowInteraction) {
-        case .loaded(var vault):
+        case .loaded(let vault):
             if let secret = vault[accountID.uuidString] {
                 return .found(secret)
             }
@@ -216,11 +223,16 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
                 guard let legacySecret = String(data: legacyData, encoding: .utf8) else {
                     return .notFound
                 }
-                vault[accountID.uuidString] = legacySecret
-                if (try? persistVault(vault)) != nil {
+                mutationLock.lock()
+                var merged = getVaultCache() ?? vault
+                merged[accountID.uuidString] = legacySecret
+                let persisted = (try? persistVaultLocked(merged)) != nil
+                if !persisted {
+                    setVaultCache(merged)
+                }
+                mutationLock.unlock()
+                if persisted {
                     try? backend.deleteItem(service: service, account: accountID.uuidString)
-                } else {
-                    setVaultCache(vault)
                 }
                 return .found(legacySecret)
             case .notFound:
@@ -235,7 +247,7 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
 
     public func unlockAll(knownAccountIDs: [UUID]) -> Set<UUID> {
         // 1. Unlock the single consolidated vault first (at most 1 macOS password dialog).
-        var vault: [String: String]
+        let vault: [String: String]
         switch loadVaultIfNeeded(allowInteraction: true) {
         case .loaded(let loaded):
             vault = loaded
@@ -246,7 +258,7 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
 
         // 2. Fold any remaining legacy per-account items into the single vault so future updates
         // will never trigger per-account Keychain prompts again.
-        var migratedLegacyIDs: [UUID] = []
+        var migratedPairs: [(UUID, String)] = []
         var stillLocked: Set<UUID> = []
 
         for id in knownAccountIDs where vault[id.uuidString] == nil {
@@ -255,15 +267,13 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
                 continue
             case .found(let data):
                 if let secret = String(data: data, encoding: .utf8) {
-                    vault[id.uuidString] = secret
-                    migratedLegacyIDs.append(id)
+                    migratedPairs.append((id, secret))
                 }
             case .interactionRequired:
                 switch backend.readItem(service: service, account: id.uuidString, allowInteraction: true) {
                 case .found(let data):
                     if let secret = String(data: data, encoding: .utf8) {
-                        vault[id.uuidString] = secret
-                        migratedLegacyIDs.append(id)
+                        migratedPairs.append((id, secret))
                     }
                 case .notFound:
                     continue
@@ -273,13 +283,22 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
             }
         }
 
-        if !migratedLegacyIDs.isEmpty {
-            if (try? persistVault(vault)) != nil {
-                for id in migratedLegacyIDs {
+        if !migratedPairs.isEmpty {
+            mutationLock.lock()
+            var merged = getVaultCache() ?? vault
+            for (id, secret) in migratedPairs {
+                merged[id.uuidString] = secret
+            }
+            let persisted = (try? persistVaultLocked(merged)) != nil
+            if !persisted {
+                setVaultCache(merged)
+            }
+            mutationLock.unlock()
+
+            if persisted {
+                for (id, _) in migratedPairs {
                     try? backend.deleteItem(service: service, account: id.uuidString)
                 }
-            } else {
-                setVaultCache(vault)
             }
         }
 
@@ -287,6 +306,8 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
     }
 
     public func deleteSecret(for accountID: UUID) throws {
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
         // Try silent vault load so deleting one key preserves all other keys in the vault.
         if case .loaded(var vault) = loadVaultIfNeeded(allowInteraction: false) {
             if vault.removeValue(forKey: accountID.uuidString) != nil {
@@ -294,7 +315,7 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
                     setVaultCache([:])
                     try? backend.deleteItem(service: service, account: Self.vaultAccountKey)
                 } else {
-                    try persistVault(vault)
+                    try persistVaultLocked(vault)
                 }
             }
         }
@@ -322,11 +343,11 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
         switch silentOutcome {
         case .found(let data):
             let decoded = decodeVault(data)
-            setVaultCache(decoded)
-            return .loaded(decoded)
+            setVaultCacheIfNil(decoded)
+            return .loaded(getVaultCache() ?? decoded)
         case .notFound:
-            setVaultCache([:])
-            return .loaded([:])
+            setVaultCacheIfNil([:])
+            return .loaded(getVaultCache() ?? [:])
         case .interactionRequired(let status):
             guard allowInteraction else {
                 return .interactionRequired(status)
@@ -341,12 +362,12 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
         switch interactiveOutcome {
         case .found(let data):
             let decoded = decodeVault(data)
-            setVaultCache(decoded)
-            rebindVaultACLOnce(data: data)
-            return .loaded(decoded)
+            setVaultCacheIfNil(decoded)
+            rebindVaultACLOnce()
+            return .loaded(getVaultCache() ?? decoded)
         case .notFound:
-            setVaultCache([:])
-            return .loaded([:])
+            setVaultCacheIfNil([:])
+            return .loaded(getVaultCache() ?? [:])
         case .interactionRequired(let status):
             return .interactionRequired(status)
         }
@@ -365,27 +386,28 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
         }
     }
 
-    private func persistVault(_ vault: [String: String]) throws {
+    private func persistVaultLocked(_ vault: [String: String]) throws {
         guard let data = try? JSONEncoder().encode(vault) else {
             throw SecretStoreError.encodingFailed
         }
         try backend.writeItem(service: service, account: Self.vaultAccountKey, data: data)
-        lock.lock()
+        cacheLock.lock()
         vaultCache = vault
         didRebindVaultACL = true
-        lock.unlock()
+        cacheLock.unlock()
     }
 
-    private func rebindVaultACLOnce(data: Data) {
-        lock.lock()
+    private func rebindVaultACLOnce() {
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
+        cacheLock.lock()
         let alreadyRebound = didRebindVaultACL
-        lock.unlock()
-        guard !alreadyRebound else { return }
+        let currentVault = vaultCache
+        cacheLock.unlock()
+        guard !alreadyRebound, let currentVault else { return }
 
-        if (try? backend.writeItem(service: service, account: Self.vaultAccountKey, data: data)) != nil {
-            lock.lock()
-            didRebindVaultACL = true
-            lock.unlock()
+        if (try? persistVaultLocked(currentVault)) == nil {
+            // Non-fatal: keep using cached vault if ACL rebind fails.
         }
     }
 
@@ -394,21 +416,29 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
     }
 
     private func cachedSecret(for accountID: UUID) -> String? {
-        lock.lock()
-        defer { lock.unlock() }
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
         return vaultCache?[accountID.uuidString]
     }
 
     private func getVaultCache() -> [String: String]? {
-        lock.lock()
-        defer { lock.unlock() }
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
         return vaultCache
     }
 
     private func setVaultCache(_ vault: [String: String]) {
-        lock.lock()
-        defer { lock.unlock() }
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
         vaultCache = vault
+    }
+
+    private func setVaultCacheIfNil(_ vault: [String: String]) {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        if vaultCache == nil {
+            vaultCache = vault
+        }
     }
 }
 

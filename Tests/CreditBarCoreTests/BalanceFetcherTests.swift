@@ -388,4 +388,42 @@ struct BalanceFetcherTests {
         #expect(totals[0].currency == "USD")
         #expect(abs(totals[0].total - 80.0) < 0.0001) // $70 budgeted remaining + $10 prepaid (excludes $130.005 spend-only)
     }
+
+    @Test("DeepSeek smart selector matches preferred currency in multi-currency balance_infos")
+    func deepSeekMultiCurrencySelection() throws {
+        let dualPayload = """
+        {
+          "is_available": true,
+          "balance_infos": [
+            {"currency": "CNY", "total_balance": "0.00"},
+            {"currency": "USD", "total_balance": "14.20"}
+          ]
+        }
+        """.data(using: .utf8)!
+        let dualObj = try JSONSerialization.jsonObject(with: dualPayload)
+
+        let usdPick = BalanceFetcher.resolveDeepSeekBalanceInfo(from: dualObj, preferredCurrency: "USD")
+        #expect(usdPick?.currency == "USD")
+        #expect(usdPick?.remaining == 14.20)
+        #expect(usdPick?.path == "balance_infos[1].total_balance")
+
+        let cnyPick = BalanceFetcher.resolveDeepSeekBalanceInfo(from: dualObj, preferredCurrency: "CNY")
+        #expect(cnyPick?.currency == "CNY")
+        #expect(cnyPick?.remaining == 0.0)
+        #expect(cnyPick?.path == "balance_infos[0].total_balance")
+
+        // Single-currency CNY account falls back cleanly to CNY even when default preference is USD
+        let cnyOnlyPayload = """
+        {
+          "is_available": true,
+          "balance_infos": [
+            {"currency": "CNY", "total_balance": "65.50"}
+          ]
+        }
+        """.data(using: .utf8)!
+        let cnyOnlyObj = try JSONSerialization.jsonObject(with: cnyOnlyPayload)
+        let fallbackPick = BalanceFetcher.resolveDeepSeekBalanceInfo(from: cnyOnlyObj, preferredCurrency: "USD")
+        #expect(fallbackPick?.currency == "CNY")
+        #expect(fallbackPick?.remaining == 65.50)
+    }
 }

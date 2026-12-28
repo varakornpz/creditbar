@@ -856,4 +856,41 @@ struct SubscriptionTests {
         #expect(noPeriodWindow.elapsedFraction(now: now) == nil)
         #expect(noPeriodWindow.paceStatus(now: now) == nil)
     }
+
+    @Test("Treats nil lowThresholdPercent as alerts off, ignores epoch-zero dates, and parses MiniMax ms accurately")
+    func subscriptionParserHardeningRegressions() {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+
+        // 1. lowThresholdPercent == nil disables lowBalance alerts (only depleted <= 0.1 triggers)
+        let lowWindow = QuotaWindow(id: "session", label: "Session", usedPercent: 90)
+        #expect(SubscriptionUsageParser.computeSubscriptionStatus(windows: [lowWindow], lowThresholdPercent: 15) == .lowBalance)
+        #expect(SubscriptionUsageParser.computeSubscriptionStatus(windows: [lowWindow], lowThresholdPercent: nil) == .ok)
+        let depletedWindow = QuotaWindow(id: "session", label: "Session", usedPercent: 100)
+        #expect(SubscriptionUsageParser.computeSubscriptionStatus(windows: [depletedWindow], lowThresholdPercent: nil) == .depleted)
+
+        // 2. parseFlexibleDate rejects 0 / negative sentinel timestamps
+        #expect(SubscriptionUsageParser.parseFlexibleDate(0) == nil)
+        #expect(SubscriptionUsageParser.parseFlexibleDate(-100) == nil)
+        #expect(SubscriptionUsageParser.parseFlexibleDate("0") == nil)
+
+        // 3. MiniMax remains_time under 100s (45,000 ms) converts to 45s instead of 45,000s
+        let miniMaxAccount = TrackedAccount.subscription(provider: .minimax, authMode: .manualToken)
+        let miniMaxJSON = """
+        {
+          "model_remains": [
+            {
+              "current_interval_used_percent": 30,
+              "remains_time": 45000
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+        let parsedMiniMax = SubscriptionUsageParser.parseMiniMaxUsage(data: miniMaxJSON, account: miniMaxAccount, now: now)
+        let delta = parsedMiniMax.quotaWindows?.first?.resetsAt?.timeIntervalSince(now) ?? -1
+        #expect(abs(delta - 45.0) < 0.01)
+
+        // 4. Default quota window IDs match parsed IDs for Gemini and Grok
+        #expect(SubscriptionProvider.gemini.defaultQuotaWindowSpecs.map(\.id) == ["pro", "flash", "flash-lite"])
+        #expect(SubscriptionProvider.grok.defaultQuotaWindowSpecs.map(\.id) == ["weekly"])
+    }
 }

@@ -157,7 +157,7 @@ struct AccountDetailPanel: View {
                         .font(.system(size: 20, weight: .semibold))
                         .lineLimit(1)
 
-                    if let plan = snapshot?.planName, !plan.isEmpty {
+                    if store.preferences.showPlanBadge, let plan = snapshot?.planName, !plan.isEmpty {
                         Text(plan)
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(.secondary)
@@ -171,15 +171,6 @@ struct AccountDetailPanel: View {
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
                             .background(Capsule().fill(Color.primary.opacity(0.07)))
-                    }
-
-                    if account.isPinnedToMenuBar {
-                        Label("Pinned", systemImage: "pin.fill")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.primary.opacity(0.05)))
                     }
 
                     if !account.isEnabled {
@@ -201,9 +192,10 @@ struct AccountDetailPanel: View {
                     Text("·")
                         .foregroundStyle(.tertiary)
 
+                    let showEmail = store.preferences.showAccountEmail && (account.accountEmail?.isEmpty == false)
                     Text(
                         account.isSubscription
-                            ? (account.accountEmail?.isEmpty == false
+                            ? (showEmail
                                 ? account.accountEmail!
                                 : (account.subscriptionProvider?.authModeLabel(for: account.subscriptionAuthMode ?? .oauth)
                                     ?? account.subscriptionAuthMode?.label
@@ -215,12 +207,26 @@ struct AccountDetailPanel: View {
                     .lineLimit(1)
 
                     if account.isSubscription,
-                       let auth = account.subscriptionProvider?.authModeLabel(for: account.subscriptionAuthMode ?? .oauth),
-                       account.accountEmail?.isEmpty == false {
+                       showEmail,
+                       let auth = account.subscriptionProvider?.authModeLabel(for: account.subscriptionAuthMode ?? .oauth) {
                         Text("· \(auth)")
                             .font(.caption)
                             .foregroundStyle(.tertiary)
                             .lineLimit(1)
+                    }
+
+                    if account.isPinnedToMenuBar {
+                        HStack(spacing: 3) {
+                            Text("·")
+                                .foregroundStyle(.tertiary)
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 8.5))
+                                .foregroundStyle(.secondary)
+                            Text("Pinned")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .fixedSize()
                     }
                 }
             }
@@ -246,12 +252,14 @@ struct AccountDetailPanel: View {
                     Label(account.isSubscription ? "Edit Auth…" : "Edit…", systemImage: "slider.horizontal.3")
                 }
                 .buttonStyle(.bordered)
+                .fixedSize()
 
                 if let docsURL {
                     Link(destination: docsURL) {
                         Label(docsLabel, systemImage: "arrow.up.right")
                     }
                     .buttonStyle(.bordered)
+                    .fixedSize()
                 }
 
                 Menu {
@@ -315,7 +323,7 @@ struct AccountDetailPanel: View {
         let windows = account.visibleQuotaWindows(from: snapshot?.quotaWindows)
         let metricStyle = store.preferences.quotaMetricStyle
         let tightest = windows.min(by: { $0.remainingPercent < $1.remainingPercent })
-        let lowThreshold = account.lowBalanceThreshold ?? 15.0
+        let lowThreshold = account.lowBalanceThreshold
         let soonest = windows
             .compactMap { w -> (QuotaWindow, Date)? in
                 guard let d = w.resetsAt, d > Date() else { return nil }
@@ -327,6 +335,7 @@ struct AccountDetailPanel: View {
             // KPI 1: Tightest Quota
             kpiCard(title: "Tightest Quota") {
                 if let tightest {
+                    let isLow = lowThreshold.map { tightest.remainingPercent <= $0 } ?? false
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         Text(BalanceFormatter.formatPercent(tightest.displayedPercent(style: metricStyle)))
                             .font(.system(size: 24, weight: .semibold))
@@ -334,7 +343,7 @@ struct AccountDetailPanel: View {
                             .foregroundStyle(
                                 tightest.remainingPercent <= 0.5
                                     ? CreditBarTheme.danger
-                                    : (tightest.remainingPercent <= lowThreshold ? CreditBarTheme.warning : .primary)
+                                    : (isLow ? CreditBarTheme.warning : .primary)
                             )
                         Text(metricStyle.shortSuffix)
                             .font(.caption)
@@ -399,11 +408,14 @@ struct AccountDetailPanel: View {
                         .font(.system(size: 22, weight: .semibold))
                         .foregroundStyle(pace == .fastPace ? CreditBarTheme.warning : .primary)
                     if let elapsed = tightest.elapsedFraction() {
-                        Text("\(Int((elapsed * 100).rounded()))% of \(tightest.displayTitle) elapsed")
+                        let usedPct = BalanceFormatter.formatPercent(tightest.usedPercent)
+                        let timePct = "\(Int((elapsed * 100).rounded()))%"
+                        Text("\(usedPct) used · \(timePct) time passed")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                             .lineLimit(1)
+                            .help("\(usedPct) of your \(tightest.displayTitle) quota is used with \(timePct) of the cycle time elapsed.")
                     }
                 } else {
                     Text("\(windows.count)")
@@ -421,7 +433,7 @@ struct AccountDetailPanel: View {
 
     private var subscriptionQuotasCard: some View {
         let metricStyle = store.preferences.quotaMetricStyle
-        let lowThreshold = account.lowBalanceThreshold ?? 15.0
+        let lowThreshold = account.lowBalanceThreshold
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -439,6 +451,7 @@ struct AccountDetailPanel: View {
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                     }
+                    .help("Vertical marker shows expected quota level based on how much of the reset window has elapsed.")
                 }
             }
 
@@ -465,7 +478,8 @@ struct AccountDetailPanel: View {
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 1.5)
                                         .background(Capsule().fill(Color.primary.opacity(0.06)))
-                                } else if let pace {
+                                } else if let pace, !(window.usedPercent < 0.5 && (window.elapsedFraction() ?? 0) < 0.10) {
+                                    let elapsedPct = Int(((window.elapsedFraction() ?? 0) * 100).rounded())
                                     Text(pace.label)
                                         .font(.system(size: 9.5, weight: .medium))
                                         .foregroundStyle(pace == .fastPace ? CreditBarTheme.warning : .secondary)
@@ -478,17 +492,19 @@ struct AccountDetailPanel: View {
                                                     : Color.primary.opacity(0.06)
                                             )
                                         )
+                                        .help("\(BalanceFormatter.formatPercent(window.usedPercent)) quota used · \(elapsedPct)% of cycle time passed")
                                 }
 
                                 Spacer()
 
+                                let isLow = lowThreshold.map { window.remainingPercent <= $0 } ?? false
                                 Text("\(primaryPct) \(metricStyle.shortSuffix)")
                                     .font(.body.weight(.semibold))
                                     .monospacedDigit()
                                     .foregroundStyle(
                                         window.remainingPercent <= 0.5
                                             ? CreditBarTheme.danger
-                                            : (window.remainingPercent <= lowThreshold ? CreditBarTheme.warning : .primary)
+                                            : (isLow ? CreditBarTheme.warning : .primary)
                                     )
                             }
 
@@ -505,6 +521,7 @@ struct AccountDetailPanel: View {
                                 height: 7,
                                 opacity: isHidden ? 0.45 : 1.0
                             )
+                            .help(paceTooltip(for: window, metricStyle: metricStyle))
 
                             HStack(spacing: 6) {
                                 Text(secondaryPct)
@@ -517,14 +534,14 @@ struct AccountDetailPanel: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 8)
-                                if let reset = BalanceFormatter.compactResetCountdown(until: window.resetsAt) {
+                                if let resetLabel = BalanceFormatter.resetCountdown(until: window.resetsAt) {
                                     if let exact = BalanceFormatter.exactResetTime(window.resetsAt) {
-                                        Text("Resets in \(reset) · \(exact)")
+                                        Text("\(resetLabel) · \(exact)")
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                             .monospacedDigit()
                                     } else {
-                                        Text("Resets in \(reset)")
+                                        Text(resetLabel)
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                             .monospacedDigit()
@@ -651,12 +668,26 @@ struct AccountDetailPanel: View {
             }
 
             // KPI 3: Est. Runway OR Monthly Budget
-            kpiCard(title: account.isSpendOnlyTracker ? "Monthly Budget" : "Estimated Runway") {
+            kpiCard(
+                title: account.isSpendOnlyTracker ? "Monthly Budget" : "Estimated Runway",
+                trailing: {
+                    if account.isSpendOnlyTracker {
+                        AccentLinkButton("Set…") {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                showAlertsDrawer = true
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                                focusedField = .refBudget
+                            }
+                        }
+                    }
+                }
+            ) {
                 if account.isSpendOnlyTracker {
                     Text("Not set")
                         .font(.system(size: 22, weight: .medium))
                         .foregroundStyle(.secondary)
-                    Text("Set Ref. budget below to track cap")
+                    Text("Add a monthly cap to track remaining")
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
@@ -888,7 +919,16 @@ struct AccountDetailPanel: View {
                     }
                 }
                 .chartYAxis {
-                    AxisMarks(position: .leading, values: .automatic(desiredCount: 4))
+                    AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
+                        AxisGridLine()
+                        AxisValueLabel {
+                            if let amount = value.as(Double.self) {
+                                Text(BalanceFormatter.format(amount, currency: currency, compact: true))
+                                    .font(.caption2)
+                                    .monospacedDigit()
+                            }
+                        }
+                    }
                 }
                 .chartOverlay { proxy in
                     GeometryReader { geo in
@@ -962,7 +1002,7 @@ struct AccountDetailPanel: View {
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(CreditBarTheme.healthy)
                     }
-                    TextField("15", text: $lowAlertDraft)
+                    TextField("Off", text: $lowAlertDraft)
                         .textFieldStyle(.roundedBorder)
                         .font(.caption.monospacedDigit())
                         .multilineTextAlignment(.trailing)
@@ -1078,7 +1118,7 @@ struct AccountDetailPanel: View {
                 }
 
                 HStack(spacing: 10) {
-                    Text("Ref. budget")
+                    Text(account.isAdminCostTracker ? "Monthly budget" : "Ref. budget")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -1239,6 +1279,20 @@ struct AccountDetailPanel: View {
         )
     }
 
+    private func paceTooltip(for window: QuotaWindow, metricStyle: QuotaMetricStyle) -> String {
+        let usedPct = BalanceFormatter.formatPercent(window.usedPercent)
+        let leftPct = BalanceFormatter.formatPercent(window.remainingPercent)
+        guard let elapsed = window.elapsedFraction() else {
+            return "\(window.displayTitle): \(leftPct) left (\(usedPct) used)"
+        }
+        let timeElapsedPct = Int((elapsed * 100).rounded())
+        let expectedLeftPct = max(0, 100 - timeElapsedPct)
+        if metricStyle == .used {
+            return "\(usedPct) used · \(timeElapsedPct)% of cycle time passed (marker shows expected usage at current time)"
+        }
+        return "\(leftPct) left (\(usedPct) used) · \(timeElapsedPct)% of cycle time passed (marker shows \(expectedLeftPct)% expected remaining)"
+    }
+
     private func detailRow(_ label: String, _ value: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Text(label)
@@ -1257,7 +1311,7 @@ struct AccountDetailPanel: View {
 
     private func syncInlineDrafts() {
         if account.isSubscription {
-            lowAlertDraft = account.lowBalanceThreshold.map { String(Int($0.rounded())) } ?? "15"
+            lowAlertDraft = account.lowBalanceThreshold.map { String(Int($0.rounded())) } ?? ""
             refBudgetDraft = ""
         } else {
             lowAlertDraft = account.lowBalanceThreshold.map { String(format: "%.2f", $0) } ?? ""
@@ -1285,30 +1339,42 @@ struct AccountDetailPanel: View {
     }
 
     private func commitSubscriptionThreshold() {
-        let trimmed = lowAlertDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsed = trimmed.isEmpty ? nil : min(max(Double(trimmed) ?? 15, 1), 99)
-        guard parsed != account.lowBalanceThreshold else { return }
-        store.updateQuickThresholds(accountID: account.id, lowBalanceThreshold: parsed)
+        let parsed = BalanceFormatter.parseThresholdInput(lowAlertDraft)
+        guard parsed.valid else {
+            syncInlineDrafts()
+            return
+        }
+        let normalized = parsed.value.map { min(max($0.rounded(), 1), 99) }
+        guard normalized != account.lowBalanceThreshold else {
+            syncInlineDrafts()
+            return
+        }
+        store.updateQuickThresholds(accountID: account.id, lowBalanceThreshold: normalized)
+        syncInlineDrafts()
         flashSavedPulse()
     }
 
     private func commitAPIThresholds() {
-        let lowTrimmed = lowAlertDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let refTrimmed = refBudgetDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lowVal = lowTrimmed.isEmpty ? nil : Double(lowTrimmed)
+        let lowParsed = BalanceFormatter.parseThresholdInput(lowAlertDraft)
+        let refParsed = BalanceFormatter.parseThresholdInput(refBudgetDraft)
+        let lowVal = lowParsed.valid ? lowParsed.value : account.lowBalanceThreshold
         let refVal: Double?
-        if let parsed = Double(refTrimmed), parsed > 0 {
-            refVal = parsed
+        if refParsed.valid {
+            refVal = refParsed.value.flatMap { $0 > 0 ? $0 : nil }
         } else {
-            refVal = nil
+            refVal = account.referenceBudget
         }
-        guard lowVal != account.lowBalanceThreshold || refVal != account.referenceBudget else { return }
+        guard lowVal != account.lowBalanceThreshold || refVal != account.referenceBudget else {
+            syncInlineDrafts()
+            return
+        }
         store.updateQuickThresholds(
             accountID: account.id,
             lowBalanceThreshold: lowVal,
             referenceBudget: refVal,
             updateReferenceBudget: true
         )
+        syncInlineDrafts()
         flashSavedPulse()
     }
 

@@ -162,10 +162,23 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
             let directRemainingMatch = JSONPathExtractor.extractFirstDouble(from: jsonObject, paths: account.remainingPaths)
             let currencyMatch = JSONPathExtractor.extractFirstString(from: jsonObject, paths: account.currencyPaths)
 
-            let resolvedCurrency = (currencyMatch?.value ?? account.defaultCurrency).uppercased()
-
+            var resolvedCurrency = (currencyMatch?.value ?? account.defaultCurrency).uppercased()
             var resolvedRemaining: Double? = directRemainingMatch?.value
             var matchedPath: String? = directRemainingMatch?.path
+
+            // DeepSeek returns a `balance_infos` array that may contain both CNY and USD wallets
+            // in arbitrary order. Match the user's selected currency (falling back to any positive entry)
+            // unless the user explicitly customized the JSONPath away from `balance_infos[0]`.
+            if account.presetID == "deepseek",
+               account.remainingPaths.first?.hasPrefix("balance_infos[0]") ?? true,
+               let smartMatch = Self.resolveDeepSeekBalanceInfo(
+                   from: jsonObject,
+                   preferredCurrency: account.defaultCurrency
+               ) {
+                resolvedRemaining = smartMatch.remaining
+                resolvedCurrency = smartMatch.currency
+                matchedPath = smartMatch.path
+            }
 
             // Compute remaining = total - used when no direct remaining field matched
             if resolvedRemaining == nil, let total = totalMatch?.value, let used = usedMatch?.value {
@@ -236,6 +249,39 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
             )
             return ConnectionTestResult(snapshot: snap, prettyJSON: "", discoveredNumericFields: [])
         }
+    }
+
+    // MARK: - DeepSeek Multi-Currency Selection
+
+    /// Selects the most appropriate wallet entry from DeepSeek's `balance_infos` array:
+    /// 1. Matches `preferredCurrency` (case-insensitive) when present.
+    /// 2. Otherwise prefers the first positive-balance wallet (e.g. a CNY-only account when default is USD).
+    /// 3. Falls back to `balance_infos[0]`.
+    public static func resolveDeepSeekBalanceInfo(
+        from jsonObject: Any,
+        preferredCurrency: String
+    ) -> (remaining: Double, currency: String, path: String)? {
+        guard let root = jsonObject as? [String: Any],
+              let infos = root["balance_infos"] as? [[String: Any]],
+              !infos.isEmpty else {
+            return nil
+        }
+
+        let target = preferredCurrency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        var parsed: [(index: Int, remaining: Double, currency: String)] = []
+        for (idx, item) in infos.enumerated() {
+            guard let balance = parseNumericAmount(item["total_balance"]), balance.isFinite else { continue }
+            let currency = (item["currency"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .uppercased()
+            parsed.append((idx, balance, (currency?.isEmpty == false ? currency! : target)))
+        }
+        guard !parsed.isEmpty else { return nil }
+
+        let chosen = parsed.first(where: { $0.currency == target })
+            ?? parsed.first(where: { $0.remaining > 0.0001 })
+            ?? parsed[0]
+        return (chosen.remaining, chosen.currency, "balance_infos[\(chosen.index)].total_balance")
     }
 
     // MARK: - Official Organization Admin Cost APIs (OpenAI & Anthropic)

@@ -92,4 +92,25 @@ struct JSONPathExtractorTests {
         #expect(!paths.contains("ok"))
         #expect(!paths.contains("meta.note"))
     }
+
+    @Test("Rejects non-finite numeric strings like NaN and Infinity")
+    func rejectsNonFiniteStrings() throws {
+        let json = """
+        {
+          "a": "NaN",
+          "b": "Infinity",
+          "c": "-Infinity",
+          "valid": "12.50"
+        }
+        """.data(using: .utf8)!
+        let obj = try JSONSerialization.jsonObject(with: json)
+
+        #expect(JSONPathExtractor.extractDouble(from: obj, path: "a") == nil)
+        #expect(JSONPathExtractor.extractDouble(from: obj, path: "b") == nil)
+        #expect(JSONPathExtractor.extractDouble(from: obj, path: "c") == nil)
+        #expect(JSONPathExtractor.extractDouble(from: obj, path: "valid") == 12.50)
+
+        let discovered = JSONPathExtractor.discoverNumericFields(in: obj)
+        #expect(discovered.map(\.path) == ["valid"])
+    }
 }
