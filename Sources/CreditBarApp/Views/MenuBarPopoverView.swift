@@ -7,6 +7,12 @@ struct MenuBarPopoverView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
     @State private var listContentHeight: CGFloat = 0
+    @State private var detailAccountID: UUID? = nil
+
+    private var selectedDetailAccount: TrackedAccount? {
+        guard let detailAccountID else { return nil }
+        return store.accounts.first(where: { $0.id == detailAccountID })
+    }
 
     private var maxListHeight: CGFloat {
         let visibleHeight = NSScreen.main?.visibleFrame.height ?? 840
@@ -29,39 +35,65 @@ struct MenuBarPopoverView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            #if CREDITBAR_DEMO
-            if store.isDemoMode {
-                DemoModeBanner(compact: true)
-            }
-            #endif
-            if store.isAddProviderWindowOpen {
-                ActiveEditorResumeBanner(
-                    title: store.activeAddProviderBannerTitle,
-                    subtitle: store.activeAddProviderBannerSubtitle,
-                    isSigningIn: store.isAddProviderSigningIn,
-                    onResume: {
-                        WindowLauncher.focusAddProviderIfOpen()
-                        dismiss()
+            if let detailAccount = selectedDetailAccount {
+                MenuBarAccountDetailView(
+                    account: detailAccount,
+                    maxScrollHeight: maxListHeight,
+                    onBack: {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            detailAccountID = nil
+                        }
+                    },
+                    onEdit: {
+                        openEditProvider(detailAccount)
+                    },
+                    onOpenDashboard: {
+                        store.selectedAccountID = detailAccount.id
+                        store.showInspector = true
+                        openDashboard()
                     }
                 )
+                .id(detailAccount.id)
+                .transition(.opacity)
+            } else {
+                #if CREDITBAR_DEMO
+                if store.isDemoMode {
+                    DemoModeBanner(compact: true)
+                }
+                #endif
+                if store.isAddProviderWindowOpen {
+                    ActiveEditorResumeBanner(
+                        title: store.activeAddProviderBannerTitle,
+                        subtitle: store.activeAddProviderBannerSubtitle,
+                        isSigningIn: store.isAddProviderSigningIn,
+                        onResume: {
+                            WindowLauncher.focusAddProviderIfOpen()
+                            dismiss()
+                        }
+                    )
+                }
+                if store.needsKeychainUnlock {
+                    KeychainApprovalBanner(
+                        lockedNames: store.keychainLockedAccountNames,
+                        compact: true,
+                        isUnlocking: store.isUnlockingKeychain,
+                        onUnlock: {
+                            WindowLauncher.openDashboard(using: openWindow)
+                            dismiss()
+                            Task { await store.unlockKeychainAndRefresh() }
+                        }
+                    )
+                }
+                accountListSection
+                Divider()
+                footerSection
             }
-            if store.needsKeychainUnlock {
-                KeychainApprovalBanner(
-                    lockedNames: store.keychainLockedAccountNames,
-                    compact: true,
-                    isUnlocking: store.isUnlockingKeychain,
-                    onUnlock: {
-                        WindowLauncher.openDashboard(using: openWindow)
-                        dismiss()
-                        Task { await store.unlockKeychainAndRefresh() }
-                    }
-                )
-            }
-            accountListSection
-            Divider()
-            footerSection
         }
         .frame(width: 354)
+        .animation(.easeInOut(duration: 0.16), value: detailAccountID)
+        .onDisappear {
+            detailAccountID = nil
+        }
     }
 
     @ViewBuilder
@@ -175,7 +207,12 @@ struct MenuBarPopoverView: View {
                                 snapshot: store.snapshots[account.id],
                                 preferences: store.preferences,
                                 isRefreshing: store.refreshingAccountIDs.contains(account.id),
-                                onSelect: {
+                                onInspect: {
+                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                        detailAccountID = account.id
+                                    }
+                                },
+                                onOpenDashboard: {
                                     store.selectedAccountID = account.id
                                     store.showInspector = true
                                     openDashboard()
@@ -215,7 +252,12 @@ struct MenuBarPopoverView: View {
                                 burnRate: store.dailyBurnRate(for: account.id),
                                 daysRemaining: store.estimatedDaysRemaining(for: account.id),
                                 isRefreshing: store.refreshingAccountIDs.contains(account.id),
-                                onSelect: {
+                                onInspect: {
+                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                        detailAccountID = account.id
+                                    }
+                                },
+                                onOpenDashboard: {
                                     store.selectedAccountID = account.id
                                     store.showInspector = true
                                     openDashboard()
@@ -414,7 +456,8 @@ private struct MenuBarSubscriptionRow: View {
     let snapshot: BalanceSnapshot?
     let preferences: AppPreferences
     let isRefreshing: Bool
-    let onSelect: () -> Void
+    let onInspect: () -> Void
+    let onOpenDashboard: () -> Void
     let onRefresh: () -> Void
     let onEdit: () -> Void
     let onTogglePin: () -> Void
@@ -458,7 +501,7 @@ private struct MenuBarSubscriptionRow: View {
     }
 
     var body: some View {
-        Button(action: onSelect) {
+        Button(action: onInspect) {
             VStack(alignment: .leading, spacing: isCompact ? 5 : 7) {
                 HStack(spacing: 8) {
                     ProviderMarkView(
@@ -515,6 +558,11 @@ private struct MenuBarSubscriptionRow: View {
                                     .truncationMode(.middle)
                                     .layoutPriority(-1)
                             }
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                                .opacity(isHovered ? 0.9 : 0.0)
+                                .frame(width: 8)
                         }
                     }
                 }
@@ -611,11 +659,12 @@ private struct MenuBarSubscriptionRow: View {
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .contextMenu {
+            Button("Quick Controls", action: onInspect)
             Button("Refresh now", action: onRefresh)
-            Button("Edit…", action: onEdit)
+            Button("Edit Auth…", action: onEdit)
             Button(account.isPinnedToMenuBar ? "Unpin from Menu Bar" : "Pin to Menu Bar", action: onTogglePin)
             Divider()
-            Button("Open in Dashboard", action: onSelect)
+            Button("Open in Dashboard", action: onOpenDashboard)
             Divider()
             Button("Hide from Menu Bar", action: onHide)
         }
@@ -631,7 +680,8 @@ private struct MenuBarAPIRow: View {
     let burnRate: Double?
     let daysRemaining: Int?
     let isRefreshing: Bool
-    let onSelect: () -> Void
+    let onInspect: () -> Void
+    let onOpenDashboard: () -> Void
     let onRefresh: () -> Void
     let onEdit: () -> Void
     let onTogglePin: () -> Void
@@ -675,7 +725,7 @@ private struct MenuBarAPIRow: View {
     }
 
     var body: some View {
-        Button(action: onSelect) {
+        Button(action: onInspect) {
             VStack(spacing: isCompact ? 4 : 6) {
                 HStack(spacing: 10) {
                     ProviderMarkView(
@@ -735,6 +785,11 @@ private struct MenuBarAPIRow: View {
                                     .monospacedDigit()
                             }
                         }
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                            .opacity(isHovered ? 0.9 : 0.0)
+                            .frame(width: 8)
                     }
                 }
 
@@ -762,11 +817,12 @@ private struct MenuBarAPIRow: View {
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .contextMenu {
+            Button("Quick Controls", action: onInspect)
             Button("Refresh now", action: onRefresh)
-            Button("Edit…", action: onEdit)
+            Button("Edit Key / Endpoint…", action: onEdit)
             Button(account.isPinnedToMenuBar ? "Unpin from Menu Bar" : "Pin to Menu Bar", action: onTogglePin)
             Divider()
-            Button("Open in Dashboard", action: onSelect)
+            Button("Open in Dashboard", action: onOpenDashboard)
             Divider()
             Button("Hide from Menu Bar", action: onHide)
         }
@@ -785,5 +841,839 @@ private struct PopoverContentHeightKey: PreferenceKey {
 
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
+    }
+}
+
+private struct PopoverDetailHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+// MARK: - Control Center-Style In-Place Provider Drill-Down
+
+private struct MenuBarAccountDetailView: View {
+    @Environment(CreditBarStore.self) private var store
+    let account: TrackedAccount
+    let maxScrollHeight: CGFloat
+    let onBack: () -> Void
+    let onEdit: () -> Void
+    let onOpenDashboard: () -> Void
+
+    private enum InlineField: Hashable {
+        case lowAlert
+        case refBudget
+    }
+
+    private struct WindowControlOption: Identifiable {
+        let id: String
+        let title: String
+    }
+
+    @State private var detailContentHeight: CGFloat = 0
+    @State private var copiedValue = false
+    @State private var lowAlertDraft: String = ""
+    @State private var refBudgetDraft: String = ""
+    @State private var savedPulse = false
+    @FocusState private var focusedField: InlineField?
+
+    private var snapshot: BalanceSnapshot? { store.snapshots[account.id] }
+    private var isRefreshing: Bool { store.refreshingAccountIDs.contains(account.id) }
+    private var burnRate: Double? { store.dailyBurnRate(for: account.id) }
+    private var runwayDays: Int? { store.estimatedDaysRemaining(for: account.id) }
+    private var currency: String { snapshot?.currency ?? account.defaultCurrency }
+    private var preset: ProviderPreset? { store.allPresets.first { $0.id == account.presetID } }
+
+    private var docsURL: URL? {
+        let raw = account.isSubscription ? account.subscriptionProvider?.docsURL : preset?.docsURL
+        guard let raw, let url = URL(string: raw) else { return nil }
+        return url
+    }
+
+    private var docsLabel: String {
+        if account.isSubscription {
+            return "Usage"
+        }
+        return account.isAdminCostTracker ? "Admin Keys" : "Top up"
+    }
+
+    private var resolvedDetailScrollHeight: CGFloat {
+        guard detailContentHeight > 0 else {
+            return min(340, maxScrollHeight)
+        }
+        return min(detailContentHeight, maxScrollHeight)
+    }
+
+    private var windowOptions: [WindowControlOption] {
+        if let live = snapshot?.quotaWindows, !live.isEmpty {
+            return live.map { WindowControlOption(id: $0.id, title: $0.displayTitle) }
+        }
+        if let provider = account.subscriptionProvider {
+            return provider.defaultQuotaWindowSpecs.map { WindowControlOption(id: $0.id, title: $0.title) }
+        }
+        return [
+            WindowControlOption(id: "session", title: "5h Session"),
+            WindowControlOption(id: "weekly", title: "Weekly")
+        ]
+    }
+
+    private var activeWindowIDs: Set<String> {
+        let hidden = Set(account.hiddenQuotaWindowIDs)
+        let visible = windowOptions.filter { !hidden.contains($0.id) }
+        if visible.isEmpty, let first = windowOptions.first {
+            return [first.id]
+        }
+        return Set(visible.map(\.id))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            detailHeader
+            Divider()
+
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if account.isSubscription {
+                        subscriptionMetricsCard
+                    } else {
+                        apiMetricsCard
+                    }
+
+                    quickControlsCard
+                }
+                .padding(10)
+                .suppressAppKitScrollBars()
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: PopoverDetailHeightKey.self, value: proxy.size.height)
+                    }
+                )
+            }
+            .cleanScrollIndicators()
+            .frame(height: resolvedDetailScrollHeight)
+            .onPreferenceChange(PopoverDetailHeightKey.self) { height in
+                if abs(detailContentHeight - height) > 0.5 {
+                    detailContentHeight = height
+                }
+            }
+
+            Divider()
+            detailFooter
+        }
+        .onAppear(perform: syncDrafts)
+        .onDisappear {
+            commitActiveDraftIfNeeded()
+        }
+        .onChange(of: focusedField) { oldValue, newValue in
+            if oldValue != nil && oldValue != newValue {
+                commitActiveDraftIfNeeded()
+            }
+        }
+        .onChange(of: account.lowBalanceThreshold) { _, _ in syncDrafts() }
+        .onChange(of: account.referenceBudget) { _, _ in syncDrafts() }
+    }
+
+    // MARK: - Header
+
+    private var detailHeader: some View {
+        HStack(spacing: 8) {
+            FooterActionButton(help: "Back to providers (⌘[)") {
+                commitActiveDraftIfNeeded()
+                onBack()
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("Back")
+                        .font(.caption.weight(.medium))
+                }
+            }
+            .keyboardShortcut("[", modifiers: .command)
+
+            Divider()
+                .frame(height: 14)
+                .opacity(0.6)
+
+            ProviderMarkView(
+                account: account,
+                size: 15,
+                inset: 0.04,
+                tint: account.isEnabled ? CreditBarTheme.iconInk : .secondary
+            )
+            .frame(width: 18, height: 18)
+
+            HStack(spacing: 5) {
+                Text(account.displayName)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                if store.preferences.showPlanBadge, let plan = snapshot?.planName, !plan.isEmpty {
+                    Text(plan)
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            FooterActionButton(isBusy: isRefreshing, help: "Refresh \(account.displayName)") {
+                Task { await store.refreshAccount(id: account.id) }
+            } label: {
+                RefreshActionIcon(isRefreshing: isRefreshing, font: .caption, frameSize: 14)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+    }
+
+    // MARK: - Live Subscription Metrics Card
+
+    private var subscriptionMetricsCard: some View {
+        let metricStyle = store.preferences.quotaMetricStyle
+        let lowThreshold = account.lowBalanceThreshold ?? 15.0
+
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                StatusDot(status: snapshot?.status, size: 6.5)
+                Text(CreditBarTheme.statusLabel(for: snapshot?.status, isSubscription: true))
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+                if let email = account.accountEmail, !email.isEmpty {
+                    Text("·")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                    Text(email)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 4)
+                Text(BalanceFormatter.relativeTime(from: snapshot?.fetchedAt))
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
+            }
+
+            if let windows = snapshot?.quotaWindows, !windows.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(windows) { window in
+                        let isHidden = account.hiddenQuotaWindowIDs.contains(window.id)
+                        let pctText = BalanceFormatter.formatPercent(window.displayedPercent(style: metricStyle))
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                Text(window.displayTitle)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(isHidden ? .secondary : .primary)
+                                if isHidden {
+                                    Text("Hidden")
+                                        .font(.system(size: 8.5, weight: .medium))
+                                        .foregroundStyle(.tertiary)
+                                        .padding(.horizontal, 4.5)
+                                        .padding(.vertical, 1)
+                                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                                }
+                                Spacer(minLength: 4)
+                                Text("\(pctText) \(metricStyle.shortSuffix)")
+                                    .font(.caption.weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(
+                                        window.remainingPercent <= 0.5
+                                            ? CreditBarTheme.danger
+                                            : (window.remainingPercent <= lowThreshold ? CreditBarTheme.warning : .primary)
+                                    )
+                            }
+
+                            if store.preferences.showProgressBars {
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(Color.primary.opacity(0.08))
+                                        Capsule()
+                                            .fill(CreditBarTheme.quotaGaugeColor(
+                                                remainingPercent: window.remainingPercent,
+                                                lowThreshold: lowThreshold,
+                                                style: store.preferences.gaugeColorStyle
+                                            ))
+                                            .opacity(isHidden ? 0.45 : 1.0)
+                                            .frame(width: max(3, geo.size.width * window.displayedFraction(style: metricStyle)))
+                                    }
+                                }
+                                .frame(height: 4)
+                            }
+
+                            HStack(spacing: 4) {
+                                let oppositeText = metricStyle == .used
+                                    ? "\(BalanceFormatter.formatPercent(window.remainingPercent)) left"
+                                    : "\(BalanceFormatter.formatPercent(window.usedPercent)) used"
+                                Text(oppositeText)
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                                if let detail = window.detailText, !detail.isEmpty {
+                                    Text("· \(detail)")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                                if let short = BalanceFormatter.compactResetCountdown(until: window.resetsAt) {
+                                    if let exact = BalanceFormatter.exactResetTime(window.resetsAt) {
+                                        Text("\(short) · \(exact)")
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(.secondary)
+                                            .monospacedDigit()
+                                    } else {
+                                        Text("Resets \(short)")
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(.secondary)
+                                            .monospacedDigit()
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if let extra = snapshot?.extraSpendText, !extra.isEmpty {
+                        Divider().opacity(0.5)
+                        HStack {
+                            Text("Additional usage")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text(extra)
+                                .font(.caption2.weight(.medium))
+                                .monospacedDigit()
+                        }
+                    }
+                }
+            } else if snapshot?.isError == true {
+                detailErrorBox(
+                    message: snapshot?.errorMessage ?? "Authentication error",
+                    actionTitle: snapshot?.status == .networkError ? "Retry" : "Sign in again",
+                    action: {
+                        if snapshot?.status == .networkError {
+                            Task { await store.refreshAccount(id: account.id) }
+                        } else {
+                            onEdit()
+                        }
+                    }
+                )
+            } else {
+                Text("Waiting for first sync…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(11)
+        .hairlineSurface(cornerRadius: 8)
+    }
+
+    // MARK: - Live API Credit / Admin Cost Metrics Card
+
+    private var apiMetricsCard: some View {
+        let formatted = BalanceFormatter.format(snapshot?.remaining, currency: currency)
+        let ceiling = snapshot?.ceiling(referenceBudget: account.referenceBudget) ?? .none
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                StatusDot(status: snapshot?.status, size: 6.5)
+                Text(
+                    account.isSpendOnlyTracker
+                        ? "Month-to-Date Spend"
+                        : (account.isAdminCostTracker ? "Est. Remaining (Monthly)" : "Remaining Balance")
+                )
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                if snapshot?.remaining != nil {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString("\(formatted) \(currency)", forType: .string)
+                        copiedValue = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
+                            copiedValue = false
+                        }
+                    } label: {
+                        Image(systemName: copiedValue ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(copiedValue ? CreditBarTheme.healthy : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(copiedValue ? "Copied" : (account.isSpendOnlyTracker ? "Copy MTD spend" : "Copy balance"))
+                }
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(formatted)
+                    .font(.system(size: 22, weight: .semibold))
+                    .monospacedDigit()
+                Text(currency)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(BalanceFormatter.relativeTime(from: snapshot?.fetchedAt))
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
+            }
+
+            switch ceiling {
+            case .apiTotal(let total):
+                if let fraction = snapshot?.remainingFraction(referenceBudget: nil) {
+                    VStack(alignment: .leading, spacing: 3.5) {
+                        if store.preferences.showProgressBars {
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Color.primary.opacity(0.08))
+                                    Capsule()
+                                        .fill(CreditBarTheme.gaugeColor(for: snapshot?.status, style: store.preferences.gaugeColorStyle))
+                                        .frame(width: max(3, geo.size.width * fraction))
+                                }
+                            }
+                            .frame(height: 4)
+                        }
+                        HStack {
+                            if let used = snapshot?.used {
+                                Text("Used \(BalanceFormatter.format(used, currency: currency))")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            Spacer()
+                            Text(
+                                account.isAdminCostTracker
+                                    ? "Budget \(BalanceFormatter.format(total, currency: currency))"
+                                    : "Limit \(BalanceFormatter.format(total, currency: currency))"
+                            )
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                        }
+                    }
+                }
+            case .referenceBudget(let ref):
+                if let fraction = snapshot?.remainingFraction(referenceBudget: ref) {
+                    VStack(alignment: .leading, spacing: 3.5) {
+                        if store.preferences.showProgressBars {
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Color.primary.opacity(0.08))
+                                    Capsule()
+                                        .fill(CreditBarTheme.gaugeColor(for: snapshot?.status, style: store.preferences.gaugeColorStyle))
+                                        .frame(width: max(3, geo.size.width * fraction))
+                                }
+                            }
+                            .frame(height: 4)
+                        }
+                        HStack {
+                            Text("\(Int((fraction * 100).rounded()))% of reference")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                            Spacer()
+                            Text("Ref. \(BalanceFormatter.format(ref, currency: currency))")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                    }
+                }
+            case .none:
+                Text(
+                    account.isAdminCostTracker
+                        ? "Admin cost tracker · set Ref. budget below to track remaining"
+                        : "Prepaid wallet · \(account.hostDisplay)"
+                )
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
+
+            if let error = snapshot?.errorMessage, snapshot?.isError == true {
+                let isNet = snapshot?.status == .networkError
+                detailErrorBox(
+                    message: error,
+                    actionTitle: isNet ? "Retry" : (snapshot?.status == .parseError ? "Fix mapping" : "Update key"),
+                    action: {
+                        if isNet {
+                            Task { await store.refreshAccount(id: account.id) }
+                        } else {
+                            onEdit()
+                        }
+                    }
+                )
+            }
+
+            Divider().opacity(0.5)
+
+            HStack {
+                if account.isSpendOnlyTracker {
+                    let utcDay: Int = {
+                        var cal = Calendar(identifier: .gregorian)
+                        cal.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+                        return max(cal.component(.day, from: snapshot?.fetchedAt ?? Date()), 1)
+                    }()
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Avg. daily (MTD)")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                        if let spend = snapshot?.used ?? snapshot?.remaining {
+                            Text("\(BalanceFormatter.format(spend / Double(utcDay), currency: currency))/day")
+                                .font(.caption.weight(.medium))
+                                .monospacedDigit()
+                        } else {
+                            Text("—")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text("Monthly budget")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                        Text("Not set")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("7-day pace")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                        if let rate = burnRate {
+                            Text("\(BalanceFormatter.format(rate, currency: currency))/day")
+                                .font(.caption.weight(.medium))
+                                .monospacedDigit()
+                        } else {
+                            Text("Collecting data")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text("Est. runway")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                        if let days = runwayDays {
+                            Text("~\(days) days")
+                                .font(.caption.weight(.medium))
+                                .monospacedDigit()
+                        } else {
+                            Text("—")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(11)
+        .hairlineSurface(cornerRadius: 8)
+    }
+
+    // MARK: - Inline Quick Controls Card
+
+    private var quickControlsCard: some View {
+        let showsExtraSpendToggle = account.isSubscription
+            && ((account.subscriptionProvider?.supportsExtraSpend ?? false) || snapshot?.extraSpendText != nil)
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text("Quick Controls")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if savedPulse {
+                    Label("Saved", systemImage: "checkmark")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(CreditBarTheme.healthy)
+                        .transition(.opacity)
+                } else if account.isSubscription && !account.hiddenQuotaWindowIDs.isEmpty {
+                    AccentLinkButton("Show all") {
+                        store.resetQuotaWindowVisibility(accountID: account.id)
+                    }
+                }
+            }
+
+            VStack(spacing: 7) {
+                controlToggleRow(
+                    title: "Pin to Menu Bar",
+                    isOn: Binding(
+                        get: { account.isPinnedToMenuBar },
+                        set: { store.setPinned(accountID: account.id, isPinned: $0) }
+                    )
+                )
+
+                Divider().opacity(0.45)
+
+                controlToggleRow(
+                    title: "Show in Popover & Widgets",
+                    isOn: Binding(
+                        get: { account.isEnabled },
+                        set: { store.setEnabled(accountID: account.id, isEnabled: $0) }
+                    )
+                )
+
+                if account.isSubscription {
+                    if windowOptions.count > 1 {
+                        Divider().opacity(0.45)
+                        ForEach(windowOptions) { option in
+                            let isOn = activeWindowIDs.contains(option.id)
+                            let isLast = isOn && activeWindowIDs.count == 1
+                            controlToggleRow(
+                                title: "Show \(option.title)",
+                                secondaryTitle: true,
+                                isDisabled: isLast,
+                                isOn: Binding(
+                                    get: { isOn },
+                                    set: { newValue in
+                                        guard !(isLast && !newValue) else { return }
+                                        store.setQuotaWindowVisibility(
+                                            accountID: account.id,
+                                            windowID: option.id,
+                                            isVisible: newValue
+                                        )
+                                    }
+                                )
+                            )
+                        }
+                    }
+
+                    if showsExtraSpendToggle {
+                        Divider().opacity(0.45)
+                        controlToggleRow(
+                            title: "Show extra usage spend",
+                            secondaryTitle: true,
+                            isOn: Binding(
+                                get: { account.showExtraSpend },
+                                set: { store.setShowExtraSpend(accountID: account.id, show: $0) }
+                            )
+                        )
+                    }
+
+                    Divider().opacity(0.45)
+
+                    HStack(spacing: 6) {
+                        Text("Low quota alert")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        TextField("15", text: $lowAlertDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.caption.monospacedDigit())
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 50)
+                            .focused($focusedField, equals: .lowAlert)
+                            .onSubmit {
+                                commitSubscriptionThreshold()
+                                focusedField = nil
+                            }
+                        Text("%")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    if !account.isSpendOnlyTracker {
+                        Divider().opacity(0.45)
+                        controlToggleRow(
+                            title: "Show daily burn rate",
+                            secondaryTitle: true,
+                            isOn: Binding(
+                                get: { account.showBurnRate },
+                                set: { store.setShowBurnRate(accountID: account.id, show: $0) }
+                            )
+                        )
+                    }
+
+                    Divider().opacity(0.45)
+
+                    HStack(spacing: 6) {
+                        Text("Low alert")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        TextField("Off", text: $lowAlertDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.caption.monospacedDigit())
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 64)
+                            .focused($focusedField, equals: .lowAlert)
+                            .onSubmit {
+                                commitAPIThresholds()
+                                focusedField = nil
+                            }
+                        Text(currency)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, alignment: .leading)
+                    }
+
+                    HStack(spacing: 6) {
+                        Text("Ref. budget")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        TextField("Optional", text: $refBudgetDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.caption.monospacedDigit())
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 64)
+                            .focused($focusedField, equals: .refBudget)
+                            .onSubmit {
+                                commitAPIThresholds()
+                                focusedField = nil
+                            }
+                        Text(currency)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, alignment: .leading)
+                    }
+                }
+            }
+            .padding(10)
+            .hairlineSurface(cornerRadius: 8)
+        }
+    }
+
+    private func controlToggleRow(
+        title: String,
+        secondaryTitle: Bool = false,
+        isDisabled: Bool = false,
+        isOn: Binding<Bool>
+    ) -> some View {
+        HStack {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(secondaryTitle ? .secondary : .primary)
+            Spacer(minLength: 8)
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .disabled(isDisabled)
+        }
+    }
+
+    private func detailErrorBox(message: String, actionTitle: String, action: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(message)
+                .font(.caption2)
+                .foregroundStyle(CreditBarTheme.danger)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(actionTitle, action: action)
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(CreditBarTheme.danger.opacity(0.09))
+        )
+    }
+
+    // MARK: - Detail Footer
+
+    private var detailFooter: some View {
+        HStack(spacing: 4) {
+            FooterActionButton(help: account.isSubscription ? "Edit sign-in & account settings" : "Edit API key & endpoint") {
+                commitActiveDraftIfNeeded()
+                onEdit()
+            } label: {
+                Label(account.isSubscription ? "Edit Auth…" : "Edit Key…", systemImage: "slider.horizontal.3")
+                    .font(.caption.weight(.medium))
+            }
+
+            FooterActionButton(help: "Inspect \(account.displayName) in full Dashboard") {
+                commitActiveDraftIfNeeded()
+                onOpenDashboard()
+            } label: {
+                Label("Dashboard", systemImage: "macwindow")
+                    .font(.caption.weight(.medium))
+            }
+
+            Spacer(minLength: 4)
+
+            if let docsURL {
+                FooterActionButton(help: "Open \(docsLabel) in browser") {
+                    NSWorkspace.shared.open(docsURL)
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(docsLabel)
+                            .font(.caption)
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+    }
+
+    // MARK: - Inline Threshold Helpers
+
+    private func syncDrafts() {
+        if account.isSubscription {
+            lowAlertDraft = account.lowBalanceThreshold.map { String(Int($0.rounded())) } ?? "15"
+            refBudgetDraft = ""
+        } else {
+            lowAlertDraft = account.lowBalanceThreshold.map { String(format: "%.2f", $0) } ?? ""
+            refBudgetDraft = account.referenceBudget.map { String(format: "%.2f", $0) } ?? ""
+        }
+    }
+
+    private func commitActiveDraftIfNeeded() {
+        if account.isSubscription {
+            commitSubscriptionThreshold()
+        } else {
+            commitAPIThresholds()
+        }
+    }
+
+    private func flashSaved() {
+        withAnimation(.easeInOut(duration: 0.15)) {
+            savedPulse = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                savedPulse = false
+            }
+        }
+    }
+
+    private func commitSubscriptionThreshold() {
+        let trimmed = lowAlertDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsed = trimmed.isEmpty ? nil : min(max(Double(trimmed) ?? 15, 1), 99)
+        guard parsed != account.lowBalanceThreshold else { return }
+        store.updateQuickThresholds(accountID: account.id, lowBalanceThreshold: parsed)
+        flashSaved()
+    }
+
+    private func commitAPIThresholds() {
+        let lowTrimmed = lowAlertDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let refTrimmed = refBudgetDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowVal = lowTrimmed.isEmpty ? nil : Double(lowTrimmed)
+        let refVal: Double?
+        if let parsed = Double(refTrimmed), parsed > 0 {
+            refVal = parsed
+        } else {
+            refVal = nil
+        }
+        guard lowVal != account.lowBalanceThreshold || refVal != account.referenceBudget else { return }
+        store.updateQuickThresholds(
+            accountID: account.id,
+            lowBalanceThreshold: lowVal,
+            referenceBudget: refVal,
+            updateReferenceBudget: true
+        )
+        flashSaved()
     }
 }
