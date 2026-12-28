@@ -190,11 +190,13 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         displayName: String? = nil,
         authMode: SubscriptionAuthMode = .oauth,
         accountEmail: String? = nil,
+        isEnabled: Bool = true,
         isPinnedToMenuBar: Bool = false,
         lowQuotaThresholdPercent: Double? = 15.0,
         hiddenQuotaWindowIDs: [String] = [],
         showExtraSpend: Bool = true,
-        sortOrder: Int = 0
+        sortOrder: Int = 0,
+        createdAt: Date = Date()
     ) -> TrackedAccount {
         let resolvedName = displayName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
             ? displayName!
@@ -222,13 +224,14 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
             usedPaths: [],
             currencyPaths: [],
             defaultCurrency: "USD",
-            isEnabled: true,
+            isEnabled: isEnabled,
             isPinnedToMenuBar: isPinnedToMenuBar,
             lowBalanceThreshold: lowQuotaThresholdPercent,
             referenceBudget: nil,
             hiddenQuotaWindowIDs: hiddenQuotaWindowIDs,
             showExtraSpend: showExtraSpend,
-            sortOrder: sortOrder
+            sortOrder: sortOrder,
+            createdAt: createdAt
         )
     }
 

@@ -350,6 +350,7 @@ private struct OptionalDisclosureCardModifier: ViewModifier {
 struct KeychainApprovalBanner: View {
     let lockedNames: [String]
     var compact: Bool = false
+    var isUnlocking: Bool = false
     let onUnlock: () -> Void
     var onEditFirst: (() -> Void)? = nil
 
@@ -376,8 +377,8 @@ struct KeychainApprovalBanner: View {
 
                 Text(
                     compact
-                        ? "After an update, macOS asks your login password once for \(providerSummary). Choose Always Allow."
-                        : "macOS requires your login password once after updating CreditBar to unlock Keychain access for \(providerSummary). Click Unlock and choose Always Allow."
+                        ? "After an update, macOS asks your login password once to unlock \(providerSummary). Choose Always Allow."
+                        : "macOS asks your login password once after updating CreditBar to unlock the Keychain vault for \(providerSummary). Click Unlock and choose Always Allow."
                 )
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -391,11 +392,24 @@ struct KeychainApprovalBanner: View {
                     Button("Re-enter key", action: onEditFirst)
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .disabled(isUnlocking)
                 }
 
-                Button("Unlock", action: onUnlock)
-                    .buttonStyle(.bordered)
-                    .controlSize(compact ? .mini : .small)
+                Button(action: onUnlock) {
+                    if isUnlocking {
+                        HStack(spacing: 4) {
+                            ProgressView()
+                                .controlSize(.small)
+                                .scaleEffect(0.7)
+                            Text("Unlocking…")
+                        }
+                    } else {
+                        Text("Unlock")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(compact ? .mini : .small)
+                .disabled(isUnlocking)
             }
         }
         .padding(.horizontal, compact ? 11 : 16)

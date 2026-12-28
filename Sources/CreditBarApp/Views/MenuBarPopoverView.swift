@@ -49,7 +49,10 @@ struct MenuBarPopoverView: View {
                 KeychainApprovalBanner(
                     lockedNames: store.keychainLockedAccountNames,
                     compact: true,
+                    isUnlocking: store.isUnlockingKeychain,
                     onUnlock: {
+                        WindowLauncher.openDashboard(using: openWindow)
+                        dismiss()
                         Task { await store.unlockKeychainAndRefresh() }
                     }
                 )
@@ -70,13 +73,13 @@ struct MenuBarPopoverView: View {
                     .foregroundStyle(.secondary)
                 Text("No providers yet")
                     .font(.subheadline.weight(.medium))
-                Text("Connect ChatGPT, Claude, Antigravity, Cursor, and 11+ more subscriptions — or prepaid APIs like OpenUncensored and OpenRouter.")
+                Text("Connect ChatGPT, Claude, Antigravity, Cursor, and 11 more subscriptions — or prepaid APIs like OpenUncensored and OpenRouter.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
 
                 if !store.detectedLocalSubscriptions.isEmpty {
-                    VStack(spacing: 5) {
+                    VStack(spacing: 6) {
                         Text("Detected on this Mac")
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(.tertiary)
@@ -100,6 +103,11 @@ struct MenuBarPopoverView: View {
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
+                            }
+                        }
+                        if store.detectedLocalSubscriptions.count > 1 {
+                            AccentLinkButton("Connect all (\(store.detectedLocalSubscriptions.count))") {
+                                store.connectAllDetectedSubscriptions()
                             }
                         }
                     }
@@ -134,15 +142,23 @@ struct MenuBarPopoverView: View {
                     .foregroundStyle(.secondary)
                 Text("All services are hidden")
                     .font(.subheadline.weight(.medium))
-                Text("Re-enable a service in Settings → Info to display it here.")
+                Text("Re-enable a service in Settings → Providers to display it here.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                Button("Open Settings") {
-                    openSettingsWindow()
+                HStack(spacing: 8) {
+                    Button("Show All") {
+                        store.enableAllAccounts()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+
+                    Button("Open Settings") {
+                        openSettingsWindow(tab: .providers)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
             .padding(20)
             .frame(maxWidth: .infinity)
@@ -173,8 +189,8 @@ struct MenuBarPopoverView: View {
                                 onTogglePin: {
                                     store.togglePin(for: account.id)
                                 },
-                                onDelete: {
-                                    store.deleteAccount(id: account.id)
+                                onHide: {
+                                    store.setEnabled(accountID: account.id, isEnabled: false)
                                 }
                             )
                             if index < store.enabledSubscriptionAccounts.count - 1 {
@@ -191,7 +207,7 @@ struct MenuBarPopoverView: View {
                             sectionMicroLabel("API Credits")
                                 .padding(.top, 4)
                         }
-                        ForEach(store.enabledAPICreditAccounts) { account in
+                        ForEach(Array(store.enabledAPICreditAccounts.enumerated()), id: \.element.id) { index, account in
                             MenuBarAPIRow(
                                 account: account,
                                 snapshot: store.snapshots[account.id],
@@ -213,10 +229,16 @@ struct MenuBarPopoverView: View {
                                 onTogglePin: {
                                     store.togglePin(for: account.id)
                                 },
-                                onDelete: {
-                                    store.deleteAccount(id: account.id)
+                                onHide: {
+                                    store.setEnabled(accountID: account.id, isEnabled: false)
                                 }
                             )
+                            if index < store.enabledAPICreditAccounts.count - 1 {
+                                Divider()
+                                    .opacity(0.45)
+                                    .padding(.leading, 38)
+                                    .padding(.trailing, 10)
+                            }
                         }
                     }
                 }
@@ -275,9 +297,9 @@ struct MenuBarPopoverView: View {
             }
 
             FooterActionButton(
-                disabled: store.accounts.isEmpty,
+                disabled: !store.hasEnabledAccounts,
                 isBusy: store.isRefreshingAll,
-                help: "Refresh all providers"
+                help: "Refresh all enabled providers"
             ) {
                 Task { await store.refreshAll() }
             } label: {
@@ -319,7 +341,7 @@ struct MenuBarPopoverView: View {
     }
 
     private func openAddProvider() {
-        if store.isAddProviderWindowOpen && store.standaloneEditorAccount == nil {
+        if store.isAddProviderWindowOpen && (store.standaloneEditorAccount == nil || store.isAddProviderSigningIn) {
             WindowLauncher.focusAddProviderIfOpen()
             dismiss()
             return
@@ -330,12 +352,20 @@ struct MenuBarPopoverView: View {
     }
 
     private func openEditProvider(_ account: TrackedAccount) {
+        if store.isAddProviderWindowOpen && store.isAddProviderSigningIn {
+            WindowLauncher.focusAddProviderIfOpen()
+            dismiss()
+            return
+        }
         store.prepareStandaloneEdit(account)
         WindowLauncher.openAddProvider(using: openWindow)
         dismiss()
     }
 
-    private func openSettingsWindow() {
+    private func openSettingsWindow(tab: SettingsTab? = nil) {
+        if let tab {
+            store.selectedSettingsTab = tab
+        }
         WindowLauncher.openSettings(using: openWindow)
         dismiss()
     }
@@ -388,7 +418,7 @@ private struct MenuBarSubscriptionRow: View {
     let onRefresh: () -> Void
     let onEdit: () -> Void
     let onTogglePin: () -> Void
-    let onDelete: () -> Void
+    let onHide: () -> Void
 
     @State private var isHovered = false
 
@@ -467,9 +497,16 @@ private struct MenuBarSubscriptionRow: View {
                         HStack(spacing: 5) {
                             StatusDot(status: snapshot?.status, size: 6)
                             if snapshot?.isError == true {
-                                Text("Error")
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(CreditBarTheme.danger)
+                                let isNetworkErr = snapshot?.status == .networkError
+                                Button(isNetworkErr ? "Retry" : "Fix") {
+                                    if isNetworkErr {
+                                        onRefresh()
+                                    } else {
+                                        onEdit()
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
                             } else if preferences.showAccountEmail, let email = account.accountEmail, !email.isEmpty {
                                 Text(email)
                                     .font(.caption2)
@@ -580,7 +617,7 @@ private struct MenuBarSubscriptionRow: View {
             Divider()
             Button("Open in Dashboard", action: onSelect)
             Divider()
-            Button("Delete", role: .destructive, action: onDelete)
+            Button("Hide from Menu Bar", action: onHide)
         }
     }
 }
@@ -598,7 +635,7 @@ private struct MenuBarAPIRow: View {
     let onRefresh: () -> Void
     let onEdit: () -> Void
     let onTogglePin: () -> Void
-    let onDelete: () -> Void
+    let onHide: () -> Void
 
     @State private var isHovered = false
 
@@ -640,11 +677,11 @@ private struct MenuBarAPIRow: View {
                 HStack(spacing: 10) {
                     ProviderMarkView(
                         account: account,
-                        size: isCompact ? 15 : 17,
+                        size: isCompact ? 15 : 16,
                         inset: 0.04,
                         tint: CreditBarTheme.iconInk
                     )
-                    .frame(width: 22, height: 22)
+                    .frame(width: 20, height: 20)
 
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
@@ -671,12 +708,23 @@ private struct MenuBarAPIRow: View {
                     if isRefreshing {
                         ProgressView()
                             .controlSize(.small)
+                    } else if snapshot?.isError == true {
+                        let isNetworkErr = snapshot?.status == .networkError
+                        Button(isNetworkErr ? "Retry" : "Fix") {
+                            if isNetworkErr {
+                                onRefresh()
+                            } else {
+                                onEdit()
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
                     } else {
                         VStack(alignment: .trailing, spacing: 2) {
                             Text(BalanceFormatter.format(snapshot?.remaining, currency: currency))
                                 .font(.system(size: isCompact ? 12.5 : 13, weight: .semibold))
                                 .monospacedDigit()
-                                .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .primary)
+                                .foregroundStyle(.primary)
                             if let secondary = secondaryMetricText {
                                 Text(secondary)
                                     .font(.caption2)
@@ -717,7 +765,7 @@ private struct MenuBarAPIRow: View {
             Divider()
             Button("Open in Dashboard", action: onSelect)
             Divider()
-            Button("Delete", role: .destructive, action: onDelete)
+            Button("Hide from Menu Bar", action: onHide)
         }
     }
 

@@ -5,6 +5,31 @@ import UserNotifications
 import WidgetKit
 import CreditBarCore
 
+/// The 3 unified tabs in CreditBar Settings.
+enum SettingsTab: String, CaseIterable, Identifiable {
+    case general
+    case providers
+    case display
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: return "General"
+        case .providers: return "Providers"
+        case .display: return "Display"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: return "gearshape"
+        case .providers: return "square.stack.3d.up"
+        case .display: return "paintbrush"
+        }
+    }
+}
+
 /// Pre-configuration payload when launching the Add Provider sheet from Menu Bar, empty state, or shortcuts.
 struct NewAccountDraftRequest: Equatable {
     var kind: AccountKind = .subscription
@@ -30,13 +55,22 @@ final class CreditBarStore {
     var isDemoMode: Bool { false }
     #endif
     var isRefreshingAll: Bool = false
+    var isUnlockingKeychain: Bool = false
     var refreshingAccountIDs: Set<UUID> = []
     var keychainLockedAccountIDs: Set<UUID> = []
     var lastSyncDate: Date?
     var statusBannerMessage: String?
 
+    var selectedSettingsTab: SettingsTab = .general
+    var deepLinkRevealNonce: UUID = UUID()
+    var dismissedDetectedProviders: Set<SubscriptionProvider> = []
+
     var needsKeychainUnlock: Bool {
         !keychainLockedAccountIDs.isEmpty
+    }
+
+    var hasEnabledAccounts: Bool {
+        accounts.contains(where: \.isEnabled)
     }
 
     var keychainLockedAccountNames: [String] {
@@ -44,10 +78,6 @@ final class CreditBarStore {
             .filter { keychainLockedAccountIDs.contains($0.id) }
             .map(\.displayName)
     }
-
-    /// In-Dashboard sheet coordination.
-    var shouldPresentAddSheet: Bool = false
-    var pendingNewAccountRequest: NewAccountDraftRequest?
 
     /// Standalone widget-first Add/Edit Provider window state (never opens Dashboard).
     var standaloneEditorAccount: TrackedAccount?
@@ -308,12 +338,7 @@ final class CreditBarStore {
         sharedStore.storagePath
     }
 
-    // MARK: - Window / Sheet Coordination
-
-    func requestAddAccount(_ request: NewAccountDraftRequest = NewAccountDraftRequest()) {
-        pendingNewAccountRequest = request
-        shouldPresentAddSheet = true
-    }
+    // MARK: - Window / Editor Coordination
 
     func prepareStandaloneAdd(_ request: NewAccountDraftRequest = NewAccountDraftRequest()) {
         standaloneEditorAccount = nil
@@ -331,6 +356,7 @@ final class CreditBarStore {
         if accounts.contains(where: { $0.id == id }) {
             selectedAccountID = id
             showInspector = true
+            deepLinkRevealNonce = UUID()
         }
     }
 
@@ -338,6 +364,26 @@ final class CreditBarStore {
 
     func scanLocalSubscriptions() {
         detectedLocalSubscriptions = LocalCredentialDetector.detectAll()
+    }
+
+    var visibleUnconnectedDetectedSubscriptions: [DetectedSubscription] {
+        detectedLocalSubscriptions.filter { detected in
+            !dismissedDetectedProviders.contains(detected.provider)
+                && !accounts.contains(where: { $0.subscriptionProvider == detected.provider })
+        }
+    }
+
+    func dismissDetectedSubscription(_ provider: SubscriptionProvider) {
+        dismissedDetectedProviders.insert(provider)
+    }
+
+    func connectAllDetectedSubscriptions() {
+        let targets = detectedLocalSubscriptions.filter { detected in
+            !accounts.contains(where: { $0.subscriptionProvider == detected.provider })
+        }
+        for detected in targets {
+            connectDetectedSubscription(detected)
+        }
     }
 
     /// One-click connect for an auto-detected local CLI/app subscription.
@@ -353,7 +399,7 @@ final class CreditBarStore {
             displayName: detected.provider.displayName,
             authMode: .localApp,
             accountEmail: detected.accountLabel,
-            isPinnedToMenuBar: true,
+            isPinnedToMenuBar: accounts.isEmpty,
             lowQuotaThresholdPercent: 15.0,
             sortOrder: (accounts.map(\.sortOrder).max() ?? -1) + 1
         )
@@ -371,7 +417,7 @@ final class CreditBarStore {
     }
 
     /// Checks whether `candidate` matches an already-tracked account in the active session.
-    /// Pass `checkStoredSecrets: false` during live UI previews to avoid touching macOS Keychain on every keystroke.
+    /// Never triggers interactive macOS Keychain prompts — uses only silently readable/cached secrets.
     func findDuplicate(
         for candidate: TrackedAccount,
         secret: String,
@@ -387,7 +433,7 @@ final class CreditBarStore {
                       existing.usesKeychainSecret else {
                     return nil
                 }
-                return activeSecretStore.loadSecret(for: id)
+                return activeSecretStore.loadSecretResult(for: id, allowInteraction: false).value
             }
         )
     }
@@ -501,6 +547,7 @@ final class CreditBarStore {
             persistState()
         }
         stashedLiveState = nil
+        probeKeychainAccess()
         WidgetCenter.shared.reloadAllTimelines()
     }
 
@@ -592,6 +639,34 @@ final class CreditBarStore {
     func setEnabled(accountID: UUID, isEnabled: Bool) {
         guard let index = accounts.firstIndex(where: { $0.id == accountID }) else { return }
         accounts[index].isEnabled = isEnabled
+        persistState()
+    }
+
+    func enableAllAccounts() {
+        var changed = false
+        for index in accounts.indices where !accounts[index].isEnabled {
+            accounts[index].isEnabled = true
+            changed = true
+        }
+        if changed {
+            persistState()
+            Task { await refreshAll() }
+        }
+    }
+
+    /// Moves an account up (`delta < 0`) or down (`delta > 0`) in the display order (`sortOrder`).
+    func moveAccount(id: UUID, delta: Int) {
+        var ordered = sortedAccounts
+        guard let currentIndex = ordered.firstIndex(where: { $0.id == id }) else { return }
+        let targetIndex = currentIndex + delta
+        guard ordered.indices.contains(targetIndex) else { return }
+        let moving = ordered.remove(at: currentIndex)
+        ordered.insert(moving, at: targetIndex)
+        for (idx, item) in ordered.enumerated() {
+            if let storeIdx = accounts.firstIndex(where: { $0.id == item.id }) {
+                accounts[storeIdx].sortOrder = idx
+            }
+        }
         persistState()
     }
 
@@ -697,9 +772,26 @@ final class CreditBarStore {
         }
     }
 
-    /// Explicitly prompts macOS Keychain once for locked secrets (rebind + session cache) and refreshes.
+    /// Unlocks the consolidated Keychain vault off the main thread (single macOS password prompt)
+    /// and then refreshes all enabled providers.
     func unlockKeychainAndRefresh() async {
-        await refreshAll(allowKeychainInteraction: true)
+        guard !isUnlockingKeychain else { return }
+        isUnlockingKeychain = true
+
+        let secretStore = activeSecretStore
+        let keychainIDs = accounts.filter(\.usesKeychainSecret).map(\.id)
+
+        let stillLocked: Set<UUID> = await Task.detached(priority: .userInitiated) {
+            secretStore.unlockAll(knownAccountIDs: keychainIDs)
+        }.value
+
+        isUnlockingKeychain = false
+        keychainLockedAccountIDs = stillLocked
+        persistState()
+
+        if stillLocked.count < keychainIDs.count || stillLocked.isEmpty {
+            await refreshAll(allowKeychainInteraction: false)
+        }
     }
 
     func refreshAll(allowKeychainInteraction: Bool = false) async {

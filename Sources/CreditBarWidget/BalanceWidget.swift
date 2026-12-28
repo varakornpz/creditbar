@@ -26,6 +26,7 @@ struct WidgetAccountItem: Identifiable {
     let status: SnapshotStatus?
     let isPinned: Bool
     let showBurnRate: Bool
+    let lowBalanceThreshold: Double?
 
     init(
         id: UUID,
@@ -45,7 +46,8 @@ struct WidgetAccountItem: Identifiable {
         quotaWindows: [QuotaWindow],
         status: SnapshotStatus?,
         isPinned: Bool,
-        showBurnRate: Bool = true
+        showBurnRate: Bool = true,
+        lowBalanceThreshold: Double? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -65,6 +67,7 @@ struct WidgetAccountItem: Identifiable {
         self.status = status
         self.isPinned = isPinned
         self.showBurnRate = showBurnRate
+        self.lowBalanceThreshold = lowBalanceThreshold
     }
 
     var isSubscription: Bool { kind == .subscription }
@@ -163,15 +166,21 @@ struct WidgetAccountItem: Identifiable {
 struct BalanceWidgetEntry: TimelineEntry {
     let date: Date
     let items: [WidgetAccountItem]
+    let totalAccountCount: Int
     let preferences: AppPreferences
     let lastUpdated: Date?
     let isDemo: Bool
     let keychainApprovalNeeded: Bool
     let isPlaceholder: Bool
 
+    var allAccountsHidden: Bool {
+        totalAccountCount > 0 && items.isEmpty
+    }
+
     init(
         date: Date,
         items: [WidgetAccountItem],
+        totalAccountCount: Int? = nil,
         preferences: AppPreferences = AppPreferences(),
         lastUpdated: Date?,
         isDemo: Bool,
@@ -180,6 +189,7 @@ struct BalanceWidgetEntry: TimelineEntry {
     ) {
         self.date = date
         self.items = items
+        self.totalAccountCount = totalAccountCount ?? items.count
         self.preferences = preferences
         self.lastUpdated = lastUpdated
         self.isDemo = isDemo
@@ -336,7 +346,8 @@ struct BalanceTimelineProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<BalanceWidgetEntry>) -> Void) {
         let entry = loadEntry()
-        let nextRefresh = Calendar.current.date(byAdding: .minute, value: 15, to: Date()) ?? Date().addingTimeInterval(900)
+        let minutes = max(entry.preferences.refreshIntervalMinutes, 5)
+        let nextRefresh = Calendar.current.date(byAdding: .minute, value: minutes, to: Date()) ?? Date().addingTimeInterval(Double(minutes * 60))
         completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
     }
 
@@ -386,7 +397,8 @@ struct BalanceTimelineProvider: TimelineProvider {
                 quotaWindows: account.visibleQuotaWindows(from: snap?.quotaWindows),
                 status: snap?.status,
                 isPinned: account.isPinnedToMenuBar,
-                showBurnRate: account.showBurnRate
+                showBurnRate: account.showBurnRate,
+                lowBalanceThreshold: account.lowBalanceThreshold
             )
         }
 
@@ -395,6 +407,7 @@ struct BalanceTimelineProvider: TimelineProvider {
         return BalanceWidgetEntry(
             date: Date(),
             items: items,
+            totalAccountCount: state.accounts.count,
             preferences: state.preferences,
             lastUpdated: latest,
             isDemo: isDemo,
@@ -413,7 +426,7 @@ struct BalanceWidget: Widget {
                 .containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName("AI Credits & Quotas")
-        .description("Track ChatGPT, Claude, Antigravity, Cursor, Copilot, and 10+ more AI subscriptions alongside prepaid API balances.")
+        .description("Track ChatGPT, Claude, Antigravity, Cursor, Copilot, and 10 more AI subscriptions alongside prepaid API balances.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
@@ -429,6 +442,21 @@ struct BalanceWidgetEntryView: View {
 
     private let dashboardURL = URL(string: "creditbar://dashboard")!
     private let addProviderURL = URL(string: "creditbar://add")!
+    private let settingsProvidersURL = URL(string: "creditbar://settings/providers")!
+    private let unlockURL = URL(string: "creditbar://unlock")!
+
+    private var resolvedWidgetURL: URL {
+        if entry.allAccountsHidden {
+            return settingsProvidersURL
+        }
+        if entry.items.isEmpty {
+            return addProviderURL
+        }
+        if family == .systemSmall && entry.keychainApprovalNeeded {
+            return unlockURL
+        }
+        return dashboardURL
+    }
 
     var body: some View {
         Group {
@@ -441,14 +469,22 @@ struct BalanceWidgetEntryView: View {
                 largeLayout
             }
         }
-        .widgetURL(entry.items.isEmpty ? addProviderURL : dashboardURL)
+        .widgetURL(resolvedWidgetURL)
     }
 
     // MARK: - Small Widget (up to 5 providers, headerless)
 
     private var smallLayout: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if entry.items.isEmpty {
+            if entry.allAccountsHidden {
+                Spacer()
+                Text("All providers hidden")
+                    .font(.subheadline.weight(.medium))
+                Text("Click to re-enable in Settings.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            } else if entry.items.isEmpty {
                 Spacer()
                 Text("No providers")
                     .font(.subheadline.weight(.medium))
@@ -463,7 +499,7 @@ struct BalanceWidgetEntryView: View {
                     }
                 }
                 Spacer(minLength: 0)
-                subtleFooter
+                subtleFooter(hiddenOverflowCount: max(0, entry.items.count - 5))
             }
         }
     }
@@ -472,7 +508,17 @@ struct BalanceWidgetEntryView: View {
 
     private var mediumLayout: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if entry.items.isEmpty {
+            if entry.allAccountsHidden {
+                Spacer()
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("All providers are hidden")
+                        .font(.caption.weight(.semibold))
+                    Text("Click to re-enable your services in Settings → Providers.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            } else if entry.items.isEmpty {
                 Spacer()
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Ready for your AI providers")
@@ -494,7 +540,7 @@ struct BalanceWidgetEntryView: View {
                     }
                 }
                 Spacer(minLength: 0)
-                subtleFooter
+                subtleFooter(hiddenOverflowCount: 0)
             } else {
                 let columns = [
                     GridItem(.flexible(), spacing: 14),
@@ -510,7 +556,7 @@ struct BalanceWidgetEntryView: View {
                     }
                 }
                 Spacer(minLength: 0)
-                subtleFooter
+                subtleFooter(hiddenOverflowCount: max(0, entry.items.count - 10))
             }
         }
     }
@@ -519,7 +565,19 @@ struct BalanceWidgetEntryView: View {
 
     private var largeLayout: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if entry.items.isEmpty {
+            if entry.allAccountsHidden {
+                Spacer()
+                VStack(spacing: 6) {
+                    Text("All providers are hidden")
+                        .font(.subheadline.weight(.medium))
+                    Text("Click to open Settings → Providers and re-enable the services you want to display.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                Spacer()
+            } else if entry.items.isEmpty {
                 Spacer()
                 VStack(spacing: 6) {
                     Text("No providers configured")
@@ -546,30 +604,34 @@ struct BalanceWidgetEntryView: View {
                     }
                 }
                 Spacer(minLength: 0)
-                subtleFooter
+                subtleFooter(hiddenOverflowCount: max(0, entry.items.count - 10))
             }
         }
     }
 
     // MARK: - Shared Components
 
-    private var subtleFooter: some View {
+    private func subtleFooter(hiddenOverflowCount: Int) -> some View {
         HStack(spacing: 6) {
-            if entry.keychainApprovalNeeded, let unlockURL = URL(string: "creditbar://unlock") {
-                Link(destination: unlockURL) {
-                    HStack(spacing: 3.5) {
-                        Image(systemName: "lock.shield.fill")
-                            .font(.system(size: 8.5, weight: .semibold))
-                        Text("Unlock Keychain")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(Color(nsColor: .systemOrange))
-                    .padding(.horizontal, 5.5)
-                    .padding(.vertical, 1.5)
-                    .background(
-                        Capsule().fill(Color(nsColor: .systemOrange).opacity(0.14))
-                    )
+            if entry.keychainApprovalNeeded {
+                let pill = HStack(spacing: 3.5) {
+                    Image(systemName: "lock.shield.fill")
+                        .font(.system(size: 8.5, weight: .semibold))
+                    Text("Unlock Keychain")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(Color(nsColor: .systemOrange))
+                .padding(.horizontal, 5.5)
+                .padding(.vertical, 1.5)
+                .background(
+                    Capsule().fill(Color(nsColor: .systemOrange).opacity(0.14))
+                )
+
+                if family == .systemSmall {
+                    pill
+                } else {
+                    Link(destination: unlockURL) { pill }
                 }
             } else if entry.isDemo {
                 Text("DEMO")
@@ -581,6 +643,11 @@ struct BalanceWidgetEntryView: View {
                         Capsule()
                             .strokeBorder(Color.secondary.opacity(0.35), lineWidth: 1)
                     )
+            } else if hiddenOverflowCount > 0 {
+                Text("+\(hiddenOverflowCount) more")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
             }
             Spacer()
             Text(BalanceFormatter.relativeTime(from: entry.lastUpdated))
@@ -702,7 +769,11 @@ struct BalanceWidgetEntryView: View {
                             if prefs.showProgressBars {
                                 widgetProgressBar(
                                     fraction: window.displayedFraction(style: prefs.quotaMetricStyle),
-                                    color: quotaGaugeColor(window.remainingPercent, style: prefs.gaugeColorStyle)
+                                    color: quotaGaugeColor(
+                                        window.remainingPercent,
+                                        lowThreshold: item.lowBalanceThreshold ?? 15.0,
+                                        style: prefs.gaugeColorStyle
+                                    )
                                 )
                             }
                         }
@@ -713,7 +784,11 @@ struct BalanceWidgetEntryView: View {
                     ForEach(windows) { window in
                         widgetProgressBar(
                             fraction: window.displayedFraction(style: prefs.quotaMetricStyle),
-                            color: quotaGaugeColor(window.remainingPercent, style: prefs.gaugeColorStyle)
+                            color: quotaGaugeColor(
+                                window.remainingPercent,
+                                lowThreshold: item.lowBalanceThreshold ?? 15.0,
+                                style: prefs.gaugeColorStyle
+                            )
                         )
                     }
                 }
@@ -735,11 +810,11 @@ struct BalanceWidgetEntryView: View {
         .frame(height: 2.5)
     }
 
-    private func quotaGaugeColor(_ remainingPercent: Double, style: GaugeColorStyle) -> Color {
+    private func quotaGaugeColor(_ remainingPercent: Double, lowThreshold: Double, style: GaugeColorStyle) -> Color {
         if remainingPercent <= 0.5 {
             return Color(nsColor: .systemRed)
         }
-        if remainingPercent <= 15.0 {
+        if remainingPercent <= lowThreshold {
             return Color(nsColor: .systemOrange)
         }
         switch style {
@@ -748,7 +823,7 @@ struct BalanceWidgetEntryView: View {
         case .accent:
             return Color.accentColor.opacity(0.85)
         case .semantic:
-            return remainingPercent <= 35.0
+            return remainingPercent <= max(35.0, lowThreshold + 15.0)
                 ? Color(nsColor: .systemOrange).opacity(0.9)
                 : Color(nsColor: .systemGreen).opacity(0.82)
         }

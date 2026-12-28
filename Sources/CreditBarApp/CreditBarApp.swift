@@ -396,15 +396,12 @@ struct CreditBarApp: App {
                 .onAppear {
                     wireDeepLinkHandler()
                 }
-                .onOpenURL { url in
-                    handleDeepLink(url)
-                }
         }
         .defaultSize(width: 1140, height: 700)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Add Provider…") {
-                    if store.isAddProviderWindowOpen && store.standaloneEditorAccount == nil {
+                    if store.isAddProviderWindowOpen && (store.standaloneEditorAccount == nil || store.isAddProviderSigningIn) {
                         WindowLauncher.focusAddProviderIfOpen()
                     } else {
                         store.prepareStandaloneAdd()
@@ -418,6 +415,18 @@ struct CreditBarApp: App {
                     WindowLauncher.openSettings(using: openWindow)
                 }
                 .keyboardShortcut(",", modifiers: .command)
+            }
+            CommandGroup(after: .toolbar) {
+                Button("Refresh All") {
+                    Task { await store.refreshAll() }
+                }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(store.isRefreshingAll || !store.hasEnabledAccounts)
+
+                Button(store.showInspector ? "Hide Inspector" : "Show Inspector") {
+                    store.showInspector.toggle()
+                }
+                .keyboardShortcut("i", modifiers: [.command, .option])
             }
         }
 
@@ -446,9 +455,10 @@ struct CreditBarApp: App {
                     wireDeepLinkHandler()
                 }
         }
-        .windowResizability(.contentSize)
         .defaultSize(width: 560, height: 676)
     }
+
+    private static let initialLaunchDefaultsKey = "creditbar.hasCompletedInitialLaunch"
 
     private func wireDeepLinkHandler() {
         AppWindowCoordinator.shared.onAddProviderPresenceChanged = { [store] isOpen in
@@ -467,6 +477,17 @@ struct CreditBarApp: App {
         appDelegate.onReopenApp = { [self] in
             WindowLauncher.openDashboard(using: openWindow)
         }
+
+        // First launch with 0 configured accounts: open Dashboard once so new users
+        // double-clicking CreditBar see an immediate welcome screen instead of an invisible Menu Bar icon.
+        if !UserDefaults.standard.bool(forKey: Self.initialLaunchDefaultsKey) {
+            UserDefaults.standard.set(true, forKey: Self.initialLaunchDefaultsKey)
+            if store.accounts.isEmpty && !AppWindowCoordinator.shared.hasActiveAppWindow {
+                DispatchQueue.main.async {
+                    WindowLauncher.openDashboard(using: openWindow)
+                }
+            }
+        }
     }
 
     private func handleDeepLink(_ url: URL) {
@@ -476,6 +497,9 @@ struct CreditBarApp: App {
 
         switch host {
         case "settings":
+            if let rawTab = pathParts.first?.lowercased(), let tab = SettingsTab(rawValue: rawTab) {
+                store.selectedSettingsTab = tab
+            }
             WindowLauncher.openSettings(using: openWindow)
         case "unlock":
             WindowLauncher.openDashboard(using: openWindow)
@@ -486,7 +510,7 @@ struct CreditBarApp: App {
                 WindowLauncher.openAddProvider(using: openWindow)
             }
         case "add":
-            if store.isAddProviderWindowOpen && store.isAddProviderSigningIn {
+            if store.isAddProviderWindowOpen && (store.standaloneEditorAccount == nil || store.isAddProviderSigningIn) {
                 WindowLauncher.focusAddProviderIfOpen()
             } else {
                 store.prepareStandaloneAdd()
@@ -504,7 +528,7 @@ struct CreditBarApp: App {
 }
 
 @MainActor
-private enum MenuBarLogo {
+enum MenuBarLogo {
     static let templateImage: NSImage? = {
         guard let url = Bundle.main.url(forResource: "MenuBarIcon", withExtension: "svg"),
               let raw = NSImage(contentsOf: url) else {

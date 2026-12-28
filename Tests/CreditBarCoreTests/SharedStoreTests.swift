@@ -154,4 +154,130 @@ struct SharedStoreTests {
         let decodedLegacy = try dec.decode(SharedAppState.self, from: legacyJSON)
         #expect(decodedLegacy.keychainApprovalNeeded == false)
     }
+
+    @Test("Consolidates all provider secrets into one Keychain vault item with a single unlock prompt")
+    func singleKeychainVaultConsolidationAndSinglePrompt() throws {
+        final class MockKeychainBackend: KeychainBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            var items: [String: Data] = [:]
+            var lockedAccounts: Set<String> = []
+            var interactiveReadCount = 0
+
+            func readItem(service: String, account: String, allowInteraction: Bool) -> KeychainReadOutcome {
+                lock.lock()
+                defer { lock.unlock() }
+                guard let data = items[account] else { return .notFound }
+                if lockedAccounts.contains(account) {
+                    guard allowInteraction else { return .interactionRequired(-25308) }
+                    interactiveReadCount += 1
+                    lockedAccounts.remove(account)
+                }
+                return .found(data)
+            }
+
+            func writeItem(service: String, account: String, data: Data) throws {
+                lock.lock()
+                defer { lock.unlock() }
+                items[account] = data
+                lockedAccounts.remove(account)
+            }
+
+            func deleteItem(service: String, account: String) throws {
+                lock.lock()
+                defer { lock.unlock() }
+                items.removeValue(forKey: account)
+                lockedAccounts.remove(account)
+            }
+        }
+
+        let backend = MockKeychainBackend()
+        let id1 = UUID()
+        let id2 = UUID()
+        let id3 = UUID()
+
+        let writerStore = KeychainSecretStore(service: "com.creditbar.test", backend: backend)
+        try writerStore.saveSecret("sk-openuncensored-1", for: id1)
+        try writerStore.saveSecret("sk-openrouter-2", for: id2)
+        try writerStore.saveSecret("sk-deepseek-3", for: id3)
+
+        // All 3 keys live in ONE single Keychain vault item.
+        #expect(backend.items.keys.sorted() == [KeychainSecretStore.vaultAccountKey])
+
+        // Simulate app binary rebuild locking the single vault item on next launch.
+        backend.lockedAccounts = [KeychainSecretStore.vaultAccountKey]
+        let relaunchedStore = KeychainSecretStore(service: "com.creditbar.test", backend: backend)
+
+        // Silent probe detects lock without prompting.
+        #expect(relaunchedStore.loadSecretResult(for: id1, allowInteraction: false).requiresInteraction == true)
+        #expect(backend.interactiveReadCount == 0)
+
+        // Unlocking all 3 accounts requires strictly 1 interactive macOS prompt total!
+        let remainingLocked = relaunchedStore.unlockAll(knownAccountIDs: [id1, id2, id3])
+        #expect(remainingLocked.isEmpty)
+        #expect(backend.interactiveReadCount == 1)
+
+        // All 3 keys now resolve silently from RAM/rebound vault with zero extra prompts.
+        #expect(relaunchedStore.loadSecretResult(for: id1, allowInteraction: false) == .found("sk-openuncensored-1"))
+        #expect(relaunchedStore.loadSecretResult(for: id2, allowInteraction: false) == .found("sk-openrouter-2"))
+        #expect(relaunchedStore.loadSecretResult(for: id3, allowInteraction: false) == .found("sk-deepseek-3"))
+        #expect(backend.interactiveReadCount == 1)
+    }
+
+    @Test("Migrates legacy per-account Keychain items into the single vault and cleans up old items")
+    func legacyPerAccountKeychainMigration() throws {
+        final class LegacyMockBackend: KeychainBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            var items: [String: Data] = [:]
+
+            func readItem(service: String, account: String, allowInteraction: Bool) -> KeychainReadOutcome {
+                lock.lock()
+                defer { lock.unlock() }
+                if let data = items[account] { return .found(data) }
+                return .notFound
+            }
+
+            func writeItem(service: String, account: String, data: Data) throws {
+                lock.lock()
+                defer { lock.unlock() }
+                items[account] = data
+            }
+
+            func deleteItem(service: String, account: String) throws {
+                lock.lock()
+                defer { lock.unlock() }
+                items.removeValue(forKey: account)
+            }
+        }
+
+        let backend = LegacyMockBackend()
+        let id1 = UUID()
+        let id2 = UUID()
+        backend.items[id1.uuidString] = Data("legacy-key-1".utf8)
+        backend.items[id2.uuidString] = Data("legacy-key-2".utf8)
+
+        let store = KeychainSecretStore(service: "com.creditbar.test", backend: backend)
+        let locked = store.unlockAll(knownAccountIDs: [id1, id2])
+
+        #expect(locked.isEmpty)
+        #expect(backend.items.keys.sorted() == [KeychainSecretStore.vaultAccountKey])
+        #expect(store.loadSecretResult(for: id1, allowInteraction: false) == .found("legacy-key-1"))
+        #expect(store.loadSecretResult(for: id2, allowInteraction: false) == .found("legacy-key-2"))
+    }
+
+    @Test("TrackedAccount.subscription preserves isEnabled and createdAt on edits")
+    func subscriptionFactoryPreservesVisibilityAndTimestamp() {
+        let past = Date(timeIntervalSince1970: 1_700_000_000)
+        let hidden = TrackedAccount.subscription(
+            provider: .claude,
+            displayName: "Claude Work",
+            authMode: .oauth,
+            isEnabled: false,
+            isPinnedToMenuBar: false,
+            createdAt: past
+        )
+
+        #expect(hidden.isEnabled == false)
+        #expect(hidden.createdAt == past)
+        #expect(hidden.displayName == "Claude Work")
+    }
 }

@@ -41,79 +41,52 @@ public protocol SecretStoreProtocol: Sendable {
     func loadSecret(for accountID: UUID) -> String?
     func loadSecretResult(for accountID: UUID, allowInteraction: Bool) -> SecretLoadResult
     func deleteSecret(for accountID: UUID) throws
+    /// Interactively unlocks the secret vault (and migrates any legacy per-account items)
+    /// in a single coordinated pass. Returns any account IDs that remain locked (e.g. if denied).
+    func unlockAll(knownAccountIDs: [UUID]) -> Set<UUID>
 }
 
 public extension SecretStoreProtocol {
     func loadSecret(for accountID: UUID) -> String? {
         loadSecretResult(for: accountID, allowInteraction: true).value
     }
+
+    func unlockAll(knownAccountIDs: [UUID]) -> Set<UUID> {
+        var stillLocked: Set<UUID> = []
+        for id in knownAccountIDs {
+            if loadSecretResult(for: id, allowInteraction: true).requiresInteraction {
+                stillLocked.insert(id)
+            }
+        }
+        return stillLocked
+    }
 }
 
-/// Native macOS Keychain storage for API keys and OAuth tokens.
-/// Keys never touch disk in plaintext JSON. Uses a session memory cache and non-interactive probes
-/// so background refreshes never surprise the user with a macOS password prompt, and rebinds
-/// newly authorized items to the current build so Refresh does not re-prompt repeatedly.
-public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable {
-    private let service: String
-    private let cacheLock = NSLock()
-    private var memoryCache: [UUID: String] = [:]
+/// Low-level raw Keychain item read outcome used by `KeychainSecretStore` and unit tests.
+public enum KeychainReadOutcome: Equatable, Sendable {
+    case found(Data)
+    case notFound
+    case interactionRequired(OSStatus)
+}
 
-    public init(service: String = "com.creditbar.apikeys") {
-        self.service = service
-    }
+/// Abstraction over macOS Security.framework item I/O so vault storage and legacy migration
+/// can be verified deterministically in unit tests without modifying the host Keychain.
+public protocol KeychainBackend: Sendable {
+    func readItem(service: String, account: String, allowInteraction: Bool) -> KeychainReadOutcome
+    func writeItem(service: String, account: String, data: Data) throws
+    func deleteItem(service: String, account: String) throws
+}
 
-    public func saveSecret(_ value: String, for accountID: UUID) throws {
-        guard let data = value.data(using: .utf8) else {
-            throw SecretStoreError.encodingFailed
-        }
+public final class SystemKeychainBackend: KeychainBackend, Sendable {
+    public init() {}
 
-        let accountKey = accountID.uuidString
-        let baseQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: accountKey
-        ]
-
-        // Delete + add so updating a key from a newer build cleanly binds the Keychain ACL
-        // to the currently running binary instead of preserving a stale build's ACL.
-        let deleteStatus = SecItemDelete(baseQuery as CFDictionary)
-        if deleteStatus == errSecSuccess || deleteStatus == errSecItemNotFound {
-            var addQuery = baseQuery
-            addQuery[kSecValueData as String] = data
-            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-            let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
-            if addStatus == errSecSuccess {
-                setCached(value, for: accountID)
-                return
-            }
-            throw SecretStoreError.keychainFailure(addStatus)
-        }
-
-        // Fallback to in-place update if deletion was rejected
-        let attributesToUpdate: [String: Any] = [
-            kSecValueData as String: data
-        ]
-        let updateStatus = SecItemUpdate(baseQuery as CFDictionary, attributesToUpdate as CFDictionary)
-        if updateStatus == errSecSuccess {
-            setCached(value, for: accountID)
-            return
-        }
-        throw SecretStoreError.keychainFailure(updateStatus)
-    }
-
-    public func loadSecretResult(for accountID: UUID, allowInteraction: Bool) -> SecretLoadResult {
-        if let cached = getCached(for: accountID) {
-            return .found(cached)
-        }
-
-        // 1. Always probe non-interactively first so unlocked items succeed silently
-        // without risking a surprise password dialog.
+    public func readItem(service: String, account: String, allowInteraction: Bool) -> KeychainReadOutcome {
         let silentContext = LAContext()
         silentContext.interactionNotAllowed = true
         let silentQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: accountID.uuidString,
+            kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
             kSecUseAuthenticationContext as String: silentContext
@@ -121,11 +94,8 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
 
         var silentResult: AnyObject?
         let silentStatus = SecItemCopyMatching(silentQuery as CFDictionary, &silentResult)
-        if silentStatus == errSecSuccess,
-           let data = silentResult as? Data,
-           let secret = String(data: data, encoding: .utf8) {
-            setCached(secret, for: accountID)
-            return .found(secret)
+        if silentStatus == errSecSuccess, let data = silentResult as? Data {
+            return .found(data)
         }
         if silentStatus == errSecItemNotFound {
             return .notFound
@@ -134,25 +104,18 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
             return .interactionRequired(silentStatus)
         }
 
-        // 2. Explicit user-initiated unlock: allow macOS Keychain authorization prompt once,
-        // cache in memory for the session, and rebind the item to this binary's ACL so
-        // subsequent refreshes and relaunches of this build won't prompt again.
         let interactiveQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: accountID.uuidString,
+            kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
 
         var interactiveResult: AnyObject?
         let interactiveStatus = SecItemCopyMatching(interactiveQuery as CFDictionary, &interactiveResult)
-        if interactiveStatus == errSecSuccess,
-           let data = interactiveResult as? Data,
-           let secret = String(data: data, encoding: .utf8) {
-            setCached(secret, for: accountID)
-            rebindToCurrentBinary(data: data, for: accountID)
-            return .found(secret)
+        if interactiveStatus == errSecSuccess, let data = interactiveResult as? Data {
+            return .found(data)
         }
         if interactiveStatus == errSecItemNotFound {
             return .notFound
@@ -160,48 +123,292 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
         return .interactionRequired(interactiveStatus)
     }
 
-    public func deleteSecret(for accountID: UUID) throws {
-        clearCached(for: accountID)
+    public func writeItem(service: String, account: String, data: Data) throws {
+        let baseQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+
+        // Delete + add so writing from a newer build cleanly binds the Keychain ACL
+        // to the currently running binary instead of preserving a stale build's ACL.
+        let deleteStatus = SecItemDelete(baseQuery as CFDictionary)
+        if deleteStatus == errSecSuccess || deleteStatus == errSecItemNotFound {
+            var addQuery = baseQuery
+            addQuery[kSecValueData as String] = data
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+            if addStatus == errSecSuccess {
+                return
+            }
+            throw SecretStoreError.keychainFailure(addStatus)
+        }
+
+        let attributesToUpdate: [String: Any] = [
+            kSecValueData as String: data
+        ]
+        let updateStatus = SecItemUpdate(baseQuery as CFDictionary, attributesToUpdate as CFDictionary)
+        if updateStatus == errSecSuccess {
+            return
+        }
+        throw SecretStoreError.keychainFailure(updateStatus)
+    }
+
+    public func deleteItem(service: String, account: String) throws {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: accountID.uuidString
+            kSecAttrAccount as String: account
         ]
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw SecretStoreError.keychainFailure(status)
         }
     }
+}
 
-    private func rebindToCurrentBinary(data: Data, for accountID: UUID) {
-        let baseQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: accountID.uuidString
-        ]
-        guard SecItemDelete(baseQuery as CFDictionary) == errSecSuccess else { return }
-        var addQuery = baseQuery
-        addQuery[kSecValueData as String] = data
-        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        _ = SecItemAdd(addQuery as CFDictionary, nil)
+/// Native macOS Keychain storage for API keys and OAuth tokens.
+///
+/// All secrets are consolidated into **one** Keychain vault item (`creditbar-vault-v1`) so macOS
+/// asks for your login password at most **once** after an app update — even with many providers.
+/// Legacy per-account Keychain items are transparently migrated into the single vault on read/unlock.
+public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable {
+    public static let vaultAccountKey = "creditbar-vault-v1"
+
+    private let service: String
+    private let backend: KeychainBackend
+    private let lock = NSLock()
+    /// Loaded vault dictionary (`[accountUUIDString: secret]`), cached for the app session.
+    private var vaultCache: [String: String]?
+    /// Tracks whether we already rebound the single vault ACL to this binary during this session.
+    private var didRebindVaultACL: Bool = false
+
+    public init(
+        service: String = "com.creditbar.apikeys",
+        backend: KeychainBackend = SystemKeychainBackend()
+    ) {
+        self.service = service
+        self.backend = backend
     }
 
-    private func getCached(for accountID: UUID) -> String? {
-        cacheLock.lock()
-        defer { cacheLock.unlock() }
-        return memoryCache[accountID]
+    public func saveSecret(_ value: String, for accountID: UUID) throws {
+        var vault = try ensureVaultLoadedForMutation()
+        vault[accountID.uuidString] = value
+        try persistVault(vault)
+        // Clean up any legacy per-account Keychain item now that the single vault holds this key.
+        try? backend.deleteItem(service: service, account: accountID.uuidString)
     }
 
-    private func setCached(_ value: String, for accountID: UUID) {
-        cacheLock.lock()
-        defer { cacheLock.unlock() }
-        memoryCache[accountID] = value
+    public func loadSecretResult(for accountID: UUID, allowInteraction: Bool) -> SecretLoadResult {
+        if let cached = cachedSecret(for: accountID) {
+            return .found(cached)
+        }
+
+        // 1. Load the consolidated vault item (non-interactively first; interactively if allowed).
+        switch loadVaultIfNeeded(allowInteraction: allowInteraction) {
+        case .loaded(var vault):
+            if let secret = vault[accountID.uuidString] {
+                return .found(secret)
+            }
+            // 2. Seamless legacy migration: check if an older build stored a per-account item.
+            switch backend.readItem(service: service, account: accountID.uuidString, allowInteraction: allowInteraction) {
+            case .found(let legacyData):
+                guard let legacySecret = String(data: legacyData, encoding: .utf8) else {
+                    return .notFound
+                }
+                vault[accountID.uuidString] = legacySecret
+                if (try? persistVault(vault)) != nil {
+                    try? backend.deleteItem(service: service, account: accountID.uuidString)
+                } else {
+                    setVaultCache(vault)
+                }
+                return .found(legacySecret)
+            case .notFound:
+                return .notFound
+            case .interactionRequired(let status):
+                return .interactionRequired(status)
+            }
+        case .interactionRequired(let status):
+            return .interactionRequired(status)
+        }
     }
 
-    private func clearCached(for accountID: UUID) {
-        cacheLock.lock()
-        defer { cacheLock.unlock() }
-        memoryCache.removeValue(forKey: accountID)
+    public func unlockAll(knownAccountIDs: [UUID]) -> Set<UUID> {
+        // 1. Unlock the single consolidated vault first (at most 1 macOS password dialog).
+        var vault: [String: String]
+        switch loadVaultIfNeeded(allowInteraction: true) {
+        case .loaded(let loaded):
+            vault = loaded
+        case .interactionRequired:
+            // User denied unlocking the consolidated vault — don't spam additional prompts.
+            return Set(knownAccountIDs)
+        }
+
+        // 2. Fold any remaining legacy per-account items into the single vault so future updates
+        // will never trigger per-account Keychain prompts again.
+        var migratedLegacyIDs: [UUID] = []
+        var stillLocked: Set<UUID> = []
+
+        for id in knownAccountIDs where vault[id.uuidString] == nil {
+            switch backend.readItem(service: service, account: id.uuidString, allowInteraction: false) {
+            case .notFound:
+                continue
+            case .found(let data):
+                if let secret = String(data: data, encoding: .utf8) {
+                    vault[id.uuidString] = secret
+                    migratedLegacyIDs.append(id)
+                }
+            case .interactionRequired:
+                switch backend.readItem(service: service, account: id.uuidString, allowInteraction: true) {
+                case .found(let data):
+                    if let secret = String(data: data, encoding: .utf8) {
+                        vault[id.uuidString] = secret
+                        migratedLegacyIDs.append(id)
+                    }
+                case .notFound:
+                    continue
+                case .interactionRequired:
+                    stillLocked.insert(id)
+                }
+            }
+        }
+
+        if !migratedLegacyIDs.isEmpty {
+            if (try? persistVault(vault)) != nil {
+                for id in migratedLegacyIDs {
+                    try? backend.deleteItem(service: service, account: id.uuidString)
+                }
+            } else {
+                setVaultCache(vault)
+            }
+        }
+
+        return stillLocked
+    }
+
+    public func deleteSecret(for accountID: UUID) throws {
+        // Try silent vault load so deleting one key preserves all other keys in the vault.
+        if case .loaded(var vault) = loadVaultIfNeeded(allowInteraction: false) {
+            if vault.removeValue(forKey: accountID.uuidString) != nil {
+                if vault.isEmpty {
+                    setVaultCache([:])
+                    try? backend.deleteItem(service: service, account: Self.vaultAccountKey)
+                } else {
+                    try persistVault(vault)
+                }
+            }
+        }
+        try backend.deleteItem(service: service, account: accountID.uuidString)
+    }
+
+    // MARK: - Internal Vault Helpers
+
+    private enum VaultLoadOutcome {
+        case loaded([String: String])
+        case interactionRequired(OSStatus)
+    }
+
+    private func loadVaultIfNeeded(allowInteraction: Bool) -> VaultLoadOutcome {
+        if let cached = getVaultCache() {
+            return .loaded(cached)
+        }
+
+        // Always try non-interactive first so we know whether an interactive prompt was needed.
+        let silentOutcome = backend.readItem(
+            service: service,
+            account: Self.vaultAccountKey,
+            allowInteraction: false
+        )
+        switch silentOutcome {
+        case .found(let data):
+            let decoded = decodeVault(data)
+            setVaultCache(decoded)
+            return .loaded(decoded)
+        case .notFound:
+            setVaultCache([:])
+            return .loaded([:])
+        case .interactionRequired(let status):
+            guard allowInteraction else {
+                return .interactionRequired(status)
+            }
+        }
+
+        let interactiveOutcome = backend.readItem(
+            service: service,
+            account: Self.vaultAccountKey,
+            allowInteraction: true
+        )
+        switch interactiveOutcome {
+        case .found(let data):
+            let decoded = decodeVault(data)
+            setVaultCache(decoded)
+            rebindVaultACLOnce(data: data)
+            return .loaded(decoded)
+        case .notFound:
+            setVaultCache([:])
+            return .loaded([:])
+        case .interactionRequired(let status):
+            return .interactionRequired(status)
+        }
+    }
+
+    private func ensureVaultLoadedForMutation() throws -> [String: String] {
+        if let cached = getVaultCache() {
+            return cached
+        }
+        switch loadVaultIfNeeded(allowInteraction: true) {
+        case .loaded(let vault):
+            return vault
+        case .interactionRequired(let status):
+            // Never overwrite an existing locked vault with partial data.
+            throw SecretStoreError.keychainFailure(status)
+        }
+    }
+
+    private func persistVault(_ vault: [String: String]) throws {
+        guard let data = try? JSONEncoder().encode(vault) else {
+            throw SecretStoreError.encodingFailed
+        }
+        try backend.writeItem(service: service, account: Self.vaultAccountKey, data: data)
+        lock.lock()
+        vaultCache = vault
+        didRebindVaultACL = true
+        lock.unlock()
+    }
+
+    private func rebindVaultACLOnce(data: Data) {
+        lock.lock()
+        let alreadyRebound = didRebindVaultACL
+        lock.unlock()
+        guard !alreadyRebound else { return }
+
+        if (try? backend.writeItem(service: service, account: Self.vaultAccountKey, data: data)) != nil {
+            lock.lock()
+            didRebindVaultACL = true
+            lock.unlock()
+        }
+    }
+
+    private func decodeVault(_ data: Data) -> [String: String] {
+        (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
+    }
+
+    private func cachedSecret(for accountID: UUID) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return vaultCache?[accountID.uuidString]
+    }
+
+    private func getVaultCache() -> [String: String]? {
+        lock.lock()
+        defer { lock.unlock() }
+        return vaultCache
+    }
+
+    private func setVaultCache(_ vault: [String: String]) {
+        lock.lock()
+        defer { lock.unlock() }
+        vaultCache = vault
     }
 }
 

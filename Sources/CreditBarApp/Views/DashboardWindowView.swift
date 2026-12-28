@@ -61,6 +61,7 @@ struct DashboardWindowView: View {
     @State private var showingImportPresets = false
     @State private var showingExportPresets = false
     @State private var showingExportCSV = false
+    @State private var importExportAlertTitle = "Presets"
     @State private var importExportAlert: String?
     @State private var pendingDeleteAccount: TrackedAccount?
 
@@ -119,8 +120,8 @@ struct DashboardWindowView: View {
                     Label("Refresh All", systemImage: "arrow.clockwise")
                         .refreshSymbolRotation(isActive: store.isRefreshingAll)
                 }
-                .disabled(store.isRefreshingAll || store.accounts.isEmpty)
-                .help("Refresh all enabled providers")
+                .disabled(store.isRefreshingAll || !store.hasEnabledAccounts)
+                .help("Refresh all enabled providers (⌘R)")
 
                 Button {
                     openAddProvider(defaultDraftForCurrentFilter())
@@ -179,13 +180,6 @@ struct DashboardWindowView: View {
                 }
 
                 Button {
-                    WindowLauncher.openSettings(using: openWindow)
-                } label: {
-                    Label("Settings", systemImage: "gearshape")
-                }
-                .help("Open Settings (⌘,)")
-
-                Button {
                     withAnimation(.easeInOut(duration: 0.18)) {
                         store.showInspector.toggle()
                     }
@@ -193,7 +187,7 @@ struct DashboardWindowView: View {
                     Label("Inspector", systemImage: "sidebar.right")
                 }
                 .disabled(store.accounts.isEmpty)
-                .help(store.showInspector ? "Hide Inspector" : "Show Inspector")
+                .help(store.showInspector ? "Hide Inspector (⌘⌥I)" : "Show Inspector (⌘⌥I)")
             }
         }
         .fileImporter(
@@ -210,6 +204,7 @@ struct DashboardWindowView: View {
             defaultFilename: "creditbar-presets"
         ) { result in
             if case .failure(let error) = result {
+                importExportAlertTitle = "Preset Export"
                 importExportAlert = "Export failed: \(error.localizedDescription)"
             }
         }
@@ -223,10 +218,11 @@ struct DashboardWindowView: View {
             case .success:
                 store.statusBannerMessage = "Exported balance history CSV."
             case .failure(let error):
+                importExportAlertTitle = "CSV Export"
                 importExportAlert = "CSV export failed: \(error.localizedDescription)"
             }
         }
-        .alert("Presets", isPresented: Binding(
+        .alert(importExportAlertTitle, isPresented: Binding(
             get: { importExportAlert != nil },
             set: { if !$0 { importExportAlert = nil } }
         )) {
@@ -242,7 +238,7 @@ struct DashboardWindowView: View {
             ),
             presenting: pendingDeleteAccount
         ) { account in
-            Button("Remove", role: .destructive) {
+            Button("Remove Provider", role: .destructive) {
                 store.deleteAccount(id: account.id)
                 pendingDeleteAccount = nil
             }
@@ -250,18 +246,23 @@ struct DashboardWindowView: View {
                 pendingDeleteAccount = nil
             }
         } message: { account in
-            Text("This removes \(account.displayName) and its stored credentials from CreditBar.")
+            Text("This removes \(account.displayName), its balance history, and its stored credentials from CreditBar.")
         }
         .onAppear {
             store.scanLocalSubscriptions()
         }
-        .onChange(of: store.shouldPresentAddSheet) { _, shouldOpen in
-            if shouldOpen {
-                let req = store.pendingNewAccountRequest ?? NewAccountDraftRequest()
-                store.shouldPresentAddSheet = false
-                store.pendingNewAccountRequest = nil
-                openAddProvider(req)
+        .onChange(of: store.deepLinkRevealNonce) { _, _ in
+            if let id = store.selectedAccountID,
+               !filteredAccounts.contains(where: { $0.id == id }) {
+                searchText = ""
+                selectedFilter = .all
             }
+        }
+        .onChange(of: selectedFilter) { _, _ in
+            syncSelectionToFilteredAccounts()
+        }
+        .onChange(of: searchText) { _, _ in
+            syncSelectionToFilteredAccounts()
         }
     }
 
@@ -377,6 +378,7 @@ struct DashboardWindowView: View {
                 KeychainApprovalBanner(
                     lockedNames: store.keychainLockedAccountNames,
                     compact: false,
+                    isUnlocking: store.isUnlockingKeychain,
                     onUnlock: {
                         Task { await store.unlockKeychainAndRefresh() }
                     },
@@ -397,7 +399,7 @@ struct DashboardWindowView: View {
                             overviewHeaderRow
                         }
 
-                        if !store.isDemoMode && !store.unconnectedDetectedSubscriptions.isEmpty && (selectedFilter == .all || selectedFilter == .subscriptions) {
+                        if !store.isDemoMode && !store.visibleUnconnectedDetectedSubscriptions.isEmpty && (selectedFilter == .all || selectedFilter == .subscriptions) {
                             detectedSubscriptionsStrip
                         }
 
@@ -562,10 +564,14 @@ struct DashboardWindowView: View {
                 } else if !store.subscriptionAccounts.isEmpty {
                     Text("—")
                         .font(.system(size: 26, weight: .semibold))
-                    Text("Refresh to load active quota windows")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    Text(
+                        store.enabledSubscriptionAccounts.isEmpty
+                            ? "All subscriptions are hidden"
+                            : "Refresh to load active quota windows"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 } else {
                     Text("Not connected")
                         .font(.system(size: 18, weight: .medium))
@@ -724,7 +730,7 @@ struct DashboardWindowView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach(store.unconnectedDetectedSubscriptions) { detected in
+                    ForEach(store.visibleUnconnectedDetectedSubscriptions) { detected in
                         Button {
                             store.connectDetectedSubscription(detected)
                         } label: {
@@ -746,6 +752,20 @@ struct DashboardWindowView: View {
                     }
                 }
             }
+
+            Button {
+                for detected in store.visibleUnconnectedDetectedSubscriptions {
+                    store.dismissDetectedSubscription(detected.provider)
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Dismiss detected local apps banner")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -854,6 +874,7 @@ struct DashboardWindowView: View {
                     DashboardAPICreditRow(
                         account: account,
                         snapshot: store.snapshots[account.id],
+                        preferences: store.preferences,
                         history: store.historyPoints(for: account.id, days: 7),
                         burnRate: store.dailyBurnRate(for: account.id),
                         daysRemaining: store.estimatedDaysRemaining(for: account.id),
@@ -921,7 +942,10 @@ struct DashboardWindowView: View {
                     Text("Detected on this Mac")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
-                    HStack(spacing: 8) {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 145, maximum: 200), spacing: 8)],
+                        spacing: 8
+                    ) {
                         ForEach(store.detectedLocalSubscriptions) { detected in
                             Button {
                                 store.connectDetectedSubscription(detected)
@@ -937,11 +961,20 @@ struct DashboardWindowView: View {
                                     )
                                     Text("Connect \(detected.provider.displayName)")
                                         .font(.caption.weight(.medium))
+                                        .lineLimit(1)
                                 }
+                                .frame(maxWidth: .infinity)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
                             }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                    .frame(maxWidth: 480)
+
+                    if store.detectedLocalSubscriptions.count > 1 {
+                        AccentLinkButton("Connect all detected (\(store.detectedLocalSubscriptions.count))") {
+                            store.connectAllDetectedSubscriptions()
                         }
                     }
                 }
@@ -1040,8 +1073,21 @@ struct DashboardWindowView: View {
     }
 
     private func openEditProvider(_ account: TrackedAccount) {
+        if store.isAddProviderWindowOpen && store.isAddProviderSigningIn {
+            WindowLauncher.focusAddProviderIfOpen()
+            return
+        }
         store.prepareStandaloneEdit(account)
         WindowLauncher.openAddProvider(using: openWindow)
+    }
+
+    private func syncSelectionToFilteredAccounts() {
+        guard !filteredAccounts.isEmpty else { return }
+        if let id = store.selectedAccountID,
+           filteredAccounts.contains(where: { $0.id == id }) {
+            return
+        }
+        store.selectedAccountID = filteredAccounts.first?.id
     }
 
     private func selectAccount(_ account: TrackedAccount) {
@@ -1156,10 +1202,17 @@ struct DashboardWindowView: View {
 
     private var selectedAccount: TrackedAccount? {
         if let id = store.selectedAccountID,
+           let match = filteredAccounts.first(where: { $0.id == id }) {
+            return match
+        }
+        if let firstFiltered = filteredAccounts.first {
+            return firstFiltered
+        }
+        if let id = store.selectedAccountID,
            let match = store.accounts.first(where: { $0.id == id }) {
             return match
         }
-        return filteredAccounts.first
+        return store.sortedAccounts.first
     }
 
     private struct DailyTotalPoint {
@@ -1204,9 +1257,11 @@ struct DashboardWindowView: View {
                 let count = try store.importPresets(from: data)
                 store.statusBannerMessage = "Imported \(count) provider preset\(count == 1 ? "" : "s")."
             } catch {
+                importExportAlertTitle = "Preset Import"
                 importExportAlert = "Invalid preset JSON: \(error.localizedDescription)"
             }
         case .failure(let error):
+            importExportAlertTitle = "Preset Import"
             importExportAlert = "Import failed: \(error.localizedDescription)"
         }
     }
@@ -1282,7 +1337,17 @@ private struct DashboardSubscriptionCard: View {
 
                     HStack(spacing: 5) {
                         StatusDot(status: snapshot?.status, size: 6)
-                        Text(snapshot?.isError == true ? (snapshot?.errorMessage ?? "Sign-in needed") : account.hostDisplay)
+                        let subtitle: String = {
+                            if snapshot?.isError == true {
+                                return snapshot?.errorMessage ?? "Sign-in needed"
+                            }
+                            if !preferences.showAccountEmail,
+                               let auth = account.subscriptionAuthMode?.label {
+                                return auth
+                            }
+                            return account.hostDisplay
+                        }()
+                        Text(subtitle)
                             .font(.caption)
                             .foregroundStyle(snapshot?.isError == true ? CreditBarTheme.danger : .secondary)
                             .lineLimit(1)
@@ -1535,6 +1600,7 @@ private struct DashboardCompactSubscriptionRow: View {
 private struct DashboardAPICreditRow: View {
     let account: TrackedAccount
     let snapshot: BalanceSnapshot?
+    let preferences: AppPreferences
     let history: [BalanceHistoryPoint]
     let burnRate: Double?
     let daysRemaining: Int?
@@ -1560,7 +1626,8 @@ private struct DashboardAPICreditRow: View {
     }
 
     private var secondaryMetricText: String {
-        if let pace = BalanceFormatter.paceSummary(
+        if preferences.showBurnRate && account.showBurnRate,
+           let pace = BalanceFormatter.paceSummary(
             dailyBurnRate: burnRate,
             daysRemaining: daysRemaining,
             currency: currency
@@ -1656,7 +1723,7 @@ private struct DashboardAPICreditRow: View {
                             x: .value("T", pt.timestamp),
                             y: .value("Bal", pt.remaining)
                         )
-                        .foregroundStyle(CreditBarTheme.gaugeColor(for: snapshot?.status))
+                        .foregroundStyle(CreditBarTheme.gaugeColor(for: snapshot?.status, style: preferences.gaugeColorStyle))
                         .lineStyle(StrokeStyle(lineWidth: 1.4))
                         .interpolationMethod(.monotone)
                     }
@@ -1704,12 +1771,13 @@ private struct DashboardAPICreditRow: View {
                 }
             }
 
-            if !compact, let fraction = snapshot?.remainingFraction(referenceBudget: account.referenceBudget) {
+            if !compact && preferences.showProgressBars,
+               let fraction = snapshot?.remainingFraction(referenceBudget: account.referenceBudget) {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.primary.opacity(0.07))
                         Capsule()
-                            .fill(CreditBarTheme.gaugeColor(for: snapshot?.status))
+                            .fill(CreditBarTheme.gaugeColor(for: snapshot?.status, style: preferences.gaugeColorStyle))
                             .frame(width: max(3, geo.size.width * fraction))
                     }
                 }

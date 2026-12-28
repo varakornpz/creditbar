@@ -21,6 +21,11 @@ struct AccountDetailPanel: View {
     let account: TrackedAccount
     let onEdit: () -> Void
 
+    private enum InlineField: Hashable {
+        case lowAlert
+        case refBudget
+    }
+
     @State private var showingRawJSON = false
     @State private var showingDeleteConfirm = false
     @State private var historyRange: HistoryRangeOption = .month
@@ -28,6 +33,8 @@ struct AccountDetailPanel: View {
     @State private var copiedBalance = false
     @State private var lowAlertDraft: String = ""
     @State private var refBudgetDraft: String = ""
+    @State private var savedThresholdPulse = false
+    @FocusState private var focusedField: InlineField?
 
     private var snapshot: BalanceSnapshot? { store.snapshots[account.id] }
     private var history: [BalanceHistoryPoint] { store.historyPoints(for: account.id, days: historyRange.rawValue) }
@@ -74,24 +81,33 @@ struct AccountDetailPanel: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear(perform: syncInlineDrafts)
+        .onDisappear {
+            commitActiveThresholdDraftIfNeeded()
+        }
+        .onChange(of: focusedField) { oldValue, newValue in
+            if oldValue != nil && oldValue != newValue {
+                commitActiveThresholdDraftIfNeeded()
+            }
+        }
         .onChange(of: account.id) { _, _ in
             hoveredPoint = nil
             copiedBalance = false
+            savedThresholdPulse = false
+            focusedField = nil
             syncInlineDrafts()
         }
         .onChange(of: account.lowBalanceThreshold) { _, _ in syncInlineDrafts() }
         .onChange(of: account.referenceBudget) { _, _ in syncInlineDrafts() }
-        .confirmationDialog(
+        .alert(
             "Remove \(account.displayName)?",
-            isPresented: $showingDeleteConfirm,
-            titleVisibility: .visible
+            isPresented: $showingDeleteConfirm
         ) {
-            Button("Delete provider & credentials", role: .destructive) {
+            Button("Remove Provider", role: .destructive) {
                 store.deleteAccount(id: account.id)
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This removes the stored token/key from macOS Keychain and clears its local history.")
+            Text("This removes \(account.displayName), its balance history, and its stored credentials from CreditBar.")
         }
     }
 
@@ -168,9 +184,15 @@ struct AccountDetailPanel: View {
                 .foregroundStyle(.secondary)
 
             if let windows = snapshot?.quotaWindows, !windows.isEmpty {
+                let metricStyle = store.preferences.quotaMetricStyle
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(windows) { window in
                         let isHidden = account.hiddenQuotaWindowIDs.contains(window.id)
+                        let primaryPct = BalanceFormatter.formatPercent(window.displayedPercent(style: metricStyle))
+                        let secondaryPct = metricStyle == .used
+                            ? "\(BalanceFormatter.formatPercent(window.remainingPercent)) left"
+                            : "\(BalanceFormatter.formatPercent(window.usedPercent)) used"
+
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 Text(window.displayTitle)
@@ -185,28 +207,30 @@ struct AccountDetailPanel: View {
                                         .background(Capsule().fill(Color.primary.opacity(0.05)))
                                 }
                                 Spacer()
-                                Text("\(BalanceFormatter.formatPercent(window.remainingPercent)) left")
+                                Text("\(primaryPct) \(metricStyle.shortSuffix)")
                                     .font(.subheadline.weight(.semibold))
                                     .monospacedDigit()
                             }
 
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(Color.primary.opacity(0.08))
-                                    Capsule()
-                                        .fill(CreditBarTheme.quotaGaugeColor(
-                                            remainingPercent: window.remainingPercent,
-                                            lowThreshold: account.lowBalanceThreshold ?? 15.0,
-                                            style: store.preferences.gaugeColorStyle
-                                        ))
-                                        .opacity(isHidden ? 0.45 : 1.0)
-                                        .frame(width: max(4, geo.size.width * window.remainingFraction))
+                            if store.preferences.showProgressBars {
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(Color.primary.opacity(0.08))
+                                        Capsule()
+                                            .fill(CreditBarTheme.quotaGaugeColor(
+                                                remainingPercent: window.remainingPercent,
+                                                lowThreshold: account.lowBalanceThreshold ?? 15.0,
+                                                style: store.preferences.gaugeColorStyle
+                                            ))
+                                            .opacity(isHidden ? 0.45 : 1.0)
+                                            .frame(width: max(4, geo.size.width * window.displayedFraction(style: metricStyle)))
+                                    }
                                 }
+                                .frame(height: 5.5)
                             }
-                            .frame(height: 5.5)
 
                             HStack(spacing: 4) {
-                                Text("\(BalanceFormatter.formatPercent(window.usedPercent)) used")
+                                Text(secondaryPct)
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
@@ -216,7 +240,8 @@ struct AccountDetailPanel: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 4)
-                                if let reset = BalanceFormatter.compactResetCountdown(until: window.resetsAt) {
+                                if store.preferences.showResetCountdown,
+                                   let reset = BalanceFormatter.compactResetCountdown(until: window.resetsAt) {
                                     if let exact = BalanceFormatter.exactResetTime(window.resetsAt) {
                                         Text("\(reset) · \(exact)")
                                             .font(.caption2)
@@ -247,10 +272,19 @@ struct AccountDetailPanel: View {
                     }
                 }
             } else if snapshot?.isError == true {
+                let isNetworkError = snapshot?.status == .networkError
                 errorCallout(
                     snapshot?.errorMessage ?? "Authentication error",
-                    actionTitle: snapshot?.status == .authError ? "Sign in again" : "Edit provider",
-                    action: onEdit
+                    actionTitle: isNetworkError
+                        ? "Retry"
+                        : (snapshot?.status == .authError ? "Sign in again" : "Edit provider"),
+                    action: {
+                        if isNetworkError {
+                            Task { await store.refreshAccount(id: account.id) }
+                        } else {
+                            onEdit()
+                        }
+                    }
                 )
             } else {
                 Text("No quota data synced yet. Click Refresh or Edit to sign in.")
@@ -268,11 +302,21 @@ struct AccountDetailPanel: View {
     private var subscriptionQuickControlsBlock: some View {
         let windows = snapshot?.quotaWindows ?? []
         let activeIDs = Set(account.visibleQuotaWindows(from: windows).map(\.id))
+        let showsExtraSpendToggle = (account.subscriptionProvider?.supportsExtraSpend ?? false) || snapshot?.extraSpendText != nil
 
         return VStack(alignment: .leading, spacing: 8) {
-            Text("Quick Controls")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
+            HStack {
+                Text("Quick Controls")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if savedThresholdPulse {
+                    Label("Saved", systemImage: "checkmark")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(CreditBarTheme.healthy)
+                        .transition(.opacity)
+                }
+            }
 
             VStack(spacing: 8) {
                 HStack {
@@ -313,6 +357,23 @@ struct AccountDetailPanel: View {
                     }
                 }
 
+                if showsExtraSpendToggle {
+                    Divider().opacity(0.6)
+                    HStack {
+                        Text("Show extra usage spend")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Toggle("", isOn: Binding(
+                            get: { account.showExtraSpend },
+                            set: { store.setShowExtraSpend(accountID: account.id, show: $0) }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                    }
+                }
+
                 Divider().opacity(0.6)
 
                 HStack(spacing: 8) {
@@ -325,7 +386,11 @@ struct AccountDetailPanel: View {
                         .font(.caption.monospacedDigit())
                         .multilineTextAlignment(.trailing)
                         .frame(width: 52)
-                        .onSubmit(commitSubscriptionThreshold)
+                        .focused($focusedField, equals: .lowAlert)
+                        .onSubmit {
+                            commitSubscriptionThreshold()
+                            focusedField = nil
+                        }
                     Text("%")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -406,15 +471,17 @@ struct AccountDetailPanel: View {
             case .apiTotal(let total):
                 if let fraction = snapshot?.remainingFraction(referenceBudget: nil) {
                     VStack(alignment: .leading, spacing: 4) {
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.primary.opacity(0.08))
-                                Capsule()
-                                    .fill(CreditBarTheme.gaugeColor(for: snapshot?.status))
-                                    .frame(width: max(4, geo.size.width * fraction))
+                        if store.preferences.showProgressBars {
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Color.primary.opacity(0.08))
+                                    Capsule()
+                                        .fill(CreditBarTheme.gaugeColor(for: snapshot?.status, style: store.preferences.gaugeColorStyle))
+                                        .frame(width: max(4, geo.size.width * fraction))
+                                }
                             }
+                            .frame(height: 5)
                         }
-                        .frame(height: 5)
 
                         HStack {
                             if let used = snapshot?.used {
@@ -434,15 +501,17 @@ struct AccountDetailPanel: View {
             case .referenceBudget(let ref):
                 if let fraction = snapshot?.remainingFraction(referenceBudget: ref) {
                     VStack(alignment: .leading, spacing: 4) {
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.primary.opacity(0.08))
-                                Capsule()
-                                    .fill(CreditBarTheme.gaugeColor(for: snapshot?.status))
-                                    .frame(width: max(4, geo.size.width * fraction))
+                        if store.preferences.showProgressBars {
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Color.primary.opacity(0.08))
+                                    Capsule()
+                                        .fill(CreditBarTheme.gaugeColor(for: snapshot?.status, style: store.preferences.gaugeColorStyle))
+                                        .frame(width: max(4, geo.size.width * fraction))
+                                }
                             }
+                            .frame(height: 5)
                         }
-                        .frame(height: 5)
 
                         HStack {
                             Text("\(Int((fraction * 100).rounded()))% of reference")
@@ -464,12 +533,20 @@ struct AccountDetailPanel: View {
             }
 
             if let error = snapshot?.errorMessage {
+                let isNetworkError = snapshot?.status == .networkError
                 let actionLabel: String? = switch snapshot?.status {
                 case .parseError: "Fix JSONPath"
                 case .authError: "Update API key"
+                case .networkError: "Retry"
                 default: nil
                 }
-                errorCallout(error, actionTitle: actionLabel, action: onEdit)
+                errorCallout(error, actionTitle: actionLabel) {
+                    if isNetworkError {
+                        Task { await store.refreshAccount(id: account.id) }
+                    } else {
+                        onEdit()
+                    }
+                }
             }
 
             Divider()
@@ -516,7 +593,7 @@ struct AccountDetailPanel: View {
 
     private var historyChartBlock: some View {
         let currency = snapshot?.currency ?? account.defaultCurrency
-        let chartColor = CreditBarTheme.gaugeColor(for: snapshot?.status)
+        let chartColor = CreditBarTheme.gaugeColor(for: snapshot?.status, style: store.preferences.gaugeColorStyle)
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
@@ -623,12 +700,16 @@ struct AccountDetailPanel: View {
                 .padding(.vertical, 12)
                 .hairlineSurface(cornerRadius: 10)
             } else {
-                Text("History appears after two or more balance syncs.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-                    .hairlineSurface(cornerRadius: 10)
+                Text(
+                    historyRange == .week
+                        ? "Fewer than two balance syncs in the last 7 days."
+                        : "History appears after two or more balance syncs."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .hairlineSurface(cornerRadius: 10)
             }
         }
     }
@@ -639,9 +720,18 @@ struct AccountDetailPanel: View {
         let currency = snapshot?.currency ?? account.defaultCurrency
 
         return VStack(alignment: .leading, spacing: 8) {
-            Text("Quick Controls")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
+            HStack {
+                Text("Quick Controls")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if savedThresholdPulse {
+                    Label("Saved", systemImage: "checkmark")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(CreditBarTheme.healthy)
+                        .transition(.opacity)
+                }
+            }
 
             VStack(spacing: 8) {
                 HStack {
@@ -685,7 +775,11 @@ struct AccountDetailPanel: View {
                         .font(.caption.monospacedDigit())
                         .multilineTextAlignment(.trailing)
                         .frame(width: 68)
-                        .onSubmit(commitAPIThresholds)
+                        .focused($focusedField, equals: .lowAlert)
+                        .onSubmit {
+                            commitAPIThresholds()
+                            focusedField = nil
+                        }
                     Text(currency)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -702,7 +796,11 @@ struct AccountDetailPanel: View {
                         .font(.caption.monospacedDigit())
                         .multilineTextAlignment(.trailing)
                         .frame(width: 68)
-                        .onSubmit(commitAPIThresholds)
+                        .focused($focusedField, equals: .refBudget)
+                        .onSubmit {
+                            commitAPIThresholds()
+                            focusedField = nil
+                        }
                     Text(currency)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -881,10 +979,31 @@ struct AccountDetailPanel: View {
         }
     }
 
+    private func commitActiveThresholdDraftIfNeeded() {
+        if account.isSubscription {
+            commitSubscriptionThreshold()
+        } else {
+            commitAPIThresholds()
+        }
+    }
+
+    private func flashSavedPulse() {
+        withAnimation(.easeInOut(duration: 0.15)) {
+            savedThresholdPulse = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                savedThresholdPulse = false
+            }
+        }
+    }
+
     private func commitSubscriptionThreshold() {
         let trimmed = lowAlertDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let parsed = trimmed.isEmpty ? nil : min(max(Double(trimmed) ?? 15, 1), 99)
+        guard parsed != account.lowBalanceThreshold else { return }
         store.updateQuickThresholds(accountID: account.id, lowBalanceThreshold: parsed)
+        flashSavedPulse()
     }
 
     private func commitAPIThresholds() {
@@ -897,12 +1016,14 @@ struct AccountDetailPanel: View {
         } else {
             refVal = nil
         }
+        guard lowVal != account.lowBalanceThreshold || refVal != account.referenceBudget else { return }
         store.updateQuickThresholds(
             accountID: account.id,
             lowBalanceThreshold: lowVal,
             referenceBudget: refVal,
             updateReferenceBudget: true
         )
+        flashSavedPulse()
     }
 
     private func nearestHistoryPoint(to date: Date) -> BalanceHistoryPoint? {

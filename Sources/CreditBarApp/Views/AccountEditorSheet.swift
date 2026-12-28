@@ -14,6 +14,7 @@ struct AccountEditorSheet: View {
     // Common state
     @State private var accountKind: AccountKind = .subscription
     @State private var displayName: String = ""
+    @State private var lastAutoDisplayName: String = ""
     @State private var isPinnedToMenuBar: Bool = false
 
     // Subscription state
@@ -76,31 +77,49 @@ struct AccountEditorSheet: View {
         VStack(spacing: 0) {
             sheetHeader
             Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if existingAccount == nil {
-                        accountKindSwitcher
-                    }
-
-                    if accountKind == .subscription {
-                        subscriptionProviderPicker
-                        subscriptionAuthSection
-                        subscriptionIdentitySection
-                        liveTesterSection
-                    } else {
-                        if existingAccount == nil {
-                            presetPickerSection
+            ScrollViewReader { outerProxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let existing = existingAccount,
+                           store.keychainLockedAccountIDs.contains(existing.id) {
+                            keychainLockedEditNotice(for: existing)
                         }
-                        identityAndSecretSection
-                        advancedEndpointSection
-                        liveTesterSection
+
+                        if existingAccount == nil {
+                            accountKindSwitcher
+                        }
+
+                        if accountKind == .subscription {
+                            subscriptionProviderPicker
+                            subscriptionAuthSection
+                            subscriptionIdentitySection
+                            liveTesterSection
+                                .id("live-test-section")
+                        } else {
+                            if existingAccount == nil {
+                                presetPickerSection
+                            } else {
+                                existingAPIPresetSummaryCard
+                            }
+                            identityAndSecretSection
+                            advancedEndpointSection
+                            liveTesterSection
+                                .id("live-test-section")
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+                    .suppressAppKitScrollBars()
+                }
+                .cleanScrollIndicators()
+                .onChange(of: testResult != nil) { _, hasResult in
+                    if hasResult {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            outerProxy.scrollTo("live-test-section", anchor: .bottom)
+                        }
                     }
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 14)
-                .suppressAppKitScrollBars()
             }
-            .cleanScrollIndicators()
             Divider()
             sheetFooter
         }
@@ -120,6 +139,7 @@ struct AccountEditorSheet: View {
                 Button("Update Existing") {
                     var updated = payload.draft
                     updated.id = payload.match.existing.id
+                    updated.isEnabled = payload.match.existing.isEnabled
                     updated.sortOrder = payload.match.existing.sortOrder
                     updated.createdAt = payload.match.existing.createdAt
                     updated.hiddenQuotaWindowIDs = payload.match.existing.hiddenQuotaWindowIDs
@@ -188,13 +208,59 @@ struct AccountEditorSheet: View {
                 )
                 .accessibilityLabel(store.isAddProviderFloating ? "Unpin window" : "Keep window on top")
             }
-            Button("Cancel") {
-                closeEditor()
-            }
-            .keyboardShortcut(.cancelAction)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
+    }
+
+    private func keychainLockedEditNotice(for account: TrackedAccount) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "lock.shield.fill")
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(CreditBarTheme.warning)
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text("Saved credential is locked in Keychain")
+                    .font(.caption.weight(.semibold))
+                Text("Click Unlock to load your existing key, or paste a new key below to replace it.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Button(store.isUnlockingKeychain ? "Unlocking…" : "Unlock") {
+                Task {
+                    await store.unlockKeychainAndRefresh()
+                    reloadExistingSecretIfUnlocked(account)
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(store.isUnlockingKeychain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(CreditBarTheme.warning.opacity(0.11))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(CreditBarTheme.warning.opacity(0.32), lineWidth: 1)
+        )
+    }
+
+    private func reloadExistingSecretIfUnlocked(_ account: TrackedAccount) {
+        let saved = store.loadAPIKey(for: account.id)
+        guard !saved.isEmpty else { return }
+        if account.isSubscription {
+            if let bundle = SubscriptionTokenBundle.decode(from: saved) {
+                tokenBundle = bundle
+                if subscriptionAuthMode == .manualToken {
+                    manualTokenText = bundle.accessToken
+                }
+            }
+        } else {
+            apiKey = saved
+        }
     }
 
     private var accountKindSwitcher: some View {
@@ -370,6 +436,20 @@ struct AccountEditorSheet: View {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(Color.primary.opacity(0.025))
                 )
+                .overlay(alignment: .bottom) {
+                    if filteredSubscriptionProviders.count > 9 {
+                        LinearGradient(
+                            colors: [
+                                Color.clear,
+                                Color(nsColor: .windowBackgroundColor).opacity(0.75)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 16)
+                        .allowsHitTesting(false)
+                    }
+                }
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(CreditBarTheme.cardBorder, lineWidth: 1)
@@ -590,11 +670,11 @@ struct AccountEditorSheet: View {
                                     TextField("Optional: paste redirect URL or code here", text: $pastedCodeText)
                                         .textFieldStyle(.roundedBorder)
                                         .font(.system(size: 11.5, design: .monospaced))
-                                    Button("Submit") {
-                                        let trimmed = pastedCodeText.trimmingCharacters(in: .whitespacesAndNewlines)
-                                        if !trimmed.isEmpty {
-                                            pastedCodeContinuation?.yield(trimmed)
+                                        .onSubmit {
+                                            submitPastedOAuthCode()
                                         }
+                                    Button("Submit") {
+                                        submitPastedOAuthCode()
                                     }
                                     .buttonStyle(.bordered)
                                     .controlSize(.small)
@@ -621,7 +701,7 @@ struct AccountEditorSheet: View {
                     } label: {
                         Label(subscriptionProvider.signInButtonTitle, systemImage: "safari")
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.borderedProminent)
                     .controlSize(.regular)
                     .fixedSize()
                 }
@@ -895,11 +975,71 @@ struct AccountEditorSheet: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(Color.primary.opacity(0.025))
             )
+            .overlay(alignment: .bottom) {
+                if filteredAPIPresets.count > 9 {
+                    LinearGradient(
+                        colors: [
+                            Color.clear,
+                            Color(nsColor: .windowBackgroundColor).opacity(0.75)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 16)
+                    .allowsHitTesting(false)
+                }
+            }
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(CreditBarTheme.cardBorder, lineWidth: 1)
             )
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            if let note = currentPreset?.notes, !note.isEmpty {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 1.5)
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 2)
+            }
+        }
+    }
+
+    private var existingAPIPresetSummaryCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("API Provider")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            HStack(spacing: 10) {
+                ProviderMarkView(
+                    presetID: selectedPresetID,
+                    iconName: existingAccount?.iconName ?? currentPreset?.iconName,
+                    fallbackSymbol: existingAccount?.iconSymbol ?? currentPreset?.iconSymbol ?? "creditcard",
+                    size: 18,
+                    inset: 0.04,
+                    tint: .primary
+                )
+                .frame(width: 22, height: 22)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(currentPreset?.name ?? existingAccount?.displayName ?? "Custom API")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(currentPreset?.category ?? existingAccount?.category ?? "Prepaid API")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .hairlineSurface(cornerRadius: 8)
 
             if let note = currentPreset?.notes, !note.isEmpty {
                 HStack(alignment: .top, spacing: 6) {
@@ -1265,6 +1405,7 @@ struct AccountEditorSheet: View {
                                     Button {
                                         remainingPathsText = field.path
                                         showAdvancedConfig = true
+                                        reparseTestResultLocally(path: field.path, value: field.value)
                                     } label: {
                                         HStack(spacing: 4) {
                                             Text(field.path)
@@ -1338,12 +1479,7 @@ struct AccountEditorSheet: View {
 
     private var sheetFooter: some View {
         HStack(spacing: 8) {
-            if accountKind == .subscription && !canSave && !isSigningIn {
-                Text(subscriptionFooterHint)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            } else if let dup = currentDuplicateMatch {
+            if let dup = currentDuplicateMatch {
                 HStack(spacing: 5) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.caption2)
@@ -1357,14 +1493,37 @@ struct AccountEditorSheet: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 }
+            } else if accountKind == .subscription && !canSave && !isSigningIn {
+                Text(subscriptionFooterHint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else if accountKind == .apiCredit, let apiHint = apiCreditFooterHint {
+                Text(apiHint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            Spacer()
-            Button("Save Provider") {
-                handleSaveAction()
+            Spacer(minLength: 8)
+            Button("Cancel") {
+                closeEditor()
             }
-            .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
-            .disabled(!canSave)
+            .keyboardShortcut(.cancelAction)
+
+            if isSigningIn {
+                Button(existingAccount == nil ? "Add Provider" : "Save Changes") {
+                    handleSaveAction()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(true)
+            } else {
+                Button(existingAccount == nil ? "Add Provider" : "Save Changes") {
+                    handleSaveAction()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canSave)
+            }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
@@ -1407,11 +1566,41 @@ struct AccountEditorSheet: View {
 
     // MARK: - Validation & Helpers
 
+    private var apiCreditFooterHint: String? {
+        if !hasValidEndpointURL {
+            return "Enter a valid http:// or https:// balance endpoint URL."
+        }
+        if !hasConfiguredBalancePaths {
+            return "Configure a Remaining path (or Total + Used paths) in Endpoint Mapping."
+        }
+        let requiresAuth = !authHeaderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if existingAccount == nil && requiresAuth && apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !store.isDemoMode {
+            return "Paste your API key to authenticate requests."
+        }
+        return nil
+    }
+
+    private var hasValidEndpointURL: Bool {
+        let trimmed = endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              let host = url.host, !host.isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    private var hasConfiguredBalancePaths: Bool {
+        !splitPaths(remainingPathsText).isEmpty
+            || (!splitPaths(totalPathsText).isEmpty && !splitPaths(usedPathsText).isEmpty)
+    }
+
     private var canTest: Bool {
         if accountKind == .subscription {
             return store.isDemoMode || !resolvedSecretToSave().isEmpty || (subscriptionAuthMode == .localApp && detectedLocal != nil)
         }
-        return !endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return hasValidEndpointURL
     }
 
     private var canSave: Bool {
@@ -1428,7 +1617,12 @@ struct AccountEditorSheet: View {
                 return !manualTokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || existingAccount != nil
             }
         }
-        return !endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard hasValidEndpointURL && hasConfiguredBalancePaths else { return false }
+        let requiresAuth = !authHeaderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if existingAccount == nil && requiresAuth && !store.isDemoMode {
+            return !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return true
     }
 
     private var currentPreset: ProviderPreset? {
@@ -1511,7 +1705,11 @@ struct AccountEditorSheet: View {
     }
 
     private func applySubscriptionProvider(_ provider: SubscriptionProvider) {
-        displayName = provider.displayName
+        let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedName.isEmpty || trimmedName == lastAutoDisplayName {
+            displayName = provider.displayName
+        }
+        lastAutoDisplayName = provider.displayName
         tokenBundle = nil
         manualTokenText = ""
         accountEmail = ""
@@ -1542,7 +1740,11 @@ struct AccountEditorSheet: View {
     }
 
     private func applyPreset(_ preset: ProviderPreset) {
-        displayName = preset.name
+        let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedName.isEmpty || trimmedName == lastAutoDisplayName {
+            displayName = preset.name
+        }
+        lastAutoDisplayName = preset.name
         method = preset.method
         endpointURL = preset.endpointURL
         authHeaderName = preset.authHeaderName
@@ -1555,6 +1757,29 @@ struct AccountEditorSheet: View {
         defaultCurrency = preset.defaultCurrency
         showAdvancedConfig = ["custom-json", "oneapi-proxy"].contains(preset.id)
         testResult = nil
+    }
+
+    private func submitPastedOAuthCode() {
+        let trimmed = pastedCodeText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            pastedCodeContinuation?.yield(trimmed)
+        }
+    }
+
+    private func reparseTestResultLocally(path: String, value: Double) {
+        guard var updated = testResult else { return }
+        updated.snapshot.remaining = value
+        updated.snapshot.matchedRemainingPath = path
+        updated.snapshot.errorMessage = nil
+        let lowThreshold = Double(lowBalanceThresholdText.trimmingCharacters(in: .whitespacesAndNewlines))
+        if value <= 0 {
+            updated.snapshot.status = .depleted
+        } else if let lowThreshold, value <= lowThreshold {
+            updated.snapshot.status = .lowBalance
+        } else {
+            updated.snapshot.status = .ok
+        }
+        testResult = updated
     }
 
     private func startBrowserSignIn() {
@@ -1587,6 +1812,9 @@ struct AccountEditorSheet: View {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(userCode, forType: .string)
                                 self.copiedDeviceCode = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                                    self.copiedDeviceCode = false
+                                }
                                 NSWorkspace.shared.open(verifyURL)
                             }
                         }
@@ -1678,11 +1906,13 @@ struct AccountEditorSheet: View {
                 displayName: displayName.trimmingCharacters(in: .whitespacesAndNewlines),
                 authMode: subscriptionAuthMode,
                 accountEmail: trimmedEmail.isEmpty ? nil : trimmedEmail,
+                isEnabled: existingAccount?.isEnabled ?? true,
                 isPinnedToMenuBar: isPinnedToMenuBar,
                 lowQuotaThresholdPercent: threshold,
                 hiddenQuotaWindowIDs: existingAccount?.hiddenQuotaWindowIDs ?? [],
                 showExtraSpend: existingAccount?.showExtraSpend ?? true,
-                sortOrder: existingAccount?.sortOrder ?? store.accounts.count
+                sortOrder: existingAccount?.sortOrder ?? store.accounts.count,
+                createdAt: existingAccount?.createdAt ?? Date()
             )
         }
 
