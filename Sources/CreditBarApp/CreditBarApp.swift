@@ -91,6 +91,10 @@ final class AppWindowCoordinator {
         accessoryRevertWorkItem = nil
         if NSApplication.shared.activationPolicy() != .regular {
             NSApplication.shared.setActivationPolicy(.regular)
+            AppDockIcon.apply()
+            DispatchQueue.main.async {
+                AppDockIcon.apply()
+            }
         }
     }
 
@@ -104,8 +108,10 @@ final class AppWindowCoordinator {
             if NSApplication.shared.activationPolicy() != .regular {
                 let activeWindow = NSApplication.shared.keyWindow ?? NSApplication.shared.mainWindow
                 NSApplication.shared.setActivationPolicy(.regular)
-                if let activeWindow {
-                    DispatchQueue.main.async {
+                AppDockIcon.apply()
+                DispatchQueue.main.async {
+                    AppDockIcon.apply()
+                    if let activeWindow {
                         NSApplication.shared.activate(ignoringOtherApps: true)
                         activeWindow.makeKeyAndOrderFront(nil)
                         activeWindow.orderFrontRegardless()
@@ -334,6 +340,10 @@ final class CreditBarAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        AppDockIcon.apply()
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }
@@ -524,6 +534,25 @@ struct CreditBarApp: App {
         default:
             WindowLauncher.openDashboard(using: openWindow)
         }
+    }
+}
+
+@MainActor
+enum AppDockIcon {
+    static let image: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns") else {
+            return nil
+        }
+        return NSImage(contentsOf: url)
+    }()
+
+    /// Explicitly binds `AppIcon.icns` onto `NSApp.applicationIconImage` and refreshes the Dock tile.
+    /// Needed because `LSUIElement = true` apps transitioning dynamically from `.accessory` to `.regular`
+    /// (and Xcode DerivedData launches) can otherwise show macOS's blank generic app icon in the Dock.
+    static func apply() {
+        guard let image else { return }
+        NSApplication.shared.applicationIconImage = image
+        NSApplication.shared.dockTile.display()
     }
 }
 
