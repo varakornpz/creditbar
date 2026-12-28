@@ -213,20 +213,141 @@ public struct BalanceHistoryPoint: Codable, Identifiable, Hashable, Sendable {
 }
 
 public enum MenuBarDisplayMode: String, Codable, CaseIterable, Sendable, Identifiable {
-    case iconOnly = "iconOnly"
-    case totalUSD = "totalUSD"
     case pinnedAccount = "pinnedAccount"
-    case lowestBalance = "lowestBalance"
+    case mostUrgent = "mostUrgent"
+    case onlyWhenLow = "onlyWhenLow"
+    case iconOnly = "iconOnly"
 
     public var id: String { rawValue }
 
     public var label: String {
         switch self {
-        case .iconOnly: return "Icon only"
-        case .totalUSD: return "Total USD balance"
         case .pinnedAccount: return "Pinned providers"
-        case .lowestBalance: return "Lowest API balance"
+        case .mostUrgent: return "Most urgent"
+        case .onlyWhenLow: return "Only when low"
+        case .iconOnly: return "Icon only"
         }
+    }
+
+    public var summary: String {
+        switch self {
+        case .pinnedAccount:
+            return "Always show your pinned providers side-by-side."
+        case .mostUrgent:
+            return "Show 1 auto-updating slot for whichever subscription or API is closest to running out."
+        case .onlyWhenLow:
+            return "Stay as a minimal icon while healthy; expand automatically when a provider hits Low alert or an error."
+        case .iconOnly:
+            return "Show only the CreditBar icon in the Menu Bar."
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        switch raw {
+        case "pinnedAccount":
+            self = .pinnedAccount
+        case "mostUrgent", "lowestBalance":
+            self = .mostUrgent
+        case "onlyWhenLow":
+            self = .onlyWhenLow
+        case "iconOnly":
+            self = .iconOnly
+        case "totalUSD":
+            self = .pinnedAccount
+        default:
+            self = .pinnedAccount
+        }
+    }
+}
+
+/// Pure, currency-agnostic selection logic for `Most urgent` and `Only when low` Menu Bar modes.
+public enum MenuBarAccountSelector {
+    /// Returns the single enabled account most urgently needing attention across Subscriptions and API Credits.
+    /// Priority: Depleted > Below Low Alert (normalized ratio) > Auth/Fetch Error > Tightest healthy headroom.
+    public static func mostUrgentAccount(
+        accounts: [TrackedAccount],
+        snapshots: [UUID: BalanceSnapshot]
+    ) -> TrackedAccount? {
+        let enabled = accounts.filter(\.isEnabled)
+        guard !enabled.isEmpty else { return nil }
+
+        let ranked: [(account: TrackedAccount, tier: Int, ratio: Double, order: Int)] = enabled.compactMap { account in
+            guard let snap = snapshots[account.id] else { return nil }
+            let score = urgencyScore(for: account, snapshot: snap)
+            return (account, score.tier, score.ratio, account.sortOrder)
+        }
+
+        return ranked
+            .min { lhs, rhs in
+                if lhs.tier != rhs.tier { return lhs.tier < rhs.tier }
+                if abs(lhs.ratio - rhs.ratio) > 0.0001 { return lhs.ratio < rhs.ratio }
+                return lhs.order < rhs.order
+            }?
+            .account
+    }
+
+    /// Returns enabled accounts currently in `.depleted`, `.lowBalance`, or error states, ordered by urgency.
+    public static func alertAccounts(
+        accounts: [TrackedAccount],
+        snapshots: [UUID: BalanceSnapshot]
+    ) -> [TrackedAccount] {
+        accounts
+            .filter(\.isEnabled)
+            .compactMap { account -> (account: TrackedAccount, tier: Int, ratio: Double, order: Int)? in
+                guard let snap = snapshots[account.id], snap.status != .ok else { return nil }
+                let score = urgencyScore(for: account, snapshot: snap)
+                return (account, score.tier, score.ratio, account.sortOrder)
+            }
+            .sorted { lhs, rhs in
+                if lhs.tier != rhs.tier { return lhs.tier < rhs.tier }
+                if abs(lhs.ratio - rhs.ratio) > 0.0001 { return lhs.ratio < rhs.ratio }
+                return lhs.order < rhs.order
+            }
+            .map(\.account)
+    }
+
+    private static func urgencyScore(
+        for account: TrackedAccount,
+        snapshot: BalanceSnapshot
+    ) -> (tier: Int, ratio: Double) {
+        if snapshot.status == .depleted {
+            return (0, 0.0)
+        }
+        if snapshot.status == .lowBalance {
+            if account.isSubscription {
+                let visible = account.visibleQuotaWindows(from: snapshot.quotaWindows)
+                let minPct = visible.map(\.remainingPercent).min() ?? snapshot.lowestRemainingPercent ?? 0
+                let threshold = max(account.lowBalanceThreshold ?? 15.0, 1.0)
+                return (1, min(max(minPct / threshold, 0.0), 1.0))
+            }
+            let remaining = max(snapshot.remaining ?? 0, 0)
+            let threshold = max(account.lowBalanceThreshold ?? 2.0, 0.01)
+            return (1, min(max(remaining / threshold, 0.0), 1.0))
+        }
+        if snapshot.isError {
+            return (2, 0.0)
+        }
+
+        // Healthy (.ok)
+        if account.isSpendOnlyTracker {
+            return (4, 0.0)
+        }
+        if account.isSubscription {
+            let visible = account.visibleQuotaWindows(from: snapshot.quotaWindows)
+            let minPct = visible.map(\.remainingPercent).min() ?? snapshot.lowestRemainingPercent ?? 100.0
+            return (3, min(max(minPct / 100.0, 0.0), 1.0))
+        }
+        if let fraction = snapshot.remainingFraction(referenceBudget: account.referenceBudget) {
+            return (3, min(max(fraction, 0.0), 1.0))
+        }
+        let remaining = max(snapshot.remaining ?? 0, 0)
+        let threshold = max(account.lowBalanceThreshold ?? 2.0, 0.01)
+        // Normalize open-ended prepaid headroom (1x alert = 0.20, 2.5x = 0.50, >=5x = 1.0)
+        // so USD, CNY, and Subscription % compare fairly without currency conversion.
+        let normalizedHeadroom = min(max((remaining / threshold) / 5.0, 0.0), 1.0)
+        return (3, normalizedHeadroom)
     }
 }
 
@@ -317,6 +438,7 @@ public struct AppPreferences: Codable, Hashable, Sendable {
     public var refreshIntervalMinutes: Int
     public var menuBarDisplayMode: MenuBarDisplayMode
     public var menuBarLayoutStyle: MenuBarLayoutStyle
+    public var hideMenuBarValues: Bool
     public var notifyOnLowBalance: Bool
     public var showDockIcon: Bool
 
@@ -338,6 +460,7 @@ public struct AppPreferences: Codable, Hashable, Sendable {
         refreshIntervalMinutes: Int = 15,
         menuBarDisplayMode: MenuBarDisplayMode = .pinnedAccount,
         menuBarLayoutStyle: MenuBarLayoutStyle = .labeledTwoLine,
+        hideMenuBarValues: Bool = false,
         notifyOnLowBalance: Bool = true,
         showDockIcon: Bool = false,
         quotaMetricStyle: QuotaMetricStyle = .remaining,
@@ -354,6 +477,7 @@ public struct AppPreferences: Codable, Hashable, Sendable {
         self.refreshIntervalMinutes = refreshIntervalMinutes
         self.menuBarDisplayMode = menuBarDisplayMode
         self.menuBarLayoutStyle = menuBarLayoutStyle
+        self.hideMenuBarValues = hideMenuBarValues
         self.notifyOnLowBalance = notifyOnLowBalance
         self.showDockIcon = showDockIcon
         self.quotaMetricStyle = quotaMetricStyle
@@ -369,7 +493,7 @@ public struct AppPreferences: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case refreshIntervalMinutes, menuBarDisplayMode, menuBarLayoutStyle, notifyOnLowBalance, showDockIcon
+        case refreshIntervalMinutes, menuBarDisplayMode, menuBarLayoutStyle, hideMenuBarValues, notifyOnLowBalance, showDockIcon
         case quotaMetricStyle, showResetCountdown, showPlanBadge, showAccountEmail
         case showExtraSpend, showBurnRate, showProgressBars
         case theme, popoverDensity, gaugeColorStyle
@@ -380,6 +504,7 @@ public struct AppPreferences: Codable, Hashable, Sendable {
         refreshIntervalMinutes = try c.decodeIfPresent(Int.self, forKey: .refreshIntervalMinutes) ?? 15
         menuBarDisplayMode = try c.decodeIfPresent(MenuBarDisplayMode.self, forKey: .menuBarDisplayMode) ?? .pinnedAccount
         menuBarLayoutStyle = try c.decodeIfPresent(MenuBarLayoutStyle.self, forKey: .menuBarLayoutStyle) ?? .labeledTwoLine
+        hideMenuBarValues = try c.decodeIfPresent(Bool.self, forKey: .hideMenuBarValues) ?? false
         notifyOnLowBalance = try c.decodeIfPresent(Bool.self, forKey: .notifyOnLowBalance) ?? true
         showDockIcon = try c.decodeIfPresent(Bool.self, forKey: .showDockIcon) ?? false
         quotaMetricStyle = try c.decodeIfPresent(QuotaMetricStyle.self, forKey: .quotaMetricStyle) ?? .remaining

@@ -659,20 +659,28 @@ struct SettingsView: View {
 
         settingsSection(title: "Menu Bar") {
             SettingsCard {
-                SettingsRow {
-                    Text("Display mode")
-                    Spacer(minLength: 12)
-                    Picker("", selection: Binding(
-                        get: { store.preferences.menuBarDisplayMode },
-                        set: { newValue in store.updatePreferences { $0.menuBarDisplayMode = newValue } }
-                    )) {
-                        ForEach(MenuBarDisplayMode.allCases) { mode in
-                            Text(mode.label).tag(mode)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 12) {
+                        Text("Show in Menu Bar")
+                        Spacer(minLength: 12)
+                        Picker("", selection: Binding(
+                            get: { store.preferences.menuBarDisplayMode },
+                            set: { newValue in store.updatePreferences { $0.menuBarDisplayMode = newValue } }
+                        )) {
+                            ForEach(MenuBarDisplayMode.allCases) { mode in
+                                Text(mode.label).tag(mode)
+                            }
                         }
+                        .labelsHidden()
+                        .frame(width: 170)
                     }
-                    .labelsHidden()
-                    .frame(width: 170)
+                    Text(store.preferences.menuBarDisplayMode.summary)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
 
                 if store.preferences.menuBarDisplayMode != .iconOnly {
                     SettingsRowDivider()
@@ -691,6 +699,16 @@ struct SettingsView: View {
                         .pickerStyle(.segmented)
                         .frame(width: 260)
                     }
+
+                    SettingsRowDivider()
+                    SettingsToggleRow(
+                        title: "Hide values (Privacy)",
+                        subtitle: "Temporarily mask Menu Bar numbers during screen sharing",
+                        isOn: Binding(
+                            get: { store.preferences.hideMenuBarValues },
+                            set: { newValue in store.updatePreferences { $0.hideMenuBarValues = newValue } }
+                        )
+                    )
                 }
 
                 if store.preferences.menuBarDisplayMode == .pinnedAccount,
@@ -767,7 +785,14 @@ struct SettingsView: View {
                 SettingsRowDivider()
 
                 SettingsRow {
-                    Text("Preview")
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Preview")
+                        if let note = menuBarPreviewNote {
+                            Text(note)
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
                     Spacer(minLength: 12)
                     Group {
                         if let rendered = MenuBarItemRenderer.render(
@@ -1111,9 +1136,22 @@ struct SettingsView: View {
         return Set(visible.map(\.id))
     }
 
+    private var menuBarPreviewNote: String? {
+        if store.preferences.hideMenuBarValues && store.preferences.menuBarDisplayMode != .iconOnly {
+            return "Privacy mode active"
+        }
+        if store.preferences.menuBarDisplayMode == .onlyWhenLow && store.menuBarM2Entries.isEmpty && store.hasEnabledAccounts {
+            return "All healthy · expands on alert"
+        }
+        return nil
+    }
+
     private var menuBarPreviewEntries: [MenuBarM2Entry] {
+        if store.preferences.hideMenuBarValues || store.preferences.menuBarDisplayMode == .iconOnly {
+            return []
+        }
         let live = store.menuBarM2Entries
-        if !live.isEmpty || store.preferences.menuBarDisplayMode == .iconOnly {
+        if !live.isEmpty {
             return live
         }
         switch store.preferences.menuBarDisplayMode {
@@ -1135,10 +1173,32 @@ struct SettingsView: View {
                     )
                 )
             ]
-        case .totalUSD:
-            return [MenuBarM2Entry(markID: nil, content: .single(topLabel: "TOTAL", bottomValue: "$54.97"))]
-        case .lowestBalance:
-            return [MenuBarM2Entry(markID: "openuncensored", content: .single(topLabel: "LOW", bottomValue: "$1.38"))]
+        case .mostUrgent:
+            if store.hasEnabledAccounts {
+                return []
+            }
+            let isUsed = store.preferences.quotaMetricStyle == .used
+            return [
+                MenuBarM2Entry(
+                    markID: "antigravity",
+                    content: .dual(
+                        topTag: "PRO",
+                        topValue: isUsed ? "79%" : "21%",
+                        bottomTag: "FL",
+                        bottomValue: isUsed ? "58%" : "42%"
+                    )
+                )
+            ]
+        case .onlyWhenLow:
+            if store.hasEnabledAccounts {
+                return []
+            }
+            return [
+                MenuBarM2Entry(
+                    markID: "openuncensored",
+                    content: .single(topLabel: "API", bottomValue: "$1.38")
+                )
+            ]
         }
     }
 

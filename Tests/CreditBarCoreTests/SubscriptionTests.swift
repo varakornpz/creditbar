@@ -762,4 +762,77 @@ struct SubscriptionTests {
         #expect(subSnap.compactMultiPinMenuBarValue(visibleWindows: [session], metricStyle: .remaining) == "91%")
         #expect(apiSnap.compactMultiPinMenuBarValue(metricStyle: .remaining) == "$14.25")
     }
+
+    @Test("Migrates legacy MenuBarDisplayMode values and ranks Most Urgent / Only When Low across Subscriptions and APIs")
+    func menuBarDisplayModeAndUrgencyRanking() throws {
+        // Legacy JSON migration
+        let legacyLowest = try JSONDecoder().decode(AppPreferences.self, from: Data(#"{"menuBarDisplayMode":"lowestBalance"}"#.utf8))
+        #expect(legacyLowest.menuBarDisplayMode == .mostUrgent)
+        #expect(legacyLowest.hideMenuBarValues == false)
+
+        let legacyTotal = try JSONDecoder().decode(AppPreferences.self, from: Data(#"{"menuBarDisplayMode":"totalUSD"}"#.utf8))
+        #expect(legacyTotal.menuBarDisplayMode == .pinnedAccount)
+
+        let privacyPrefs = AppPreferences(menuBarDisplayMode: .onlyWhenLow, hideMenuBarValues: true)
+        let decodedPrivacy = try JSONDecoder().decode(AppPreferences.self, from: try JSONEncoder().encode(privacyPrefs))
+        #expect(decodedPrivacy.menuBarDisplayMode == .onlyWhenLow)
+        #expect(decodedPrivacy.hideMenuBarValues == true)
+        #expect(MenuBarDisplayMode.allCases == [.pinnedAccount, .mostUrgent, .onlyWhenLow, .iconOnly])
+
+        // Mixed accounts: ChatGPT (Sub), OpenUncensored (USD API), DeepSeek (CNY API), OpenAI Admin (MTD spend-only)
+        let chatgpt = TrackedAccount.subscription(provider: .chatgpt, lowQuotaThresholdPercent: 15, sortOrder: 0)
+        var openUncensored = TrackedAccount(
+            displayName: "OpenUncensored",
+            presetID: "openuncensored",
+            endpointURL: "https://api.openuncensored.com/v1/credits",
+            lowBalanceThreshold: 2.0,
+            sortOrder: 1
+        )
+        var deepseekCNY = TrackedAccount(
+            displayName: "DeepSeek",
+            presetID: "deepseek",
+            endpointURL: "https://api.deepseek.com/user/balance",
+            defaultCurrency: "CNY",
+            lowBalanceThreshold: 20.0,
+            sortOrder: 2
+        )
+        let openaiAdmin = TrackedAccount(
+            displayName: "OpenAI API",
+            presetID: "openai-admin-costs",
+            endpointURL: "https://api.openai.com/v1/organization/costs",
+            sortOrder: 3
+        )
+        let all = [chatgpt, openUncensored, deepseekCNY, openaiAdmin]
+
+        // 1. All healthy: ChatGPT at 21% beats OpenUncensored ($5 / $2 -> headroom 0.50) and ignores $0 MTD spend-only
+        let healthySnaps: [UUID: BalanceSnapshot] = [
+            chatgpt.id: BalanceSnapshot(accountID: chatgpt.id, status: .ok, quotaWindows: [QuotaWindow(id: "session", label: "Session", usedPercent: 79)]),
+            openUncensored.id: BalanceSnapshot(accountID: openUncensored.id, remaining: 5.0, currency: "USD", status: .ok),
+            deepseekCNY.id: BalanceSnapshot(accountID: deepseekCNY.id, remaining: 80.0, currency: "CNY", status: .ok),
+            openaiAdmin.id: BalanceFetcher.makeAdminCostSnapshot(account: openaiAdmin, monthlySpend: 0.0)
+        ]
+        #expect(MenuBarAccountSelector.mostUrgentAccount(accounts: all, snapshots: healthySnaps)?.id == chatgpt.id)
+        #expect(MenuBarAccountSelector.alertAccounts(accounts: all, snapshots: healthySnaps).isEmpty)
+
+        // 2. Low balance comparison across currencies & %:
+        //    DeepSeek CNY at ¥5 / ¥20 (0.25) beats ChatGPT at 10% / 15% (0.67) and OpenUncensored auth error
+        let alertSnaps: [UUID: BalanceSnapshot] = [
+            chatgpt.id: BalanceSnapshot(accountID: chatgpt.id, status: .lowBalance, quotaWindows: [QuotaWindow(id: "session", label: "Session", usedPercent: 90)]),
+            openUncensored.id: BalanceSnapshot(accountID: openUncensored.id, currency: "USD", status: .authError),
+            deepseekCNY.id: BalanceSnapshot(accountID: deepseekCNY.id, remaining: 5.0, currency: "CNY", status: .lowBalance),
+            openaiAdmin.id: BalanceFetcher.makeAdminCostSnapshot(account: openaiAdmin, monthlySpend: 12.0)
+        ]
+        #expect(MenuBarAccountSelector.mostUrgentAccount(accounts: all, snapshots: alertSnaps)?.id == deepseekCNY.id)
+        let alerts = MenuBarAccountSelector.alertAccounts(accounts: all, snapshots: alertSnaps)
+        #expect(alerts.map(\.id) == [deepseekCNY.id, chatgpt.id, openUncensored.id])
+
+        // 3. Depleted subscription always takes #1 urgency
+        var depletedSnaps = alertSnaps
+        depletedSnaps[chatgpt.id] = BalanceSnapshot(accountID: chatgpt.id, status: .depleted, quotaWindows: [QuotaWindow(id: "session", label: "Session", usedPercent: 100)])
+        #expect(MenuBarAccountSelector.mostUrgentAccount(accounts: all, snapshots: depletedSnaps)?.id == chatgpt.id)
+
+        // Silence unused mutability warnings cleanly
+        openUncensored.isEnabled = true
+        deepseekCNY.isEnabled = true
+    }
 }

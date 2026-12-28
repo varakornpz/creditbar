@@ -277,45 +277,27 @@ final class CreditBarStore {
         return text.isEmpty ? "CreditBar" : "CreditBar: \(text)"
     }
 
-    /// Structured M2 Stacked 2-Line Micro entries rendered into the top macOS Menu Bar.
-    var menuBarM2Entries: [MenuBarM2Entry] {
+    /// Active accounts currently selected to appear in the top macOS Menu Bar under `menuBarDisplayMode`.
+    var menuBarDisplayAccounts: [TrackedAccount] {
+        guard !preferences.hideMenuBarValues else { return [] }
         switch preferences.menuBarDisplayMode {
         case .iconOnly:
             return []
-
         case .pinnedAccount:
-            let pinnedAccounts = sortedAccounts.filter { $0.isPinnedToMenuBar && $0.isEnabled }
-            return pinnedAccounts.compactMap { makeMenuBarM2Entry(for: $0) }
-
-        case .totalUSD:
-            if let primary = totalsByCurrency.first {
-                let formatted = BalanceFormatter.format(primary.total, currency: primary.currency, compact: true)
-                let label = primary.currency.uppercased() == "USD" ? "TOTAL" : primary.currency.uppercased()
-                return [MenuBarM2Entry(markID: nil, content: .single(topLabel: label, bottomValue: formatted))]
-            }
-            if let tight = tightestSubscription, let entry = makeMenuBarM2Entry(for: tight.account) {
-                return [entry]
+            return sortedAccounts.filter { $0.isPinnedToMenuBar && $0.isEnabled }
+        case .mostUrgent:
+            if let urgent = MenuBarAccountSelector.mostUrgentAccount(accounts: sortedAccounts, snapshots: snapshots) {
+                return [urgent]
             }
             return []
-
-        case .lowestBalance:
-            let lowestAccount = apiCreditAccounts
-                .filter { $0.isEnabled && !$0.isSpendOnlyTracker }
-                .compactMap { account -> (TrackedAccount, BalanceSnapshot)? in
-                    guard let snap = snapshots[account.id], snap.remaining != nil else { return nil }
-                    return (account, snap)
-                }
-                .min { ($0.1.remaining ?? .greatestFiniteMagnitude) < ($1.1.remaining ?? .greatestFiniteMagnitude) }
-            if let (account, snap) = lowestAccount, let rem = snap.remaining {
-                let markID = ProviderMarkCatalog.markID(forPresetID: account.presetID, iconName: account.iconName)
-                let formatted = BalanceFormatter.format(rem, currency: snap.currency, compact: true)
-                return [MenuBarM2Entry(markID: markID, content: .single(topLabel: "LOW", bottomValue: formatted))]
-            }
-            if let tight = tightestSubscription, let entry = makeMenuBarM2Entry(for: tight.account) {
-                return [entry]
-            }
-            return []
+        case .onlyWhenLow:
+            return MenuBarAccountSelector.alertAccounts(accounts: sortedAccounts, snapshots: snapshots)
         }
+    }
+
+    /// Structured readout entries rendered into the top macOS Menu Bar.
+    var menuBarM2Entries: [MenuBarM2Entry] {
+        menuBarDisplayAccounts.compactMap { makeMenuBarM2Entry(for: $0) }
     }
 
     private func makeMenuBarM2Entry(for account: TrackedAccount) -> MenuBarM2Entry? {
@@ -325,123 +307,109 @@ final class CreditBarStore {
 
         if account.isSubscription {
             let visible = account.visibleQuotaWindows(from: snap.quotaWindows)
-            guard !visible.isEmpty else { return nil }
-            if visible.count >= 2 {
-                let first = visible[0]
-                let second = visible.dropFirst().first(where: {
-                    $0.periodSeconds == 604_800 || $0.label.localizedCaseInsensitiveContains("weekly")
-                }) ?? visible[1]
+            if !visible.isEmpty {
+                if visible.count >= 2 {
+                    let first = visible[0]
+                    let second = visible.dropFirst().first(where: {
+                        $0.periodSeconds == 604_800 || $0.label.localizedCaseInsensitiveContains("weekly")
+                    }) ?? visible[1]
+                    return MenuBarM2Entry(
+                        markID: markID,
+                        content: .dual(
+                            topTag: MenuBarM2Entry.microTag(for: first),
+                            topValue: BalanceFormatter.formatPercent(first.displayedPercent(style: style)),
+                            bottomTag: MenuBarM2Entry.microTag(for: second),
+                            bottomValue: BalanceFormatter.formatPercent(second.displayedPercent(style: style))
+                        )
+                    )
+                }
+                let only = visible[0]
                 return MenuBarM2Entry(
                     markID: markID,
-                    content: .dual(
-                        topTag: MenuBarM2Entry.microTag(for: first),
-                        topValue: BalanceFormatter.formatPercent(first.displayedPercent(style: style)),
-                        bottomTag: MenuBarM2Entry.microTag(for: second),
-                        bottomValue: BalanceFormatter.formatPercent(second.displayedPercent(style: style))
+                    content: .single(
+                        topLabel: MenuBarM2Entry.microTag(for: only),
+                        bottomValue: BalanceFormatter.formatPercent(only.displayedPercent(style: style))
                     )
                 )
             }
-            let only = visible[0]
-            return MenuBarM2Entry(
-                markID: markID,
-                content: .single(
-                    topLabel: MenuBarM2Entry.microTag(for: only),
-                    bottomValue: BalanceFormatter.formatPercent(only.displayedPercent(style: style))
+            if snap.isError {
+                return MenuBarM2Entry(
+                    markID: markID,
+                    content: .single(topLabel: "ERR", bottomValue: snap.status == .authError ? "Auth" : "Err")
                 )
-            )
+            }
+            return nil
         }
 
-        guard let rem = snap.remaining else { return nil }
-        if account.isSpendOnlyTracker {
-            let spend = snap.used ?? rem
-            let formatted = BalanceFormatter.format(spend, currency: snap.currency, compact: true)
-            return MenuBarM2Entry(markID: markID, content: .single(topLabel: "MTD", bottomValue: formatted))
+        if let rem = snap.remaining {
+            if account.isSpendOnlyTracker {
+                let spend = snap.used ?? rem
+                let formatted = BalanceFormatter.format(spend, currency: snap.currency, compact: true)
+                return MenuBarM2Entry(markID: markID, content: .single(topLabel: "MTD", bottomValue: formatted))
+            }
+            let formatted = BalanceFormatter.format(rem, currency: snap.currency, compact: true)
+            let topLabel: String
+            if let frac = snap.remainingFraction(referenceBudget: account.referenceBudget) {
+                topLabel = "\(Int((frac * 100).rounded()))%"
+            } else {
+                let curr = snap.currency.uppercased()
+                topLabel = curr == "USD" ? "API" : curr
+            }
+            return MenuBarM2Entry(markID: markID, content: .single(topLabel: topLabel, bottomValue: formatted))
         }
-        let formatted = BalanceFormatter.format(rem, currency: snap.currency, compact: true)
-        let topLabel: String
-        if let frac = snap.remainingFraction(referenceBudget: account.referenceBudget) {
-            topLabel = "\(Int((frac * 100).rounded()))%"
-        } else {
-            let curr = snap.currency.uppercased()
-            topLabel = curr == "USD" ? "API" : curr
+        if snap.isError {
+            return MenuBarM2Entry(
+                markID: markID,
+                content: .single(topLabel: "ERR", bottomValue: snap.status == .authError ? "Auth" : "Err")
+            )
         }
-        return MenuBarM2Entry(markID: markID, content: .single(topLabel: topLabel, bottomValue: formatted))
+        return nil
     }
 
     var menuBarTitle: String {
-        switch preferences.menuBarDisplayMode {
-        case .iconOnly:
-            return ""
-        case .totalUSD:
-            if let primary = totalsByCurrency.first {
-                return BalanceFormatter.format(primary.total, currency: primary.currency, compact: true)
-            }
-            if let tight = tightestSubscription,
-               let snap = snapshots[tight.account.id],
+        let activeAccounts = menuBarDisplayAccounts
+        guard !activeAccounts.isEmpty else { return "" }
+
+        if activeAccounts.count == 1, let only = activeAccounts.first, let snap = snapshots[only.id] {
+            if only.isSubscription,
                let summary = snap.compactMenuBarQuotaSummary(
-                   visibleWindows: tight.account.visibleQuotaWindows(from: snap.quotaWindows),
+                   visibleWindows: only.visibleQuotaWindows(from: snap.quotaWindows),
                    metricStyle: preferences.quotaMetricStyle
                ) {
                 return summary
             }
-            return ""
-        case .pinnedAccount:
-            let pinnedAccounts = sortedAccounts.filter { $0.isPinnedToMenuBar && $0.isEnabled }
-            guard !pinnedAccounts.isEmpty else {
-                return ""
+            if let rem = snap.remaining {
+                return BalanceFormatter.format(rem, currency: snap.currency, compact: true)
             }
-            if pinnedAccounts.count == 1, let only = pinnedAccounts.first, let snap = snapshots[only.id] {
-                if only.isSubscription,
-                   let summary = snap.compactMenuBarQuotaSummary(
-                       visibleWindows: only.visibleQuotaWindows(from: snap.quotaWindows),
-                       metricStyle: preferences.quotaMetricStyle
-                   ) {
-                    return summary
-                }
-                if let rem = snap.remaining {
-                    return BalanceFormatter.format(rem, currency: snap.currency, compact: true)
-                }
-                return ""
-            }
-            let segments: [String] = pinnedAccounts.compactMap { account in
-                guard let snap = snapshots[account.id] else { return nil }
-                let shortName: String
-                if account.isSubscription,
-                   let provider = account.subscriptionProvider,
-                   account.displayName == provider.displayName {
-                    shortName = provider.compactName
-                } else {
-                    shortName = account.displayName
-                }
-                let visible = account.isSubscription ? account.visibleQuotaWindows(from: snap.quotaWindows) : nil
-                guard let value = snap.compactMultiPinMenuBarValue(
-                    visibleWindows: visible,
-                    metricStyle: preferences.quotaMetricStyle
-                ) else {
-                    return nil
-                }
-                return "\(shortName) \(value)"
-            }
-            return segments.joined(separator: "  ·  ")
-        case .lowestBalance:
-            let lowest = apiCreditAccounts
-                .filter { $0.isEnabled && !$0.isSpendOnlyTracker }
-                .compactMap { snapshots[$0.id] }
-                .filter { $0.remaining != nil }
-                .min { ($0.remaining ?? .greatestFiniteMagnitude) < ($1.remaining ?? .greatestFiniteMagnitude) }
-            if let lowest {
-                return BalanceFormatter.format(lowest.remaining, currency: lowest.currency, compact: true)
-            }
-            if let tight = tightestSubscription,
-               let snap = snapshots[tight.account.id],
-               let summary = snap.compactMenuBarQuotaSummary(
-                   visibleWindows: tight.account.visibleQuotaWindows(from: snap.quotaWindows),
-                   metricStyle: preferences.quotaMetricStyle
-               ) {
-                return summary
+            if snap.isError {
+                return "\(only.displayName) \(snap.status == .authError ? "Auth" : "Err")"
             }
             return ""
         }
+
+        let segments: [String] = activeAccounts.compactMap { account in
+            guard let snap = snapshots[account.id] else { return nil }
+            let shortName: String
+            if account.isSubscription,
+               let provider = account.subscriptionProvider,
+               account.displayName == provider.displayName {
+                shortName = provider.compactName
+            } else {
+                shortName = account.displayName
+            }
+            let visible = account.isSubscription ? account.visibleQuotaWindows(from: snap.quotaWindows) : nil
+            if let value = snap.compactMultiPinMenuBarValue(
+                visibleWindows: visible,
+                metricStyle: preferences.quotaMetricStyle
+            ) {
+                return "\(shortName) \(value)"
+            }
+            if snap.isError {
+                return "\(shortName) \(snap.status == .authError ? "Auth" : "Err")"
+            }
+            return nil
+        }
+        return segments.joined(separator: "  ·  ")
     }
 
     var storageLocationPath: String {
