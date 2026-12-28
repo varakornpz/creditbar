@@ -1,6 +1,6 @@
 # Contributing to CreditBar
 
-Contributions are welcome — especially new **provider presets**, **monochrome SVG brand marks**, and macOS UX refinements.
+Contributions are welcome, especially new **provider presets**, **monochrome SVG brand marks**, and macOS UX refinements.
 
 ## Adding a New Provider Preset (Easiest PR)
 
@@ -43,10 +43,10 @@ Most API providers can be added without writing any Swift code:
 
 ## Design Guidelines
 
-- Follow native **Apple macOS HIG** — understated system colors, SF Pro with `.monospacedDigit()`, hairline separators, and no decorative gradients.
+- Follow native **Apple macOS HIG**: understated system colors, SF Pro with `.monospacedDigit()`, hairline separators, and no decorative gradients.
 - Reserve color strictly for semantic states (low balance, depleted, error).
 - Never store or log API keys outside `KeychainSecretStore` (or `InMemorySecretStore` in tests/Demo Mode).
-- Keep Demo Mode strictly isolated inside `Sources/CreditBarCore/Demo/`.
+- Keep Demo Mode strictly isolated inside `Sources/CreditBarCore/Demo/` and gated behind `#if CREDITBAR_DEMO` in app UI so Production builds never ship demo controls.
 
 ## Pull Request Checklist
 
