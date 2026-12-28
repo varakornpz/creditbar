@@ -407,16 +407,13 @@ struct AccountDetailPanel: View {
                     Text(pace.label)
                         .font(.system(size: 22, weight: .semibold))
                         .foregroundStyle(pace == .fastPace ? CreditBarTheme.warning : .primary)
-                    if let elapsed = tightest.elapsedFraction() {
-                        let usedPct = BalanceFormatter.formatPercent(tightest.usedPercent)
-                        let timePct = "\(Int((elapsed * 100).rounded()))%"
-                        Text("\(usedPct) used · \(timePct) time passed")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .help("\(usedPct) of your \(tightest.displayTitle) quota is used with \(timePct) of the cycle time elapsed.")
-                    }
+                    Text(paceCountdownSummary(for: tightest))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .help(paceTooltip(for: tightest, metricStyle: metricStyle))
                 } else {
                     Text("\(windows.count)")
                         .font(.system(size: 24, weight: .semibold))
@@ -479,7 +476,6 @@ struct AccountDetailPanel: View {
                                         .padding(.vertical, 1.5)
                                         .background(Capsule().fill(Color.primary.opacity(0.06)))
                                 } else if let pace, !(window.usedPercent < 0.5 && (window.elapsedFraction() ?? 0) < 0.10) {
-                                    let elapsedPct = Int(((window.elapsedFraction() ?? 0) * 100).rounded())
                                     Text(pace.label)
                                         .font(.system(size: 9.5, weight: .medium))
                                         .foregroundStyle(pace == .fastPace ? CreditBarTheme.warning : .secondary)
@@ -492,7 +488,7 @@ struct AccountDetailPanel: View {
                                                     : Color.primary.opacity(0.06)
                                             )
                                         )
-                                        .help("\(BalanceFormatter.formatPercent(window.usedPercent)) quota used · \(elapsedPct)% of cycle time passed")
+                                        .help(paceTooltip(for: window, metricStyle: metricStyle))
                                 }
 
                                 Spacer()
@@ -1279,18 +1275,30 @@ struct AccountDetailPanel: View {
         )
     }
 
+    private func paceCountdownSummary(for window: QuotaWindow) -> String {
+        let usedPct = BalanceFormatter.formatPercent(window.usedPercent)
+        guard let countdown = BalanceFormatter.compactResetCountdown(until: window.resetsAt) else {
+            return "\(usedPct) used"
+        }
+        if countdown == "now" {
+            return "\(usedPct) used · resetting soon"
+        }
+        return "\(usedPct) used · \(countdown) until reset"
+    }
+
     private func paceTooltip(for window: QuotaWindow, metricStyle: QuotaMetricStyle) -> String {
         let usedPct = BalanceFormatter.formatPercent(window.usedPercent)
         let leftPct = BalanceFormatter.formatPercent(window.remainingPercent)
+        let baseSummary = paceCountdownSummary(for: window)
         guard let elapsed = window.elapsedFraction() else {
             return "\(window.displayTitle): \(leftPct) left (\(usedPct) used)"
         }
         let timeElapsedPct = Int((elapsed * 100).rounded())
         let expectedLeftPct = max(0, 100 - timeElapsedPct)
         if metricStyle == .used {
-            return "\(usedPct) used · \(timeElapsedPct)% of cycle time passed (marker shows expected usage at current time)"
+            return "\(baseSummary) (\(timeElapsedPct)% through cycle · marker shows expected usage)"
         }
-        return "\(leftPct) left (\(usedPct) used) · \(timeElapsedPct)% of cycle time passed (marker shows \(expectedLeftPct)% expected remaining)"
+        return "\(baseSummary) (\(timeElapsedPct)% through cycle · marker shows \(expectedLeftPct)% expected left)"
     }
 
     private func detailRow(_ label: String, _ value: String) -> some View {
