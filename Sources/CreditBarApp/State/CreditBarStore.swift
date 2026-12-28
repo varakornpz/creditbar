@@ -114,6 +114,7 @@ final class CreditBarStore {
     private var stashedLiveState: SharedAppState?
     #endif
     private var autoRefreshTask: Task<Void, Never>?
+    private var wakeObserver: NSObjectProtocol?
 
     private var activeSecretStore: SecretStoreProtocol {
         #if CREDITBAR_DEMO
@@ -146,7 +147,8 @@ final class CreditBarStore {
         loadInitialSession()
         probeKeychainAccess()
         scanLocalSubscriptions()
-        startAutoRefreshLoop()
+        observeSystemWake()
+        startAutoRefreshLoop(refreshImmediately: true, initialSettleSeconds: 0.5)
     }
 
     // MARK: - Derived Collections
@@ -736,11 +738,16 @@ final class CreditBarStore {
     }
 
     func updatePreferences(_ update: (inout AppPreferences) -> Void) {
+        let previousInterval = preferences.refreshIntervalMinutes
         update(&preferences)
         applyThemePreference()
         applyDockIconPreference()
         persistState()
-        startAutoRefreshLoop()
+        if preferences.refreshIntervalMinutes != previousInterval {
+            // Re-evaluate staleness immediately: if last sync was 13m ago and interval became 5m,
+            // nextAutoRefreshDelay returns 0 and refreshes right away.
+            startAutoRefreshLoop(refreshImmediately: false, initialSettleSeconds: 0)
+        }
     }
 
     func applyDockIconPreference() {
@@ -980,15 +987,70 @@ final class CreditBarStore {
 
     // MARK: - Background Refresh & Notifications
 
-    private func startAutoRefreshLoop() {
+    private func observeSystemWake() {
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                // Allow 2s for Wi-Fi/network stack to reconnect after macOS wake, then refresh if stale.
+                self?.startAutoRefreshLoop(refreshImmediately: false, initialSettleSeconds: 2.0)
+            }
+        }
+    }
+
+    private func startAutoRefreshLoop(
+        refreshImmediately: Bool = false,
+        initialSettleSeconds: TimeInterval = 0
+    ) {
         autoRefreshTask?.cancel()
-        let intervalSeconds = max(preferences.refreshIntervalMinutes, 1) * 60
         autoRefreshTask = Task { [weak self] in
+            guard let self else { return }
+
+            var forceThisTick = refreshImmediately
+            if initialSettleSeconds > 0 {
+                try? await Task.sleep(for: .seconds(initialSettleSeconds))
+                guard !Task.isCancelled else { return }
+            }
+
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(intervalSeconds))
-                guard !Task.isCancelled else { break }
-                if self?.isDemoMode == false {
-                    await self?.refreshAll()
+                let intervalMinutes = max(self.preferences.refreshIntervalMinutes, 1)
+                let delay: TimeInterval = forceThisTick
+                    ? 0
+                    : SharedStore.nextAutoRefreshDelay(
+                        lastSyncDate: self.lastSyncDate,
+                        intervalMinutes: intervalMinutes
+                    )
+                forceThisTick = false
+
+                if delay > 0 {
+                    try? await Task.sleep(for: .seconds(delay))
+                    guard !Task.isCancelled else { break }
+                }
+
+                // Re-check after waking from sleep in case a manual refresh occurred while waiting.
+                let remaining = SharedStore.nextAutoRefreshDelay(
+                    lastSyncDate: self.lastSyncDate,
+                    intervalMinutes: max(self.preferences.refreshIntervalMinutes, 1)
+                )
+                if delay > 0 && remaining > 1 {
+                    continue
+                }
+
+                if !self.isDemoMode && self.hasEnabledAccounts {
+                    await self.refreshAll(allowKeychainInteraction: false)
+                }
+
+                // Always wait at least 1 full interval if nothing updated `lastSyncDate`
+                // (e.g. all accounts are locked in Keychain or empty) so we never spin in a tight loop.
+                let nextDelay = SharedStore.nextAutoRefreshDelay(
+                    lastSyncDate: self.lastSyncDate,
+                    intervalMinutes: max(self.preferences.refreshIntervalMinutes, 1)
+                )
+                if nextDelay < 1 {
+                    let fallbackSeconds = TimeInterval(max(self.preferences.refreshIntervalMinutes, 1) * 60)
+                    try? await Task.sleep(for: .seconds(fallbackSeconds))
                 }
             }
         }

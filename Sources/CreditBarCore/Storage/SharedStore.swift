@@ -193,6 +193,24 @@ public final class SharedStore: @unchecked Sendable {
         return max(Int((remaining / rate).rounded(.down)), 0)
     }
 
+    /// Computes how many seconds to wait before the next automatic refresh given `lastSyncDate`
+    /// and the user's configured `intervalMinutes`. Returns `0` immediately when data has never
+    /// been synced or elapsed time already meets/exceeds the configured interval (for example,
+    /// synced 13 minutes ago and interval was just changed to 5 minutes).
+    public static func nextAutoRefreshDelay(
+        lastSyncDate: Date?,
+        intervalMinutes: Int,
+        now: Date = Date()
+    ) -> TimeInterval {
+        let intervalSeconds = TimeInterval(max(intervalMinutes, 1) * 60)
+        guard let lastSyncDate else { return 0 }
+        let elapsed = now.timeIntervalSince(lastSyncDate)
+        if elapsed < 0 {
+            return intervalSeconds
+        }
+        return max(0, intervalSeconds - elapsed)
+    }
+
     public static func resolveDefaultStateURL(fileManager: FileManager = .default) -> URL {
         if hasAppGroupEntitlement(SharedConstants.appGroupID),
            let groupContainer = fileManager.containerURL(forSecurityApplicationGroupIdentifier: SharedConstants.appGroupID) {

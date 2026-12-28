@@ -280,4 +280,24 @@ struct SharedStoreTests {
         #expect(hidden.createdAt == past)
         #expect(hidden.displayName == "Claude Work")
     }
+
+    @Test("Computes auto-refresh delay from lastSyncDate so overdue intervals refresh immediately")
+    func autoRefreshStalenessDelayCalculation() {
+        let now = Date(timeIntervalSince1970: 1_766_900_000)
+
+        // Never synced -> refresh immediately (0s)
+        #expect(SharedStore.nextAutoRefreshDelay(lastSyncDate: nil, intervalMinutes: 15, now: now) == 0)
+
+        // Synced 13 minutes ago, interval changed to 5 minutes -> overdue -> refresh immediately (0s)
+        let thirteenMinAgo = now.addingTimeInterval(-13 * 60)
+        #expect(SharedStore.nextAutoRefreshDelay(lastSyncDate: thirteenMinAgo, intervalMinutes: 5, now: now) == 0)
+
+        // Synced 2 minutes ago, interval is 5 minutes -> wait remaining 3 minutes (180s)
+        let twoMinAgo = now.addingTimeInterval(-2 * 60)
+        #expect(SharedStore.nextAutoRefreshDelay(lastSyncDate: twoMinAgo, intervalMinutes: 5, now: now) == 180)
+
+        // Synced 15 minutes ago, interval is 15 minutes -> due now (0s)
+        let fifteenMinAgo = now.addingTimeInterval(-15 * 60)
+        #expect(SharedStore.nextAutoRefreshDelay(lastSyncDate: fifteenMinAgo, intervalMinutes: 15, now: now) == 0)
+    }
 }
