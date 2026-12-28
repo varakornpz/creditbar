@@ -74,7 +74,7 @@ jobs:
 
           ### Installation
           1. Download **CreditBar-${VERSION}-universal.dmg** below (Universal binary for Apple Silicon & Intel Macs, macOS 14.0+).
-          2. Open the `.dmg` and drag **CreditBar.app** into **Applications**.
+          2. Open the \`.dmg\` and drag **CreditBar.app** into **Applications**.
           3. **First launch (unsigned app):** CreditBar is an indie open-source project and isn't signed with a paid Apple Developer ID yet, so macOS will show an "unidentified developer" warning the first time you open it. To allow it, go to **System Settings -> Privacy & Security -> Open Anyway**, or run:
              \`\`\`bash
              xattr -cr /Applications/CreditBar.app

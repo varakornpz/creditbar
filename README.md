@@ -56,21 +56,21 @@ Select the **CreditBar** scheme and press **Cmd + R**. It uses ad-hoc signing, s
 
 | Provider | Sign-In / Auth Options | Metrics Tracked |
 | :--- | :--- | :--- |
-| **ChatGPT (Plus / Pro / Team)** | Browser OAuth PKCE, Device Flow, Codex CLI (`~/.codex/auth.json`), or Token | 5h Session `%`, 7d Weekly `%`, reset countdowns, plan tier, extra credits |
-| **Claude (Pro / Max / Team)** | Browser OAuth PKCE, Claude Code (`~/.claude/.credentials.json`), or Token | 5h Session `%`, 7d Weekly `%`, Sonnet window, extra usage spend |
-| **Antigravity** | Local Antigravity CLI (`agy usage --json`) auto-detection | Gemini 5h `%`, Gemini Weekly `%`, Argon Weekly `%`, Claude / 3P 5h & Weekly `%` |
-| **Cursor (Pro / Ultra / Teams)** | Browser Login, local Cursor Desktop app, or Token | Plan usage `%`, model pools, on-demand spend, billing cycle reset |
-| **GitHub Copilot (Pro / Business)** | GitHub Device Flow, local `~/.config/github-copilot`, or Token | Monthly Premium / Chat / Completions `%`, remaining requests, reset date |
-| **Gemini CLI** | Local Gemini CLI (`~/.gemini/oauth_creds.json`) or OAuth Token | Gemini Pro, Gemini Flash, and Flash Lite daily `%` quotas + resets |
-| **Grok (SuperGrok / xAI)** | xAI OAuth Device Flow or Token | Weekly quota `%`, reset countdown, plan tier, pay-as-you-go cap |
-| **OpenCode Go** | OpenCode Device Flow (with workspace `org_id`) or API Key | 5h Session `%`, 7d Weekly `%`, Monthly `%`, plan tier |
-| **Amp** | Amp Device Flow (WorkOS refresh) or Token | Agent usage `$`, Orb hours, Amp Free daily `%`, individual credits |
-| **Devin** | Browser OAuth PKCE (`127.0.0.1` loopback) or Session Token | Daily `%`, Weekly `%`, plan name, extra usage balance |
-| **Kiro (AWS)** | Local Kiro CLI (`kiro-cli/data.sqlite3`) or Access Token | Monthly credits `%`, bonus grants, overage charges, reset date |
-| **Z.AI (GLM Coding Plan)** | API Key | 5h Session `%`, Weekly `%`, Web Searches quota, plan name |
-| **MiniMax (Coding / Token Plan)** | API Key (Global & China mainland auto-fallback) | 5h Session `%`, Weekly `%`, remaining counts, reset countdowns |
-| **Kimi Code** | API Key (`kimi.ai` & `kimi.com` auto-fallback) | 5h Session `%`, 7d Weekly `%`, Monthly `%`, membership tier |
-| **Ollama Cloud** | API Key | 5h Session `%`, Weekly `%`, Monthly `$` allowance, purchased credits |
+| **ChatGPT (Plus / Pro / Team)** | Browser OAuth PKCE, Device Flow, Codex CLI (`~/.codex/auth.json`), or Token | 5h Session %, 7d Weekly %, reset countdowns, plan tier, extra credits |
+| **Claude (Pro / Max / Team)** | Browser OAuth PKCE, Claude Code (`~/.claude/.credentials.json`), or Token | 5h Session %, 7d Weekly %, Sonnet window, extra usage spend |
+| **Antigravity** | Local Antigravity CLI (`agy usage --json`) auto-detection | Gemini 5h %, Gemini Weekly %, Argon Weekly %, Claude / 3P 5h & Weekly % |
+| **Cursor (Pro / Ultra / Teams)** | Browser Login, local Cursor Desktop app, or Token | Plan usage %, model pools, on-demand spend, billing cycle reset |
+| **GitHub Copilot (Pro / Business)** | GitHub Device Flow, local `~/.config/github-copilot`, or Token | Monthly Premium / Chat / Completions %, remaining requests, reset date |
+| **Gemini CLI** | Local Gemini CLI (`~/.gemini/oauth_creds.json`) or OAuth Token | Gemini Pro, Gemini Flash, and Flash Lite daily % quotas + resets |
+| **Grok (SuperGrok / xAI)** | xAI OAuth Device Flow or Token | Weekly quota %, reset countdown, plan tier, pay-as-you-go cap |
+| **OpenCode Go** | OpenCode Device Flow (with workspace `org_id`) or API Key | 5h Session %, 7d Weekly %, Monthly %, plan tier |
+| **Amp** | Amp Device Flow (WorkOS refresh) or Token | Agent usage $, Orb hours, Amp Free daily %, individual credits |
+| **Devin** | Browser OAuth PKCE (`127.0.0.1` loopback) or Session Token | Daily %, Weekly %, plan name, extra usage balance |
+| **Kiro (AWS)** | Local Kiro CLI (`kiro-cli/data.sqlite3`) or Access Token | Monthly credits %, bonus grants, overage charges, reset date |
+| **Z.AI (GLM Coding Plan)** | API Key | 5h Session %, Weekly %, Web Searches quota, plan name |
+| **MiniMax (Coding / Token Plan)** | API Key (Global & China mainland auto-fallback) | 5h Session %, Weekly %, remaining counts, reset countdowns |
+| **Kimi Code** | API Key (`kimi.ai` & `kimi.com` auto-fallback) | 5h Session %, 7d Weekly %, Monthly %, membership tier |
+| **Ollama Cloud** | API Key | 5h Session %, Weekly %, Monthly $ allowance, purchased credits |
 
 ### API Credits & Cost Trackers (11 Presets + Custom JSON)
 

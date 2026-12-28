@@ -146,6 +146,7 @@ fi
 if [[ "${SKIP_DMG_FINDER_STYLE:-0}" != "1" ]] && command -v osascript >/dev/null 2>&1; then
   echo "==> Configuring Finder DMG window layout (volume: $VOL_NAME)"
   if ! osascript <<APPLESCRIPT
+with timeout of 30 seconds
 tell application "Finder"
   tell disk "$VOL_NAME"
     open
@@ -176,6 +177,7 @@ tell application "Finder"
     close
   end tell
 end tell
+end timeout
 APPLESCRIPT
   then
     echo "Warning: Finder AppleScript styling skipped (headless environment or Automation permission not granted)." >&2
