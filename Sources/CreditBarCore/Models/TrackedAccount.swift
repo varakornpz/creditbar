@@ -253,6 +253,23 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         kind == .subscription
     }
 
+    /// Whether this API account queries an official organization cost/billing endpoint
+    /// (OpenAI `/v1/organization/costs` or Anthropic `/v1/organizations/cost_report`)
+    /// that reports cumulative Month-to-Date spend rather than a prepaid wallet balance.
+    public var isAdminCostTracker: Bool {
+        guard kind == .apiCredit else { return false }
+        return presetID == "openai-admin-costs"
+            || presetID == "anthropic-admin-costs"
+            || endpointURL.localizedCaseInsensitiveContains("/v1/organization/costs")
+            || endpointURL.localizedCaseInsensitiveContains("/v1/organizations/cost_report")
+    }
+
+    /// True when this is an Admin Cost Tracker without a user-defined monthly Reference Budget,
+    /// so its primary value represents Month-to-Date spend rather than remaining prepaid balance.
+    public var isSpendOnlyTracker: Bool {
+        isAdminCostTracker && (referenceBudget ?? 0) <= 0
+    }
+
     /// Whether this account stores and loads credentials in macOS Keychain.
     /// Local CLI/app subscriptions (e.g. Antigravity `agy`, Codex CLI `~/.codex/auth.json`)
     /// read live credentials directly from their local tool without duplicating them in Keychain.

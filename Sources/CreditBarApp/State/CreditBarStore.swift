@@ -236,7 +236,7 @@ final class CreditBarStore {
     /// Combined 7-day daily burn rate grouped by currency across enabled API credit wallets.
     var totalDailyBurnByCurrency: [(currency: String, dailyRate: Double)] {
         var totals: [String: Double] = [:]
-        for account in apiCreditAccounts where account.isEnabled {
+        for account in apiCreditAccounts where account.isEnabled && !account.isSpendOnlyTracker {
             guard let rate = dailyBurnRate(for: account.id), rate > 0.001 else { continue }
             let currency = (snapshots[account.id]?.currency ?? account.defaultCurrency).uppercased()
             totals[currency, default: 0] += rate
@@ -285,7 +285,7 @@ final class CreditBarStore {
 
         case .pinnedAccount:
             let pinnedAccounts = sortedAccounts.filter { $0.isPinnedToMenuBar && $0.isEnabled }
-            return pinnedAccounts.prefix(3).compactMap { makeMenuBarM2Entry(for: $0) }
+            return pinnedAccounts.compactMap { makeMenuBarM2Entry(for: $0) }
 
         case .totalUSD:
             if let primary = totalsByCurrency.first {
@@ -300,7 +300,7 @@ final class CreditBarStore {
 
         case .lowestBalance:
             let lowestAccount = apiCreditAccounts
-                .filter(\.isEnabled)
+                .filter { $0.isEnabled && !$0.isSpendOnlyTracker }
                 .compactMap { account -> (TrackedAccount, BalanceSnapshot)? in
                     guard let snap = snapshots[account.id], snap.remaining != nil else { return nil }
                     return (account, snap)
@@ -352,6 +352,11 @@ final class CreditBarStore {
         }
 
         guard let rem = snap.remaining else { return nil }
+        if account.isSpendOnlyTracker {
+            let spend = snap.used ?? rem
+            let formatted = BalanceFormatter.format(spend, currency: snap.currency, compact: true)
+            return MenuBarM2Entry(markID: markID, content: .single(topLabel: "MTD", bottomValue: formatted))
+        }
         let formatted = BalanceFormatter.format(rem, currency: snap.currency, compact: true)
         let topLabel: String
         if let frac = snap.remainingFraction(referenceBudget: account.referenceBudget) {
@@ -398,7 +403,7 @@ final class CreditBarStore {
                 }
                 return ""
             }
-            let segments: [String] = pinnedAccounts.prefix(3).compactMap { account in
+            let segments: [String] = pinnedAccounts.compactMap { account in
                 guard let snap = snapshots[account.id] else { return nil }
                 let shortName: String
                 if account.isSubscription,
@@ -420,7 +425,7 @@ final class CreditBarStore {
             return segments.joined(separator: "  ·  ")
         case .lowestBalance:
             let lowest = apiCreditAccounts
-                .filter(\.isEnabled)
+                .filter { $0.isEnabled && !$0.isSpendOnlyTracker }
                 .compactMap { snapshots[$0.id] }
                 .filter { $0.remaining != nil }
                 .min { ($0.remaining ?? .greatestFiniteMagnitude) < ($1.remaining ?? .greatestFiniteMagnitude) }
@@ -817,6 +822,22 @@ final class CreditBarStore {
         if updateReferenceBudget {
             accounts[index].referenceBudget = referenceBudget
         }
+        // Immediately recalculate cached snapshot for Admin Cost Trackers when Ref. budget or Low alert changes
+        // so switching between MTD spend mode and Monthly Budget mode takes effect without waiting for a network fetch.
+        let updatedAccount = accounts[index]
+        if updatedAccount.isAdminCostTracker,
+           let existingSnap = snapshots[accountID],
+           !existingSnap.isError,
+           let monthlySpend = existingSnap.used ?? existingSnap.remaining {
+            snapshots[accountID] = BalanceFetcher.makeAdminCostSnapshot(
+                account: updatedAccount,
+                monthlySpend: monthlySpend,
+                currency: existingSnap.currency,
+                httpStatusCode: existingSnap.httpStatusCode,
+                rawResponsePreview: existingSnap.rawResponsePreview,
+                fetchedAt: existingSnap.fetchedAt
+            )
+        }
         persistState()
     }
 
@@ -1066,11 +1087,17 @@ final class CreditBarStore {
     }
 
     func dailyBurnRate(for accountID: UUID) -> Double? {
-        SharedStore.estimatedDailyBurnRate(for: accountID, history: history, windowDays: 7)
+        if let account = accounts.first(where: { $0.id == accountID }), account.isSpendOnlyTracker {
+            return nil
+        }
+        return SharedStore.estimatedDailyBurnRate(for: accountID, history: history, windowDays: 7)
     }
 
     func estimatedDaysRemaining(for accountID: UUID) -> Int? {
-        SharedStore.estimatedDaysRemaining(
+        if let account = accounts.first(where: { $0.id == accountID }), account.isSpendOnlyTracker {
+            return nil
+        }
+        return SharedStore.estimatedDaysRemaining(
             remaining: snapshots[accountID]?.remaining,
             dailyBurnRate: dailyBurnRate(for: accountID)
         )

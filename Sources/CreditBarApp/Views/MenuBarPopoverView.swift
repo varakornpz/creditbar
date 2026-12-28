@@ -656,6 +656,9 @@ private struct MenuBarAPIRow: View {
     }
 
     private var secondaryMetricText: String? {
+        if account.isSpendOnlyTracker {
+            return "MTD spend"
+        }
         switch ceiling {
         case .apiTotal(let total):
             return "of \(BalanceFormatter.format(total, currency: currency, compact: true))"

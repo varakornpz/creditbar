@@ -599,7 +599,7 @@ struct DashboardWindowView: View {
 
         return Button {
             if let lowestAPI = store.apiCreditAccounts
-                .filter({ $0.isEnabled && store.snapshots[$0.id]?.remaining != nil })
+                .filter({ $0.isEnabled && !$0.isSpendOnlyTracker && store.snapshots[$0.id]?.remaining != nil })
                 .min(by: { (store.snapshots[$0.id]?.remaining ?? .greatestFiniteMagnitude) < (store.snapshots[$1.id]?.remaining ?? .greatestFiniteMagnitude) }) {
                 selectAccount(lowestAPI)
             } else {
@@ -1223,7 +1223,12 @@ struct DashboardWindowView: View {
     private var combinedTrendPoints: [DailyTotalPoint] {
         let calendar = Calendar.current
         let cutoff = Date().addingTimeInterval(-7 * 86_400)
-        let usdPoints = store.history.filter { $0.currency.uppercased() == "USD" && $0.timestamp >= cutoff }
+        let spendOnlyIDs = Set(store.accounts.filter(\.isSpendOnlyTracker).map(\.id))
+        let usdPoints = store.history.filter {
+            $0.currency.uppercased() == "USD"
+                && $0.timestamp >= cutoff
+                && !spendOnlyIDs.contains($0.accountID)
+        }
         guard !usdPoints.isEmpty else { return [] }
 
         let byDay = Dictionary(grouping: usdPoints) { calendar.startOfDay(for: $0.timestamp) }
@@ -1626,6 +1631,9 @@ private struct DashboardAPICreditRow: View {
     }
 
     private var secondaryMetricText: String {
+        if account.isSpendOnlyTracker {
+            return "MTD spend"
+        }
         if preferences.showBurnRate && account.showBurnRate,
            let pace = BalanceFormatter.paceSummary(
             dailyBurnRate: burnRate,

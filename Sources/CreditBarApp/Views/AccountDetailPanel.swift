@@ -436,12 +436,16 @@ struct AccountDetailPanel: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Remaining Balance")
+                Text(
+                    account.isSpendOnlyTracker
+                        ? "Month-to-Date Spend"
+                        : (account.isAdminCostTracker ? "Est. Remaining (Monthly)" : "Remaining Balance")
+                )
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
                 if snapshot?.remaining != nil {
-                    HoverUtilityButton(helpText: copiedBalance ? "Copied" : "Copy balance") {
+                    HoverUtilityButton(helpText: copiedBalance ? "Copied" : (account.isSpendOnlyTracker ? "Copy MTD spend" : "Copy balance")) {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString("\(formattedBalance) \(currency)", forType: .string)
                         copiedBalance = true
@@ -491,7 +495,11 @@ struct AccountDetailPanel: View {
                                     .monospacedDigit()
                             }
                             Spacer()
-                            Text("Loaded / Limit \(BalanceFormatter.format(total, currency: currency))")
+                            Text(
+                                account.isAdminCostTracker
+                                    ? "Monthly budget \(BalanceFormatter.format(total, currency: currency))"
+                                    : "Loaded / Limit \(BalanceFormatter.format(total, currency: currency))"
+                            )
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
@@ -527,7 +535,11 @@ struct AccountDetailPanel: View {
                     }
                 }
             case .none:
-                Text("Prepaid wallet · no fixed cap")
+                Text(
+                    account.isAdminCostTracker
+                        ? "Admin cost tracker · set Ref. budget to estimate remaining"
+                        : "Prepaid wallet · no fixed cap"
+                )
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -552,35 +564,69 @@ struct AccountDetailPanel: View {
             Divider()
 
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("7-day pace")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    if let rate = burnRate {
-                        Text("\(BalanceFormatter.format(rate, currency: currency))/day")
-                            .font(.subheadline.weight(.medium))
-                            .monospacedDigit()
-                    } else {
-                        Text("Collecting data")
-                            .font(.caption)
+                if account.isSpendOnlyTracker {
+                    let utcDayOfMonth: Int = {
+                        var cal = Calendar(identifier: .gregorian)
+                        cal.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+                        return max(cal.component(.day, from: snapshot?.fetchedAt ?? Date()), 1)
+                    }()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Avg. daily (MTD)")
+                            .font(.caption2)
                             .foregroundStyle(.secondary)
+                        if let spend = snapshot?.used ?? snapshot?.remaining {
+                            let avg = spend / Double(utcDayOfMonth)
+                            Text("\(BalanceFormatter.format(avg, currency: currency))/day")
+                                .font(.subheadline.weight(.medium))
+                                .monospacedDigit()
+                        } else {
+                            Text("Collecting data")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                }
 
-                Spacer()
+                    Spacer()
 
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("Est. runway")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    if let days = runwayDays {
-                        Text("~\(days) days")
-                            .font(.subheadline.weight(.medium))
-                            .monospacedDigit()
-                    } else {
-                        Text("—")
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text("Monthly budget")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Text("Not set")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("7-day pace")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        if let rate = burnRate {
+                            Text("\(BalanceFormatter.format(rate, currency: currency))/day")
+                                .font(.subheadline.weight(.medium))
+                                .monospacedDigit()
+                        } else {
+                            Text("Collecting data")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Spacer()
+
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text("Est. runway")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        if let days = runwayDays {
+                            Text("~\(days) days")
+                                .font(.subheadline.weight(.medium))
+                                .monospacedDigit()
+                        } else {
+                            Text("—")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
@@ -604,7 +650,7 @@ struct AccountDetailPanel: View {
                         .monospacedDigit()
                         .lineLimit(1)
                 } else {
-                    Text("Balance History")
+                    Text(account.isSpendOnlyTracker ? "Spend History" : "Balance History")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                 }

@@ -94,6 +94,57 @@
     "notes": "Works with any standard OpenRouter API key that has a credit limit set (unlimited keys return limit_remaining: null — use OpenRouter Credits for account-wide balance)."
   },
   {
+    "id": "openai-admin-costs",
+    "name": "OpenAI API (Admin)",
+    "category": "Model Provider",
+    "iconName": "chatgpt",
+    "iconSymbol": "cpu",
+    "accentHex": "#10A37F",
+    "method": "GET",
+    "endpointURL": "https://api.openai.com/v1/organization/costs",
+    "authHeaderName": "Authorization",
+    "authHeaderPrefix": "Bearer ",
+    "extraHeaders": {
+      "Accept": "application/json"
+    },
+    "remainingPaths": [
+      "data[0].results[0].amount.value"
+    ],
+    "totalPaths": [],
+    "usedPaths": [],
+    "currencyPaths": [],
+    "defaultCurrency": "USD",
+    "apiKeyPlaceholder": "sk-admin-...",
+    "docsURL": "https://platform.openai.com/settings/organization/admin-keys",
+    "notes": "Requires an OpenAI Organization Admin key (sk-admin-...). Standard project keys cannot read billing. Tracks month-to-date USD spend — set Ref. budget to calculate estimated remaining balance."
+  },
+  {
+    "id": "anthropic-admin-costs",
+    "name": "Claude API (Admin)",
+    "category": "Model Provider",
+    "iconName": "claude",
+    "iconSymbol": "sparkles",
+    "accentHex": "#D97757",
+    "method": "GET",
+    "endpointURL": "https://api.anthropic.com/v1/organizations/cost_report",
+    "authHeaderName": "x-api-key",
+    "authHeaderPrefix": "",
+    "extraHeaders": {
+      "Accept": "application/json",
+      "anthropic-version": "2023-06-01"
+    },
+    "remainingPaths": [
+      "data[0].results[0].amount"
+    ],
+    "totalPaths": [],
+    "usedPaths": [],
+    "currencyPaths": [],
+    "defaultCurrency": "USD",
+    "apiKeyPlaceholder": "sk-ant-admin-...",
+    "docsURL": "https://platform.claude.com/settings/admin-keys",
+    "notes": "Requires an Anthropic Organization Admin key (sk-ant-admin-...). Standard workspace keys cannot read billing. Tracks month-to-date USD spend — set Ref. budget to calculate estimated remaining balance."
+  },
+  {
     "id": "deepseek",
     "name": "DeepSeek",
     "category": "Model Provider",

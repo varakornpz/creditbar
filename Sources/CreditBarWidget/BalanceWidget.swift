@@ -27,6 +27,7 @@ struct WidgetAccountItem: Identifiable {
     let isPinned: Bool
     let showBurnRate: Bool
     let lowBalanceThreshold: Double?
+    let isSpendOnly: Bool
 
     init(
         id: UUID,
@@ -47,7 +48,8 @@ struct WidgetAccountItem: Identifiable {
         status: SnapshotStatus?,
         isPinned: Bool,
         showBurnRate: Bool = true,
-        lowBalanceThreshold: Double? = nil
+        lowBalanceThreshold: Double? = nil,
+        isSpendOnly: Bool = false
     ) {
         self.id = id
         self.kind = kind
@@ -68,6 +70,7 @@ struct WidgetAccountItem: Identifiable {
         self.isPinned = isPinned
         self.showBurnRate = showBurnRate
         self.lowBalanceThreshold = lowBalanceThreshold
+        self.isSpendOnly = isSpendOnly
     }
 
     var isSubscription: Bool { kind == .subscription }
@@ -151,6 +154,9 @@ struct WidgetAccountItem: Identifiable {
                 return "resets \(reset)"
             }
             return nil
+        }
+        if isSpendOnly {
+            return "MTD spend"
         }
         if gaugeFraction == nil, showBurnRate {
             return BalanceFormatter.paceSummary(
@@ -372,10 +378,10 @@ struct BalanceTimelineProvider: TimelineProvider {
 
         let items = enabledAccounts.map { account in
             let snap = state.snapshots[account.id]
-            let rate = account.isSubscription
+            let rate = (account.isSubscription || account.isSpendOnlyTracker)
                 ? nil
                 : SharedStore.estimatedDailyBurnRate(for: account.id, history: state.history, windowDays: 7)
-            let runway = account.isSubscription
+            let runway = (account.isSubscription || account.isSpendOnlyTracker)
                 ? nil
                 : SharedStore.estimatedDaysRemaining(remaining: snap?.remaining, dailyBurnRate: rate)
 
@@ -398,7 +404,8 @@ struct BalanceTimelineProvider: TimelineProvider {
                 status: snap?.status,
                 isPinned: account.isPinnedToMenuBar,
                 showBurnRate: account.showBurnRate,
-                lowBalanceThreshold: account.lowBalanceThreshold
+                lowBalanceThreshold: account.lowBalanceThreshold,
+                isSpendOnly: account.isSpendOnlyTracker
             )
         }
 

@@ -54,6 +54,9 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
         if account.isSubscription {
             return await subscriptionFetcher.fetchUsage(for: account, storedSecret: apiKey)
         }
+        if let adminProvider = Self.adminCostProvider(for: account) {
+            return await fetchAdminCostReport(for: account, apiKey: apiKey, provider: adminProvider)
+        }
         let now = Date()
         guard let url = URL(string: account.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)),
               let scheme = url.scheme?.lowercased(),
@@ -233,5 +236,402 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
             )
             return ConnectionTestResult(snapshot: snap, prettyJSON: "", discoveredNumericFields: [])
         }
+    }
+
+    // MARK: - Official Organization Admin Cost APIs (OpenAI & Anthropic)
+
+    public struct AdminCostsPageParseResult: Equatable, Sendable {
+        public let spendUSD: Double
+        public let currency: String
+        public let nextPage: String?
+        public let bucketCount: Int
+
+        public init(spendUSD: Double, currency: String, nextPage: String?, bucketCount: Int) {
+            self.spendUSD = spendUSD
+            self.currency = currency
+            self.nextPage = nextPage
+            self.bucketCount = bucketCount
+        }
+    }
+
+    private enum AdminCostProvider {
+        case openAI
+        case anthropic
+
+        var authErrorHint: String {
+            switch self {
+            case .openAI:
+                return "OpenAI Costs API requires an Organization Admin key (sk-admin-...) from platform.openai.com/settings/organization/admin-keys."
+            case .anthropic:
+                return "Claude Cost Report API requires an Organization Admin key (sk-ant-admin-...) from platform.claude.com/settings/admin-keys."
+            }
+        }
+    }
+
+    private static func adminCostProvider(for account: TrackedAccount) -> AdminCostProvider? {
+        guard !account.isSubscription else { return nil }
+        if account.presetID == "openai-admin-costs"
+            || account.endpointURL.localizedCaseInsensitiveContains("/v1/organization/costs") {
+            return .openAI
+        }
+        if account.presetID == "anthropic-admin-costs"
+            || account.endpointURL.localizedCaseInsensitiveContains("/v1/organizations/cost_report") {
+            return .anthropic
+        }
+        return nil
+    }
+
+    /// Returns midnight UTC on the 1st day of the current UTC month (used as `start_time` / `starting_at`).
+    public static func startOfCurrentUTCMonth(now: Date = Date()) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        let components = calendar.dateComponents([.year, .month], from: now)
+        return calendar.date(from: DateComponents(year: components.year, month: components.month, day: 1)) ?? now
+    }
+
+    /// Parses one page from OpenAI's `GET /v1/organization/costs` response.
+    /// OpenAI returns `data[*].results[*].amount.value` directly in USD dollars.
+    public static func parseOpenAIAdminCostsPage(from jsonObject: Any) -> AdminCostsPageParseResult? {
+        guard let root = jsonObject as? [String: Any],
+              let buckets = root["data"] as? [Any] else {
+            return nil
+        }
+        var totalUSD = 0.0
+        var currency = "USD"
+        for rawBucket in buckets {
+            guard let bucket = rawBucket as? [String: Any],
+                  let results = bucket["results"] as? [Any] else {
+                continue
+            }
+            for rawResult in results {
+                guard let result = rawResult as? [String: Any],
+                      let amount = result["amount"] as? [String: Any] else {
+                    continue
+                }
+                if let value = parseNumericAmount(amount["value"]), value.isFinite {
+                    totalUSD += value
+                }
+                if let curr = amount["currency"] as? String, !curr.isEmpty {
+                    currency = curr.uppercased()
+                }
+            }
+        }
+        let hasMore = (root["has_more"] as? Bool) ?? false
+        let rawNext = (root["next_page"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nextPage = (hasMore && !(rawNext?.isEmpty ?? true)) ? rawNext : nil
+        return AdminCostsPageParseResult(
+            spendUSD: totalUSD,
+            currency: currency,
+            nextPage: nextPage,
+            bucketCount: buckets.count
+        )
+    }
+
+    /// Parses one page from Anthropic's `GET /v1/organizations/cost_report` response.
+    /// Anthropic returns `data[*].results[*].amount` as a decimal string in lowest currency units
+    /// (cents for USD — e.g. `"125.50"` = `$1.255`), so each result is divided by `100.0`.
+    public static func parseAnthropicAdminCostsPage(from jsonObject: Any) -> AdminCostsPageParseResult? {
+        guard let root = jsonObject as? [String: Any],
+              let buckets = root["data"] as? [Any] else {
+            return nil
+        }
+        var totalUSD = 0.0
+        var currency = "USD"
+        for rawBucket in buckets {
+            guard let bucket = rawBucket as? [String: Any],
+                  let results = bucket["results"] as? [Any] else {
+                continue
+            }
+            for rawResult in results {
+                guard let result = rawResult as? [String: Any] else { continue }
+                if let cents = parseNumericAmount(result["amount"]), cents.isFinite {
+                    totalUSD += cents / 100.0
+                }
+                if let curr = result["currency"] as? String, !curr.isEmpty {
+                    currency = curr.uppercased()
+                }
+            }
+        }
+        let hasMore = (root["has_more"] as? Bool) ?? false
+        let rawNext = (root["next_page"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nextPage = (hasMore && !(rawNext?.isEmpty ?? true)) ? rawNext : nil
+        return AdminCostsPageParseResult(
+            spendUSD: totalUSD,
+            currency: currency,
+            nextPage: nextPage,
+            bucketCount: buckets.count
+        )
+    }
+
+    /// Builds a normalized `BalanceSnapshot` from a Month-to-Date spend total.
+    /// - When `account.referenceBudget` is set: computes `remaining = max(budget - spend, 0)`,
+    ///   populates `total = budget` and `used = spend`, and applies low-balance / depleted alerts.
+    /// - When `account.referenceBudget` is nil: stores `used = spend` and `remaining = spend`
+    ///   with `status = .ok` (never flagging `$0.00` on day 1 of the month as depleted).
+    public static func makeAdminCostSnapshot(
+        account: TrackedAccount,
+        monthlySpend: Double,
+        currency: String = "USD",
+        httpStatusCode: Int? = 200,
+        rawResponsePreview: String? = nil,
+        fetchedAt: Date = Date()
+    ) -> BalanceSnapshot {
+        let clampedSpend = max(monthlySpend, 0)
+        if let budget = account.referenceBudget, budget > 0 {
+            let remaining = max(budget - clampedSpend, 0)
+            let status: SnapshotStatus
+            if remaining <= 0.0001 {
+                status = .depleted
+            } else if let threshold = account.lowBalanceThreshold, remaining <= threshold {
+                status = .lowBalance
+            } else {
+                status = .ok
+            }
+            return BalanceSnapshot(
+                accountID: account.id,
+                remaining: remaining,
+                total: budget,
+                used: clampedSpend,
+                currency: currency.uppercased(),
+                status: status,
+                errorMessage: nil,
+                httpStatusCode: httpStatusCode,
+                matchedRemainingPath: "MTD budget - spend",
+                rawResponsePreview: rawResponsePreview,
+                fetchedAt: fetchedAt,
+                extraSpendText: nil
+            )
+        }
+
+        return BalanceSnapshot(
+            accountID: account.id,
+            remaining: clampedSpend,
+            total: nil,
+            used: clampedSpend,
+            currency: currency.uppercased(),
+            status: .ok,
+            errorMessage: nil,
+            httpStatusCode: httpStatusCode,
+            matchedRemainingPath: "MTD spend",
+            rawResponsePreview: rawResponsePreview,
+            fetchedAt: fetchedAt,
+            extraSpendText: "MTD spend"
+        )
+    }
+
+    private static func parseNumericAmount(_ raw: Any?) -> Double? {
+        guard let raw else { return nil }
+        if let num = raw as? NSNumber {
+            if CFGetTypeID(num) == CFBooleanGetTypeID() {
+                return nil
+            }
+            return num.doubleValue
+        }
+        if let str = raw as? String {
+            return Double(str.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return nil
+    }
+
+    private func fetchAdminCostReport(
+        for account: TrackedAccount,
+        apiKey: String,
+        provider: AdminCostProvider
+    ) async -> ConnectionTestResult {
+        let now = Date()
+        guard let baseURL = URL(string: account.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = baseURL.scheme?.lowercased(),
+              scheme == "https" || scheme == "http" else {
+            let snap = BalanceSnapshot(
+                accountID: account.id,
+                currency: account.defaultCurrency,
+                status: .networkError,
+                errorMessage: "Invalid endpoint URL.",
+                fetchedAt: now
+            )
+            return ConnectionTestResult(snapshot: snap, prettyJSON: "", discoveredNumericFields: [])
+        }
+
+        let monthStart = Self.startOfCurrentUTCMonth(now: now)
+        let isoFormatter = ISO8601DateFormatter()
+        isoFormatter.formatOptions = [.withInternetDateTime]
+        isoFormatter.timeZone = TimeZone(secondsFromGMT: 0)
+
+        var totalSpendUSD = 0.0
+        var resolvedCurrency = account.defaultCurrency.uppercased()
+        var lastPrettyJSON = ""
+        var lastStatusCode = 200
+        var nextPageToken: String? = nil
+        var seenPages: Set<String> = []
+        let maxPages = 5
+
+        for _ in 0..<maxPages {
+            guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
+                let snap = BalanceSnapshot(
+                    accountID: account.id,
+                    currency: account.defaultCurrency,
+                    status: .networkError,
+                    errorMessage: "Could not build billing query URL.",
+                    fetchedAt: now
+                )
+                return ConnectionTestResult(snapshot: snap, prettyJSON: "", discoveredNumericFields: [])
+            }
+
+            var items = components.queryItems ?? []
+            func setQueryIfMissing(_ name: String, value: String) {
+                if !items.contains(where: { $0.name == name }) {
+                    items.append(URLQueryItem(name: name, value: value))
+                }
+            }
+
+            switch provider {
+            case .openAI:
+                setQueryIfMissing("start_time", value: String(Int(monthStart.timeIntervalSince1970)))
+                setQueryIfMissing("bucket_width", value: "1d")
+                setQueryIfMissing("limit", value: "31")
+            case .anthropic:
+                setQueryIfMissing("starting_at", value: isoFormatter.string(from: monthStart))
+                setQueryIfMissing("bucket_width", value: "1d")
+                setQueryIfMissing("limit", value: "31")
+            }
+
+            items.removeAll { $0.name == "page" }
+            if let token = nextPageToken {
+                items.append(URLQueryItem(name: "page", value: token))
+            }
+            components.queryItems = items
+
+            guard let requestURL = components.url else {
+                let snap = BalanceSnapshot(
+                    accountID: account.id,
+                    currency: account.defaultCurrency,
+                    status: .networkError,
+                    errorMessage: "Invalid billing query URL.",
+                    fetchedAt: now
+                )
+                return ConnectionTestResult(snapshot: snap, prettyJSON: "", discoveredNumericFields: [])
+            }
+
+            var request = URLRequest(url: requestURL)
+            request.httpMethod = "GET"
+            request.timeoutInterval = 15
+
+            for (header, value) in account.extraHeaders {
+                let key = header.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !key.isEmpty else { continue }
+                request.setValue(value, forHTTPHeaderField: key)
+            }
+            if provider == .anthropic && request.value(forHTTPHeaderField: "anthropic-version") == nil {
+                request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+            }
+
+            let trimmedHeaderName = account.authHeaderName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedHeaderName.isEmpty && !trimmedKey.isEmpty {
+                request.setValue("\(account.authHeaderPrefix)\(trimmedKey)", forHTTPHeaderField: trimmedHeaderName)
+            }
+
+            do {
+                let (data, response) = try await session.data(for: request)
+                let httpResponse = response as? HTTPURLResponse
+                let statusCode = httpResponse?.statusCode ?? 0
+                let pretty = JSONPathExtractor.prettyPrint(data: data)
+                lastPrettyJSON = pretty
+                lastStatusCode = statusCode
+
+                if statusCode == 401 || statusCode == 403 {
+                    let snap = BalanceSnapshot(
+                        accountID: account.id,
+                        currency: account.defaultCurrency,
+                        status: .authError,
+                        errorMessage: "Authentication failed (HTTP \(statusCode)). \(provider.authErrorHint)",
+                        httpStatusCode: statusCode,
+                        rawResponsePreview: pretty,
+                        fetchedAt: now
+                    )
+                    return ConnectionTestResult(snapshot: snap, prettyJSON: pretty, discoveredNumericFields: [])
+                }
+
+                guard (200...299).contains(statusCode) else {
+                    let snap = BalanceSnapshot(
+                        accountID: account.id,
+                        currency: account.defaultCurrency,
+                        status: .networkError,
+                        errorMessage: "HTTP \(statusCode) from \(account.hostDisplay).",
+                        httpStatusCode: statusCode,
+                        rawResponsePreview: pretty,
+                        fetchedAt: now
+                    )
+                    return ConnectionTestResult(snapshot: snap, prettyJSON: pretty, discoveredNumericFields: [])
+                }
+
+                guard let jsonObject = try? JSONSerialization.jsonObject(with: data) else {
+                    let snap = BalanceSnapshot(
+                        accountID: account.id,
+                        currency: account.defaultCurrency,
+                        status: .parseError,
+                        errorMessage: "Response was not valid JSON.",
+                        httpStatusCode: statusCode,
+                        rawResponsePreview: pretty,
+                        fetchedAt: now
+                    )
+                    return ConnectionTestResult(snapshot: snap, prettyJSON: pretty, discoveredNumericFields: [])
+                }
+
+                let parsed: AdminCostsPageParseResult?
+                switch provider {
+                case .openAI:
+                    parsed = Self.parseOpenAIAdminCostsPage(from: jsonObject)
+                case .anthropic:
+                    parsed = Self.parseAnthropicAdminCostsPage(from: jsonObject)
+                }
+
+                guard let page = parsed else {
+                    let snap = BalanceSnapshot(
+                        accountID: account.id,
+                        currency: account.defaultCurrency,
+                        status: .parseError,
+                        errorMessage: "Unexpected cost report response format (missing `data` array).",
+                        httpStatusCode: statusCode,
+                        rawResponsePreview: pretty,
+                        fetchedAt: now
+                    )
+                    return ConnectionTestResult(snapshot: snap, prettyJSON: pretty, discoveredNumericFields: [])
+                }
+
+                totalSpendUSD += page.spendUSD
+                resolvedCurrency = page.currency
+
+                if let next = page.nextPage, !seenPages.contains(next) {
+                    seenPages.insert(next)
+                    nextPageToken = next
+                } else {
+                    break
+                }
+            } catch {
+                let snap = BalanceSnapshot(
+                    accountID: account.id,
+                    currency: account.defaultCurrency,
+                    status: .networkError,
+                    errorMessage: error.localizedDescription,
+                    fetchedAt: now
+                )
+                return ConnectionTestResult(snapshot: snap, prettyJSON: "", discoveredNumericFields: [])
+            }
+        }
+
+        let snap = Self.makeAdminCostSnapshot(
+            account: account,
+            monthlySpend: totalSpendUSD,
+            currency: resolvedCurrency,
+            httpStatusCode: lastStatusCode,
+            rawResponsePreview: lastPrettyJSON,
+            fetchedAt: now
+        )
+        return ConnectionTestResult(
+            snapshot: snap,
+            prettyJSON: lastPrettyJSON,
+            discoveredNumericFields: []
+        )
     }
 }

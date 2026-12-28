@@ -185,12 +185,14 @@ public enum BalanceFormatter {
     }
 
     /// Aggregates total remaining balance grouped by currency code across enabled API credit accounts.
+    /// Excludes spend-only Admin Cost Trackers (without a Reference Budget) so cumulative MTD spend
+    /// is never mixed into remaining prepaid cash totals.
     public static func totalsByCurrency(
         accounts: [TrackedAccount],
         snapshots: [UUID: BalanceSnapshot]
     ) -> [(currency: String, total: Double)] {
         var totals: [String: Double] = [:]
-        for account in accounts where account.isEnabled && !account.isSubscription {
+        for account in accounts where account.isEnabled && !account.isSubscription && !account.isSpendOnlyTracker {
             guard let snap = snapshots[account.id], let remaining = snap.remaining else { continue }
             totals[snap.currency.uppercased(), default: 0] += remaining
         }

@@ -261,4 +261,131 @@ struct BalanceFetcherTests {
         let snap = SubscriptionUsageParser.parseZAIUsage(data: payload, httpStatusCode: 200, account: account)
         #expect(snap.status == .authError)
     }
+
+    @Test("Fetches and paginates OpenAI Organization Costs API (USD dollars) with and without Ref. budget")
+    func openAIAdminCostsAPI() async {
+        let presets = Dictionary(uniqueKeysWithValues: PresetCatalog.loadBuiltInPresets().map { ($0.id, $0) })
+        let preset = presets["openai-admin-costs"]!
+        let account = TrackedAccount.from(preset: preset)
+        #expect(account.isAdminCostTracker)
+        #expect(account.isSpendOnlyTracker)
+
+        let fetcher = makeFetcher()
+
+        // 1. Multi-page spend summation in USD dollars (no budget -> MTD spend, status ok)
+        MockURLProtocol.handler = { req in
+            #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer sk-admin-test")
+            let comps = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)!
+            let query = Dictionary(uniqueKeysWithValues: (comps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+            #expect(query["start_time"] != nil)
+            #expect(query["bucket_width"] == "1d")
+            #expect(query["limit"] == "31")
+
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            if query["page"] == "page-2" {
+                let page2 = #"{"object":"page","data":[{"object":"bucket","results":[{"amount":{"value":"4.50","currency":"usd"}}]}],"has_more":false,"next_page":null}"#
+                return (resp, page2.data(using: .utf8)!)
+            }
+            let page1 = #"{"object":"page","data":[{"object":"bucket","results":[{"amount":{"value":10.25,"currency":"usd"}},{"amount":{"value":2.00,"currency":"usd"}}]},{"object":"bucket","results":[]}],"has_more":true,"next_page":"page-2"}"#
+            return (resp, page1.data(using: .utf8)!)
+        }
+
+        let mtdSnap = await fetcher.fetchBalance(for: account, apiKey: "sk-admin-test")
+        #expect(mtdSnap.status == .ok)
+        #expect(abs((mtdSnap.remaining ?? 0) - 16.75) < 0.0001)
+        #expect(abs((mtdSnap.used ?? 0) - 16.75) < 0.0001)
+        #expect(mtdSnap.total == nil)
+        #expect(mtdSnap.currency == "USD")
+        #expect(mtdSnap.matchedRemainingPath == "MTD spend")
+
+        // 2. Empty month ($0.00 spend) stays .ok (not .depleted or .parseError)
+        MockURLProtocol.handler = { req in
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (resp, #"{"object":"page","data":[],"has_more":false,"next_page":null}"#.data(using: .utf8)!)
+        }
+        let zeroSnap = await fetcher.fetchBalance(for: account, apiKey: "sk-admin-test")
+        #expect(zeroSnap.status == .ok)
+        #expect(zeroSnap.remaining == 0)
+
+        // 3. With Ref. budget ($20, low alert $5) -> remaining = $3.25 -> .lowBalance
+        var budgeted = account
+        budgeted.referenceBudget = 20.0
+        budgeted.lowBalanceThreshold = 5.0
+        #expect(!budgeted.isSpendOnlyTracker)
+        MockURLProtocol.handler = { req in
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            let body = #"{"object":"page","data":[{"object":"bucket","results":[{"amount":{"value":16.75,"currency":"usd"}}]}],"has_more":false,"next_page":null}"#
+            return (resp, body.data(using: .utf8)!)
+        }
+        let budgetSnap = await fetcher.fetchBalance(for: budgeted, apiKey: "sk-admin-test")
+        #expect(budgetSnap.status == .lowBalance)
+        #expect(abs((budgetSnap.remaining ?? 0) - 3.25) < 0.0001)
+        #expect(budgetSnap.total == 20.0)
+        #expect(abs((budgetSnap.used ?? 0) - 16.75) < 0.0001)
+
+        // 4. Non-admin project key HTTP 403 surfaces Admin key hint
+        MockURLProtocol.handler = { req in
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!
+            return (resp, #"{"error":{"message":"insufficient permissions"}}"#.data(using: .utf8)!)
+        }
+        let authErr = await fetcher.fetchBalance(for: account, apiKey: "sk-proj-wrong")
+        #expect(authErr.status == .authError)
+        #expect(authErr.errorMessage?.contains("sk-admin-") == true)
+    }
+
+    @Test("Fetches Anthropic Organization Cost Report API and converts cents strings to USD dollars")
+    func anthropicAdminCostsAPI() async {
+        let presets = Dictionary(uniqueKeysWithValues: PresetCatalog.loadBuiltInPresets().map { ($0.id, $0) })
+        let preset = presets["anthropic-admin-costs"]!
+        let account = TrackedAccount.from(preset: preset)
+        #expect(account.isAdminCostTracker)
+        #expect(account.isSpendOnlyTracker)
+
+        let fetcher = makeFetcher()
+
+        // Anthropic returns lowest currency units (cents): "12550" + "450.50" = 13000.50 cents = $130.005 USD
+        MockURLProtocol.handler = { req in
+            #expect(req.value(forHTTPHeaderField: "x-api-key") == "sk-ant-admin-test")
+            #expect(req.value(forHTTPHeaderField: "anthropic-version") == "2023-06-01")
+            let comps = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)!
+            let query = Dictionary(uniqueKeysWithValues: (comps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+            #expect(query["starting_at"]?.hasSuffix("T00:00:00Z") == true)
+            #expect(query["bucket_width"] == "1d")
+
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            let body = #"{"data":[{"starting_at":"2026-12-01T00:00:00Z","results":[{"amount":"12550","currency":"USD"}]},{"starting_at":"2026-12-02T00:00:00Z","results":[{"amount":"450.50","currency":"USD"}]}],"has_more":false,"next_page":null}"#
+            return (resp, body.data(using: .utf8)!)
+        }
+
+        let mtdSnap = await fetcher.fetchBalance(for: account, apiKey: "sk-ant-admin-test")
+        #expect(mtdSnap.status == .ok)
+        #expect(abs((mtdSnap.remaining ?? 0) - 130.005) < 0.0001)
+        #expect(abs((mtdSnap.used ?? 0) - 130.005) < 0.0001)
+        #expect(mtdSnap.currency == "USD")
+
+        // Spend-only Admin Cost Tracker is excluded from combined remaining-cash totalsByCurrency,
+        // while a budgeted Admin Cost Tracker + prepaid wallet are summed cleanly.
+        let prepaid = TrackedAccount.from(preset: presets["openuncensored"]!)
+        var budgetedClaude = account
+        budgetedClaude.id = UUID()
+        budgetedClaude.referenceBudget = 200.0
+        let budgetedSnap = BalanceFetcher.makeAdminCostSnapshot(
+            account: budgetedClaude,
+            monthlySpend: 130.0,
+            currency: "USD"
+        )
+        let prepaidSnap = BalanceSnapshot(accountID: prepaid.id, remaining: 10.0, currency: "USD", status: .ok)
+
+        let totals = BalanceFormatter.totalsByCurrency(
+            accounts: [account, budgetedClaude, prepaid],
+            snapshots: [
+                account.id: mtdSnap,
+                budgetedClaude.id: budgetedSnap,
+                prepaid.id: prepaidSnap
+            ]
+        )
+        #expect(totals.count == 1)
+        #expect(totals[0].currency == "USD")
+        #expect(abs(totals[0].total - 80.0) < 0.0001) // $70 budgeted remaining + $10 prepaid (excludes $130.005 spend-only)
+    }
 }

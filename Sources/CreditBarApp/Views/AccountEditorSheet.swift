@@ -859,6 +859,10 @@ struct AccountEditorSheet: View {
         switch preset.id {
         case "openrouter-credits", "openrouter-key":
             return "OpenRouter"
+        case "openai-admin-costs":
+            return "OpenAI API"
+        case "anthropic-admin-costs":
+            return "Claude API"
         case "siliconflow-global", "siliconflow-cn":
             return "SiliconFlow"
         case "moonshot-ai", "moonshot-cn":
@@ -878,6 +882,8 @@ struct AccountEditorSheet: View {
             return "Account Credits"
         case "openrouter-key":
             return "API Key Limit"
+        case "openai-admin-costs", "anthropic-admin-costs":
+            return "Admin Key · MTD"
         case "deepseek":
             return "USD / CNY"
         case "siliconflow-global":
@@ -895,6 +901,21 @@ struct AccountEditorSheet: View {
         default:
             return preset.category
         }
+    }
+
+    private var isSelectedAdminCostPreset: Bool {
+        selectedPresetID == "openai-admin-costs"
+            || selectedPresetID == "anthropic-admin-costs"
+            || endpointURL.localizedCaseInsensitiveContains("/v1/organization/costs")
+            || endpointURL.localizedCaseInsensitiveContains("/v1/organizations/cost_report")
+    }
+
+    private var parsedReferenceBudget: Double? {
+        guard let value = Double(referenceBudgetText.trimmingCharacters(in: .whitespacesAndNewlines)),
+              value > 0 else {
+            return nil
+        }
+        return value
     }
 
     private var presetPickerSection: some View {
@@ -1137,7 +1158,7 @@ struct AccountEditorSheet: View {
                 }
 
                 GridRow {
-                    Text("API key")
+                    Text(isSelectedAdminCostPreset ? "Admin key" : "API key")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .frame(width: 96, alignment: .trailing)
@@ -1192,7 +1213,11 @@ struct AccountEditorSheet: View {
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 78)
                             .monospacedDigit()
-                        Text("Optional gauge target for prepaid wallets")
+                        Text(
+                            isSelectedAdminCostPreset
+                                ? "Optional monthly budget (computes remaining = budget − spend)"
+                                : "Optional gauge target for prepaid wallets"
+                        )
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -1327,7 +1352,9 @@ struct AccountEditorSheet: View {
                     Text(
                         accountKind == .subscription
                             ? "Verify sign-in and preview Session / Weekly quota meters before saving."
-                            : "Test your key and click any discovered JSON field to map it."
+                            : (isSelectedAdminCostPreset
+                                ? "Verify your Admin key and sum Month-to-Date USD spend before saving."
+                                : "Test your key and click any discovered JSON field to map it.")
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -1366,9 +1393,25 @@ struct AccountEditorSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                     } else if let remaining = result.snapshot.remaining {
-                        Text("Parsed balance: \(BalanceFormatter.format(remaining, currency: result.snapshot.currency))")
-                            .font(.callout.weight(.semibold))
-                            .monospacedDigit()
+                        if isSelectedAdminCostPreset && parsedReferenceBudget == nil {
+                            Text("MTD spend: \(BalanceFormatter.format(remaining, currency: result.snapshot.currency))")
+                                .font(.callout.weight(.semibold))
+                                .monospacedDigit()
+                        } else if isSelectedAdminCostPreset {
+                            Text("Est. remaining: \(BalanceFormatter.format(remaining, currency: result.snapshot.currency))")
+                                .font(.callout.weight(.semibold))
+                                .monospacedDigit()
+                            if let used = result.snapshot.used {
+                                Text("(MTD \(BalanceFormatter.format(used, currency: result.snapshot.currency)))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                        } else {
+                            Text("Parsed balance: \(BalanceFormatter.format(remaining, currency: result.snapshot.currency))")
+                                .font(.callout.weight(.semibold))
+                                .monospacedDigit()
+                        }
                         if let path = result.snapshot.matchedRemainingPath {
                             Text("via \(path)")
                                 .font(.system(size: 11, design: .monospaced))
@@ -1396,7 +1439,7 @@ struct AccountEditorSheet: View {
                         .strokeBorder(CreditBarTheme.cardBorder, lineWidth: 1)
                 )
 
-                if accountKind == .apiCredit && !result.discoveredNumericFields.isEmpty {
+                if accountKind == .apiCredit && !isSelectedAdminCostPreset && !result.discoveredNumericFields.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Click a numeric field to use as Remaining Path:")
                             .font(.caption2)
@@ -1577,7 +1620,9 @@ struct AccountEditorSheet: View {
         }
         let requiresAuth = !authHeaderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if existingAccount == nil && requiresAuth && apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !store.isDemoMode {
-            return "Paste your API key to authenticate requests."
+            return isSelectedAdminCostPreset
+                ? "Paste your Organization Admin key to fetch cost reports."
+                : "Paste your API key to authenticate requests."
         }
         return nil
     }
@@ -1594,7 +1639,10 @@ struct AccountEditorSheet: View {
     }
 
     private var hasConfiguredBalancePaths: Bool {
-        !splitPaths(remainingPathsText).isEmpty
+        if isSelectedAdminCostPreset {
+            return true
+        }
+        return !splitPaths(remainingPathsText).isEmpty
             || (!splitPaths(totalPathsText).isEmpty && !splitPaths(usedPathsText).isEmpty)
     }
 

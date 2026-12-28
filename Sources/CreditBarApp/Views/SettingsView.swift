@@ -702,7 +702,7 @@ struct SettingsView: View {
                             Text("Pinned to Menu Bar")
                                 .font(.body)
                             Spacer()
-                            Text(pinnedCount == 0 ? "None pinned" : "\(min(pinnedCount, 3)) of \(enabled.count) shown")
+                            Text(pinnedCount == 0 ? "None pinned" : "\(pinnedCount) of \(enabled.count) pinned")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
@@ -755,7 +755,7 @@ struct SettingsView: View {
                             }
                         }
 
-                        Text("Pin up to 3 providers for compact 2-line live readouts in the top Menu Bar.")
+                        Text("Pinned providers appear side-by-side in the top Menu Bar. Compact 2-Line fits more on smaller or notched screens.")
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                     }
@@ -773,8 +773,16 @@ struct SettingsView: View {
                             entries: menuBarPreviewEntries,
                             style: store.preferences.menuBarLayoutStyle
                         ) {
-                            Image(nsImage: rendered)
-                                .renderingMode(.template)
+                            if rendered.size.width > 340 {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    Image(nsImage: rendered)
+                                        .renderingMode(.template)
+                                }
+                                .frame(maxWidth: 340)
+                            } else {
+                                Image(nsImage: rendered)
+                                    .renderingMode(.template)
+                            }
                         } else if let icon = MenuBarLogo.templateImage {
                             Image(nsImage: icon)
                                 .renderingMode(.template)
@@ -1004,7 +1012,7 @@ struct SettingsView: View {
             }
             return "Subscription"
         }
-        return "Pay-as-you-go"
+        return account.isAdminCostTracker ? "Admin Costs" : "Pay-as-you-go"
     }
 
     private func providerRowSummary(for account: TrackedAccount, snapshot: BalanceSnapshot?) -> String {
@@ -1027,7 +1035,8 @@ struct SettingsView: View {
             }
         } else {
             if let remaining = snapshot?.remaining {
-                parts.append("\(BalanceFormatter.format(remaining, currency: snapshot?.currency ?? account.defaultCurrency)) left")
+                let formatted = BalanceFormatter.format(remaining, currency: snapshot?.currency ?? account.defaultCurrency)
+                parts.append(account.isSpendOnlyTracker ? "\(formatted) MTD" : "\(formatted) left")
             }
             if !account.hostDisplay.isEmpty {
                 parts.append(account.hostDisplay)
