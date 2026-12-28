@@ -453,6 +453,8 @@ struct DashboardWindowView: View {
                 onPrimaryAction: {
                     if let downloadedURL {
                         store.openDownloadedUpdate(downloadedURL)
+                    } else if !update.hasChecksum, let pageURL = update.releasePageURL {
+                        NSWorkspace.shared.open(pageURL)
                     } else {
                         Task { await store.downloadAndOpenUpdate(update) }
                     }
@@ -564,19 +566,11 @@ struct DashboardWindowView: View {
     // MARK: - Single-Row Executive Telemetry Strip
 
     private var totalMTDSpendUSD: (currency: String, total: Double, count: Int)? {
-        let trackers = store.enabledAPICreditAccounts.filter(\.isSpendOnlyTracker)
-        guard !trackers.isEmpty else { return nil }
-        var sum = 0.0
-        var currency = "USD"
-        var syncedCount = 0
-        for account in trackers {
-            guard let snap = store.snapshots[account.id], let spend = snap.used ?? snap.remaining else { continue }
-            sum += spend
-            currency = snap.currency.uppercased()
-            syncedCount += 1
-        }
+        let trackers = store.enabledAPICreditAccounts.filter(\.isAdminCostTracker)
+        guard !trackers.isEmpty, let primary = store.monthlySpendByCurrency.first else { return nil }
+        let syncedCount = trackers.filter { store.snapshots[$0.id] != nil }.count
         guard syncedCount > 0 else { return nil }
-        return (currency, sum, syncedCount)
+        return (primary.currency, primary.total, syncedCount)
     }
 
     private var telemetryStrip: some View {
@@ -585,7 +579,9 @@ struct DashboardWindowView: View {
         let primaryBurn = primaryTotal.flatMap { total in
             store.totalDailyBurnByCurrency.first(where: { $0.currency == total.currency })
         }
-        let mtdSpend = primaryTotal == nil ? totalMTDSpendUSD : nil
+        let budgetRemaining = store.budgetRemainingByCurrency.first
+        let mtdSpend = totalMTDSpendUSD
+        let prepaidWalletCount = store.enabledAPICreditAccounts.filter { !$0.isAdminCostTracker }.count
         let nextReset = store.nextSubscriptionReset
         let alerts = store.attentionCount
         let activeCount = store.accounts.filter(\.isEnabled).count
@@ -623,9 +619,20 @@ struct DashboardWindowView: View {
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
                             } else {
-                                Text("\(store.enabledAPICreditAccounts.count) active wallet\(store.enabledAPICreditAccounts.count == 1 ? "" : "s")")
+                                Text("\(prepaidWalletCount) prepaid wallet\(prepaidWalletCount == 1 ? "" : "s")")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
+                            }
+                            if let budget = budgetRemaining {
+                                Text("· Budget \(BalanceFormatter.format(budget.total, currency: budget.currency, compact: true))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            } else if let mtd = mtdSpend {
+                                Text("· MTD \(BalanceFormatter.format(mtd.total, currency: mtd.currency, compact: true))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
                             }
                             ForEach(secondaryTotals.prefix(1), id: \.currency) { extra in
                                 Text("· \(BalanceFormatter.format(extra.total, currency: extra.currency, compact: true))")
@@ -1350,7 +1357,7 @@ struct DashboardWindowView: View {
         let targetCurrency = primaryPortfolioCurrency.uppercased()
         let eligibleIDs = Set(
             store.apiCreditAccounts
-                .filter { $0.isEnabled && !$0.isSpendOnlyTracker }
+                .filter { $0.isEnabled && !$0.isAdminCostTracker }
                 .map(\.id)
         )
         let matchingPoints = store.history
@@ -1621,6 +1628,10 @@ private struct OverviewSubscriptionRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
         .onHover { isHovered = $0 }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(account.displayName)
+        .accessibilityAction { onSelect() }
     }
 }
 
@@ -1834,6 +1845,10 @@ private struct OverviewAPICreditRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
         .onHover { isHovered = $0 }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(account.displayName)
+        .accessibilityAction { onSelect() }
     }
 }
 

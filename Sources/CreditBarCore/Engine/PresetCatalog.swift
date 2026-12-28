@@ -12,22 +12,68 @@ public enum PresetCatalog {
         return fallbackPresets
     }
 
-    public static func mergedPresets(customPresets: [ProviderPreset]) -> [ProviderPreset] {
-        var byID: [String: ProviderPreset] = [:]
-        var ordered: [ProviderPreset] = []
+    /// Safe, non-secret HTTP headers permitted in plaintext preset JSON exports and `creditbar-state.json`.
+    public static let nonSecretHeaderAllowlist: Set<String> = [
+        "accept",
+        "content-type",
+        "anthropic-version",
+        "openai-beta",
+        "user-agent",
+        "accept-language"
+    ]
 
-        for preset in loadBuiltInPresets() {
-            byID[preset.id] = preset
-            ordered.append(preset)
+    public static func isNonSecretHeader(_ name: String) -> Bool {
+        nonSecretHeaderAllowlist.contains(name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
+    public static func sanitizedHeadersForPlaintext(_ headers: [String: String]) -> [String: String] {
+        headers.filter { isNonSecretHeader($0.key) }
+    }
+
+    public static func sensitiveHeadersOnly(_ headers: [String: String]) -> [String: String] {
+        headers.filter { !isNonSecretHeader($0.key) }
+    }
+
+    /// Empty JSON object `{}` is used by presets like NanoGPT and contains no credentials.
+    public static func isSafePlaintextRequestBody(_ body: String?) -> Bool {
+        guard let trimmed = body?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return true
         }
+        return trimmed == "{}"
+    }
+
+    public static func sanitizedForExport(_ preset: ProviderPreset) -> ProviderPreset {
+        var copy = preset
+        copy.extraHeaders = sanitizedHeadersForPlaintext(preset.extraHeaders)
+        if !isSafePlaintextRequestBody(preset.requestBody) {
+            copy.requestBody = nil
+        }
+        return copy
+    }
+
+    public static func mergedPresets(customPresets: [ProviderPreset]) -> [ProviderPreset] {
+        let builtIns = loadBuiltInPresets()
+        let builtInIDs = Set(builtIns.map(\.id))
+        var ordered: [ProviderPreset] = builtIns
+        var usedIDs: Set<String> = builtInIDs
 
         for custom in customPresets {
-            if let index = ordered.firstIndex(where: { $0.id == custom.id }) {
-                ordered[index] = custom
-            } else {
-                ordered.append(custom)
+            var candidate = custom
+            if builtInIDs.contains(candidate.id) {
+                // Never allow imported/custom presets to hijack or shadow built-in provider IDs.
+                var uniqueID = "custom-\(candidate.id)"
+                var suffix = 2
+                while usedIDs.contains(uniqueID) {
+                    uniqueID = "custom-\(candidate.id)-\(suffix)"
+                    suffix += 1
+                }
+                candidate.id = uniqueID
+            } else if let existingIndex = ordered.firstIndex(where: { $0.id == candidate.id }) {
+                ordered[existingIndex] = candidate
+                continue
             }
-            byID[custom.id] = custom
+            usedIDs.insert(candidate.id)
+            ordered.append(candidate)
         }
 
         return ordered
@@ -35,17 +81,35 @@ public enum PresetCatalog {
 
     public static func decodePresets(from data: Data) throws -> [ProviderPreset] {
         let decoder = JSONDecoder()
+        let rawPresets: [ProviderPreset]
         if let array = try? decoder.decode([ProviderPreset].self, from: data) {
-            return array
+            rawPresets = array
+        } else {
+            rawPresets = [try decoder.decode(ProviderPreset.self, from: data)]
         }
-        let single = try decoder.decode(ProviderPreset.self, from: data)
-        return [single]
+
+        let builtInIDs = Set(loadBuiltInPresets().map(\.id))
+        var seen: Set<String> = builtInIDs
+        return rawPresets.map { preset in
+            var clean = preset
+            if builtInIDs.contains(clean.id) {
+                var uniqueID = "custom-\(clean.id)"
+                var suffix = 2
+                while seen.contains(uniqueID) {
+                    uniqueID = "custom-\(clean.id)-\(suffix)"
+                    suffix += 1
+                }
+                clean.id = uniqueID
+            }
+            seen.insert(clean.id)
+            return clean
+        }
     }
 
     public static func encodePresets(_ presets: [ProviderPreset]) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try encoder.encode(presets)
+        return try encoder.encode(presets.map(sanitizedForExport))
     }
 
     /// Safely upgrades untouched legacy built-in API preset configurations on existing saved accounts

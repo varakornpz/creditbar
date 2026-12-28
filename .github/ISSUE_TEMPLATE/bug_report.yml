@@ -3,11 +3,16 @@ description: Report a bug in CreditBar
 title: "[Bug] "
 labels: ["bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        **Privacy reminder:** Never paste API keys, OAuth tokens, raw JSON responses, or your `creditbar-state.json` file into a public issue.
+        To report a security issue privately, use **GitHub Security Advisories** (see `SECURITY.md`).
   - type: textarea
     id: description
     attributes:
       label: What happened?
-      description: Describe the issue clearly.
+      description: Describe the issue clearly, including what you expected to happen.
     validations:
       required: true
   - type: textarea
@@ -22,14 +27,24 @@ body:
   - type: input
     id: app_version
     attributes:
-      label: CreditBar version
+      label: CreditBar version & build
       placeholder: e.g. v0.1.0 (Build 1)
+    validations:
+      required: true
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Installation method
+      options:
+        - GitHub Release DMG
+        - Built from Xcode / source
+        - Other
     validations:
       required: true
   - type: input
     id: macos_version
     attributes:
-      label: macOS version
+      label: macOS version & architecture
       placeholder: e.g. macOS 15.3 (Apple Silicon)
     validations:
       required: true

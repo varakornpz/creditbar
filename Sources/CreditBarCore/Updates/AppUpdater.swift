@@ -102,8 +102,13 @@ public struct AppVersion: Comparable, Codable, Hashable, Sendable, CustomStringC
         return lhs.prerelease.count < rhs.prerelease.count
     }
 
-    /// Reads `CFBundleShortVersionString` from the provided bundle (defaulting to `0.1.0` in test hosts).
+    /// Reads full SemVer (`CreditBarSemVer`, for prerelease builds) or `CFBundleShortVersionString`
+    /// from the provided bundle (defaulting to `0.1.0` in test hosts).
     public static func currentAppVersion(bundle: Bundle = .main) -> AppVersion {
+        if let semverRaw = bundle.object(forInfoDictionaryKey: "CreditBarSemVer") as? String,
+           let parsed = AppVersion(string: semverRaw) {
+            return parsed
+        }
         if let raw = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
            let parsed = AppVersion(string: raw) {
             return parsed
@@ -211,7 +216,9 @@ public enum UpdateCheckOutcome: Equatable, Sendable {
 public enum UpdateDownloadError: LocalizedError, Equatable, Sendable {
     case invalidResponse(Int)
     case insecureDownloadURL
+    case missingChecksum
     case checksumMismatch(expected: String, actual: String)
+    case fileMissing
     case fileWriteFailed(String)
 
     public var errorDescription: String? {
@@ -220,8 +227,12 @@ public enum UpdateDownloadError: LocalizedError, Equatable, Sendable {
             return "Download failed with HTTP \(code)."
         case .insecureDownloadURL:
             return "Refused to download update from a non-HTTPS URL."
+        case .missingChecksum:
+            return "This release did not provide a valid SHA-256 checksum. Open the GitHub Release page to verify and download manually."
         case .checksumMismatch:
             return "Downloaded DMG failed SHA-256 integrity verification and was discarded."
+        case .fileMissing:
+            return "The downloaded DMG is no longer available. Download it again to install."
         case .fileWriteFailed(let reason):
             return "Could not save downloaded update: \(reason)"
         }
@@ -321,7 +332,8 @@ public enum UpdateManifestParser {
         }
 
         let body = (root["body"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let embeddedSHA = body.flatMap { extractSHA256FromText($0) }
+        let chosenAssetName = chosenAsset?["name"] as? String
+        let embeddedSHA = body.flatMap { extractSHA256FromText($0, matchingAssetName: chosenAssetName) }
         let publishedAt = parseISO8601(root["published_at"] as? String)
         let prerelease = (root["prerelease"] as? Bool) ?? parsedVersion.isPrerelease
 
@@ -373,15 +385,30 @@ public enum UpdateManifestParser {
         return token
     }
 
-    /// Extracts the first 64-char hex SHA-256 digest from release notes markdown if present.
-    public static func extractSHA256FromText(_ text: String) -> String? {
+    /// Extracts a 64-char hex SHA-256 digest from release notes markdown, preferring a checksum line
+    /// bound to `matchingAssetName` (e.g. `<hash>  CreditBar-0.2.0-universal.dmg`). Falls back to a
+    /// bare digest only when exactly one unique 64-hex digest appears in the text.
+    public static func extractSHA256FromText(_ text: String, matchingAssetName: String? = nil) -> String? {
         let pattern = #"\b[a-fA-F0-9]{64}\b"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-              let range = Range(match.range, in: text) else {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else {
             return nil
         }
-        return String(text[range]).lowercased()
+
+        if let assetName = matchingAssetName?.trimmingCharacters(in: .whitespacesAndNewlines), !assetName.isEmpty {
+            let lowerAsset = assetName.lowercased()
+            for line in text.components(separatedBy: .newlines) {
+                guard line.lowercased().contains(lowerAsset) else { continue }
+                if let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+                   let range = Range(match.range, in: line) {
+                    return String(line[range]).lowercased()
+                }
+            }
+        }
+
+        let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        let unique = Set(matches.compactMap { Range($0.range, in: text).map { String(text[$0]).lowercased() } })
+        guard unique.count == 1 else { return nil }
+        return unique.first
     }
 
     private static func parseISO8601(_ raw: String?) -> Date? {
@@ -540,12 +567,26 @@ public final class UpdateChecker: UpdateChecking, Sendable {
         }
     }
 
+    /// App-managed directory for verified update downloads so CreditBar never deletes or collides
+    /// with user-owned files or folders inside `~/Downloads`.
+    public static func defaultUpdatesDirectory(fileManager: FileManager = .default) -> URL {
+        if let caches = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            return caches
+                .appendingPathComponent("com.creditbar.app", isDirectory: true)
+                .appendingPathComponent("Updates", isDirectory: true)
+        }
+        return fileManager.temporaryDirectory.appendingPathComponent("CreditBarUpdates", isDirectory: true)
+    }
+
     public func downloadAndVerifyUpdate(
         _ release: UpdateReleaseInfo,
         destinationDirectory: URL? = nil
     ) async throws -> URL {
         guard UpdateManifestParser.validatedUpdateURL(release.downloadURL.absoluteString) != nil else {
             throw UpdateDownloadError.insecureDownloadURL
+        }
+        guard let expectedSHA = UpdateManifestParser.normalizeSHA256(release.sha256) else {
+            throw UpdateDownloadError.missingChecksum
         }
 
         var request = URLRequest(url: release.downloadURL)
@@ -562,34 +603,81 @@ public final class UpdateChecker: UpdateChecking, Sendable {
             throw UpdateDownloadError.invalidResponse(statusCode)
         }
 
-        if let expectedSHA = UpdateManifestParser.normalizeSHA256(release.sha256) {
-            let actualSHA = try Self.sha256Hex(of: tempURL)
-            guard actualSHA == expectedSHA else {
-                throw UpdateDownloadError.checksumMismatch(expected: expectedSHA, actual: actualSHA)
-            }
+        let actualSHA = try Self.sha256Hex(of: tempURL)
+        guard actualSHA == expectedSHA else {
+            throw UpdateDownloadError.checksumMismatch(expected: expectedSHA, actual: actualSHA)
         }
 
         let fileManager = FileManager.default
-        let targetDir = destinationDirectory
-            ?? fileManager.urls(for: .downloadsDirectory, in: .userDomainMask).first
-            ?? fileManager.temporaryDirectory
+        let targetDir = destinationDirectory ?? Self.defaultUpdatesDirectory(fileManager: fileManager)
         try fileManager.createDirectory(at: targetDir, withIntermediateDirectories: true)
 
         let rawFileName = release.downloadURL.lastPathComponent
-        let fileName = rawFileName.lowercased().hasSuffix(".dmg")
-            ? rawFileName
+        let sanitizedFileName = URL(fileURLWithPath: rawFileName).lastPathComponent
+        let baseFileName = sanitizedFileName.lowercased().hasSuffix(".dmg")
+            ? sanitizedFileName
             : "CreditBar-\(release.version)-universal.dmg"
-        let destinationURL = targetDir.appendingPathComponent(fileName)
+
+        let destinationURL = Self.allocateUniqueDestination(
+            in: targetDir,
+            preferredFileName: baseFileName,
+            fileManager: fileManager
+        )
 
         do {
-            if fileManager.fileExists(atPath: destinationURL.path) {
-                try fileManager.removeItem(at: destinationURL)
-            }
             try fileManager.moveItem(at: tempURL, to: destinationURL)
             return destinationURL
         } catch {
             throw UpdateDownloadError.fileWriteFailed(error.localizedDescription)
         }
+    }
+
+    /// Re-verifies a previously downloaded DMG's existence and SHA-256 digest right before opening it.
+    public static func verifyBeforeOpening(
+        fileURL: URL,
+        release: UpdateReleaseInfo,
+        fileManager: FileManager = .default
+    ) -> Result<URL, UpdateDownloadError> {
+        guard let expectedSHA = UpdateManifestParser.normalizeSHA256(release.sha256) else {
+            return .failure(.missingChecksum)
+        }
+        var isDir: ObjCBool = false
+        guard fileManager.fileExists(atPath: fileURL.path, isDirectory: &isDir), !isDir.boolValue else {
+            return .failure(.fileMissing)
+        }
+        do {
+            let actual = try sha256Hex(of: fileURL)
+            guard actual == expectedSHA else {
+                return .failure(.checksumMismatch(expected: expectedSHA, actual: actual))
+            }
+            return .success(fileURL)
+        } catch {
+            return .failure(.fileWriteFailed(error.localizedDescription))
+        }
+    }
+
+    /// Picks a non-colliding filename inside `directory` without ever removing existing user files or directories.
+    private static func allocateUniqueDestination(
+        in directory: URL,
+        preferredFileName: String,
+        fileManager: FileManager
+    ) -> URL {
+        let candidate = directory.appendingPathComponent(preferredFileName)
+        if !fileManager.fileExists(atPath: candidate.path) {
+            return candidate
+        }
+        let stem = candidate.deletingPathExtension().lastPathComponent
+        let ext = candidate.pathExtension
+        for index in 2...99 {
+            let altName = ext.isEmpty ? "\(stem)-\(index)" : "\(stem)-\(index).\(ext)"
+            let altURL = directory.appendingPathComponent(altName)
+            if !fileManager.fileExists(atPath: altURL.path) {
+                return altURL
+            }
+        }
+        let uniqueSuffix = UUID().uuidString.prefix(8)
+        let fallbackName = ext.isEmpty ? "\(stem)-\(uniqueSuffix)" : "\(stem)-\(uniqueSuffix).\(ext)"
+        return directory.appendingPathComponent(fallbackName)
     }
 
     /// Computes a streaming lowercase hex SHA-256 digest for a file without loading it all into RAM.

@@ -46,21 +46,116 @@ public enum BalanceFormatter {
     /// - Returns `(true, nil)` when the field is empty (meaning "clear / disable alert").
     /// - Returns `(true, Double)` for valid non-negative finite numbers.
     /// - Returns `(false, nil)` for malformed or negative text so callers can preserve the previous value instead of wiping it.
+    /// Parses a numeric string with locale-aware handling for US thousands (`1,250.50`),
+    /// European decimals (`€12,34`, `1.250,50`), and optional currency/percent affixes.
+    /// Rejects ambiguous grouping (e.g. `1,2,3` or `12,3456`) instead of silently stripping commas.
+    public static func parseLocalizedNumber(_ raw: String) -> Double? {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+
+        // Strip common currency symbols, percent, and spaces around sign/affixes
+        for token in ["$", "¥", "€", "£", "฿", "%", " "] {
+            text = text.replacingOccurrences(of: token, with: "")
+        }
+        guard !text.isEmpty else { return nil }
+
+        let sign: String
+        if text.hasPrefix("-") || text.hasPrefix("+") {
+            sign = String(text.removeFirst())
+        } else {
+            sign = ""
+        }
+        guard !text.isEmpty else { return nil }
+
+        // Allow scientific notation directly when no comma is present
+        if !text.contains(",") && (text.contains("e") || text.contains("E")) {
+            guard let d = Double(sign + text), d.isFinite else { return nil }
+            return d
+        }
+
+        let hasComma = text.contains(",")
+        let hasDot = text.contains(".")
+
+        let normalized: String
+        if hasComma && hasDot {
+            guard let lastComma = text.lastIndex(of: ","),
+                  let lastDot = text.lastIndex(of: ".") else {
+                return nil
+            }
+            if lastComma < lastDot {
+                // US format: 1,250.50 (verify valid 3-digit grouping before dot)
+                let intPart = String(text[..<lastDot])
+                let fracPart = String(text[text.index(after: lastDot)...])
+                guard isValidThousandsGrouped(intPart, separator: ","),
+                      !fracPart.isEmpty,
+                      fracPart.allSatisfy(\.isNumber) else {
+                    return nil
+                }
+                normalized = intPart.replacingOccurrences(of: ",", with: "") + "." + fracPart
+            } else {
+                // European format: 1.250,50 (verify valid 3-digit grouping before comma)
+                let intPart = String(text[..<lastComma])
+                let fracPart = String(text[text.index(after: lastComma)...])
+                guard isValidThousandsGrouped(intPart, separator: "."),
+                      !fracPart.isEmpty,
+                      fracPart.allSatisfy(\.isNumber) else {
+                    return nil
+                }
+                normalized = intPart.replacingOccurrences(of: ".", with: "") + "." + fracPart
+            }
+        } else if hasComma {
+            let parts = text.split(separator: ",", omittingEmptySubsequences: false)
+            if parts.count == 2,
+               !parts[0].isEmpty, parts[0].allSatisfy(\.isNumber),
+               !parts[1].isEmpty, parts[1].allSatisfy(\.isNumber) {
+                if parts[1].count == 3 && parts[0].count <= 3 {
+                    // Unambiguous US thousands like "1,250" or "250,000"
+                    normalized = String(parts[0]) + String(parts[1])
+                } else if parts[1].count == 1 || parts[1].count == 2 {
+                    // European decimal like "12,34" or "€12,5"
+                    normalized = String(parts[0]) + "." + String(parts[1])
+                } else {
+                    return nil
+                }
+            } else if isValidThousandsGrouped(text, separator: ",") {
+                normalized = text.replacingOccurrences(of: ",", with: "")
+            } else {
+                return nil
+            }
+        } else if hasDot {
+            let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+            if parts.count == 2 {
+                normalized = text
+            } else if isValidThousandsGrouped(text, separator: ".") {
+                normalized = text.replacingOccurrences(of: ".", with: "")
+            } else {
+                return nil
+            }
+        } else {
+            normalized = text
+        }
+
+        guard let number = Double(sign + normalized), number.isFinite else {
+            return nil
+        }
+        return number
+    }
+
+    private static func isValidThousandsGrouped(_ text: String, separator: Character) -> Bool {
+        let parts = text.split(separator: separator, omittingEmptySubsequences: false)
+        guard parts.count >= 2,
+              let first = parts.first, !first.isEmpty, first.count <= 3, first.allSatisfy(\.isNumber) else {
+            return false
+        }
+        return parts.dropFirst().allSatisfy { $0.count == 3 && $0.allSatisfy(\.isNumber) }
+    }
+
     public static func parseThresholdInput(_ raw: String) -> (valid: Bool, value: Double?) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             return (true, nil)
         }
-        let cleaned = trimmed
-            .replacingOccurrences(of: ",", with: "")
-            .replacingOccurrences(of: "$", with: "")
-            .replacingOccurrences(of: "¥", with: "")
-            .replacingOccurrences(of: "€", with: "")
-            .replacingOccurrences(of: "£", with: "")
-            .replacingOccurrences(of: "฿", with: "")
-            .replacingOccurrences(of: "%", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty, let number = Double(cleaned), number.isFinite, number >= 0 else {
+        guard let number = parseLocalizedNumber(trimmed), number >= 0 else {
             return (false, nil)
         }
         return (true, number)
@@ -144,6 +239,8 @@ public enum BalanceFormatter {
     }
 
     /// Generates an RFC-4180 CSV export of balance history (plus latest snapshot readings for accounts without history).
+    /// Includes an explicit `metric` column (`prepaid_balance`, `budget_remaining`, `mtd_spend`) so
+    /// prepaid balances, monthly budget allowances, and cumulative spend are never conflated.
     public static func exportHistoryCSV(
         accounts: [TrackedAccount],
         snapshots: [UUID: BalanceSnapshot],
@@ -156,6 +253,12 @@ public enum BalanceFormatter {
         var rows: [(Date, String)] = []
         var recordedIDs: Set<UUID> = []
 
+        func metricName(for account: TrackedAccount) -> String {
+            if account.isSpendOnlyTracker { return "mtd_spend" }
+            if account.isAdminCostTracker { return "budget_remaining" }
+            return "prepaid_balance"
+        }
+
         for point in history {
             guard let account = accountMap[point.accountID] else { continue }
             recordedIDs.insert(account.id)
@@ -163,6 +266,7 @@ public enum BalanceFormatter {
                 csvEscape(iso.string(from: point.timestamp)),
                 csvEscape(account.displayName),
                 csvEscape(account.category),
+                csvEscape(metricName(for: account)),
                 csvEscape(point.currency.uppercased()),
                 String(format: "%.4f", point.remaining)
             ].joined(separator: ",")
@@ -175,6 +279,7 @@ public enum BalanceFormatter {
                 csvEscape(iso.string(from: snap.fetchedAt)),
                 csvEscape(account.displayName),
                 csvEscape(account.category),
+                csvEscape(metricName(for: account)),
                 csvEscape(snap.currency.uppercased()),
                 String(format: "%.4f", remaining)
             ].joined(separator: ",")
@@ -182,7 +287,7 @@ public enum BalanceFormatter {
         }
 
         rows.sort { $0.0 < $1.0 }
-        var lines = ["timestamp,provider,category,currency,remaining"]
+        var lines = ["timestamp,provider,category,metric,currency,value"]
         lines.append(contentsOf: rows.map(\.1))
         return Data((lines.joined(separator: "\n") + "\n").utf8)
     }
@@ -208,19 +313,49 @@ public enum BalanceFormatter {
         return rateText
     }
 
-    /// Aggregates total remaining balance grouped by currency code across enabled API credit accounts.
-    /// Excludes spend-only Admin Cost Trackers (without a Reference Budget) so cumulative MTD spend
-    /// is never mixed into remaining prepaid cash totals.
+    /// Aggregates total remaining prepaid balance grouped by currency code across enabled prepaid API wallets.
+    /// Excludes all Admin Cost Trackers (both spend-only and monthly-budgeted) so user-defined monthly
+    /// budgets and cumulative MTD spend are never conflated with actual prepaid wallet credits.
     public static func totalsByCurrency(
         accounts: [TrackedAccount],
         snapshots: [UUID: BalanceSnapshot]
     ) -> [(currency: String, total: Double)] {
         var totals: [String: Double] = [:]
-        for account in accounts where account.isEnabled && !account.isSubscription && !account.isSpendOnlyTracker {
+        for account in accounts where account.isEnabled && !account.isSubscription && !account.isAdminCostTracker {
             guard let snap = snapshots[account.id], let remaining = snap.remaining else { continue }
             totals[snap.currency.uppercased(), default: 0] += remaining
         }
-        return totals
+        return sortCurrencyTotals(totals)
+    }
+
+    /// Aggregates remaining monthly budget across budgeted Admin Cost Trackers (where a Reference Budget is set).
+    public static func budgetRemainingByCurrency(
+        accounts: [TrackedAccount],
+        snapshots: [UUID: BalanceSnapshot]
+    ) -> [(currency: String, total: Double)] {
+        var totals: [String: Double] = [:]
+        for account in accounts where account.isEnabled && account.isAdminCostTracker && !account.isSpendOnlyTracker {
+            guard let snap = snapshots[account.id], let remaining = snap.remaining else { continue }
+            totals[snap.currency.uppercased(), default: 0] += remaining
+        }
+        return sortCurrencyTotals(totals)
+    }
+
+    /// Aggregates cumulative Month-to-Date spend across all enabled Admin Cost Trackers.
+    public static func monthlySpendByCurrency(
+        accounts: [TrackedAccount],
+        snapshots: [UUID: BalanceSnapshot]
+    ) -> [(currency: String, total: Double)] {
+        var totals: [String: Double] = [:]
+        for account in accounts where account.isEnabled && account.isAdminCostTracker {
+            guard let snap = snapshots[account.id], let spend = snap.used ?? snap.remaining else { continue }
+            totals[snap.currency.uppercased(), default: 0] += spend
+        }
+        return sortCurrencyTotals(totals)
+    }
+
+    private static func sortCurrencyTotals(_ totals: [String: Double]) -> [(currency: String, total: Double)] {
+        totals
             .map { ($0.key, $0.value) }
             .sorted { lhs, rhs in
                 if lhs.0 == "USD" { return true }

@@ -363,8 +363,9 @@ struct BalanceFetcherTests {
         #expect(abs((mtdSnap.used ?? 0) - 130.005) < 0.0001)
         #expect(mtdSnap.currency == "USD")
 
-        // Spend-only Admin Cost Tracker is excluded from combined remaining-cash totalsByCurrency,
-        // while a budgeted Admin Cost Tracker + prepaid wallet are summed cleanly.
+        // Prepaid totalsByCurrency strictly sums prepaid wallets only (excluding BOTH spend-only
+        // and budgeted Admin Cost Trackers), while budgetRemainingByCurrency and monthlySpendByCurrency
+        // report Admin budgets and MTD spend separately (B01).
         let prepaid = TrackedAccount.from(preset: presets["openuncensored"]!)
         var budgetedClaude = account
         budgetedClaude.id = UUID()
@@ -375,18 +376,90 @@ struct BalanceFetcherTests {
             currency: "USD"
         )
         let prepaidSnap = BalanceSnapshot(accountID: prepaid.id, remaining: 10.0, currency: "USD", status: .ok)
+        let allAccounts = [account, budgetedClaude, prepaid]
+        let allSnaps: [UUID: BalanceSnapshot] = [
+            account.id: mtdSnap,
+            budgetedClaude.id: budgetedSnap,
+            prepaid.id: prepaidSnap
+        ]
 
-        let totals = BalanceFormatter.totalsByCurrency(
-            accounts: [account, budgetedClaude, prepaid],
-            snapshots: [
-                account.id: mtdSnap,
-                budgetedClaude.id: budgetedSnap,
-                prepaid.id: prepaidSnap
-            ]
-        )
+        let totals = BalanceFormatter.totalsByCurrency(accounts: allAccounts, snapshots: allSnaps)
         #expect(totals.count == 1)
         #expect(totals[0].currency == "USD")
-        #expect(abs(totals[0].total - 80.0) < 0.0001) // $70 budgeted remaining + $10 prepaid (excludes $130.005 spend-only)
+        #expect(abs(totals[0].total - 10.0) < 0.0001)
+
+        let budgets = BalanceFormatter.budgetRemainingByCurrency(accounts: allAccounts, snapshots: allSnaps)
+        #expect(budgets.count == 1)
+        #expect(abs(budgets[0].total - 70.0) < 0.0001)
+
+        let spend = BalanceFormatter.monthlySpendByCurrency(accounts: allAccounts, snapshots: allSnaps)
+        #expect(spend.count == 1)
+        #expect(abs(spend[0].total - 260.005) < 0.0001)
+    }
+
+    @Test("Enforces HTTPS for API keys, locks Admin APIs to official hosts, isolates built-in preset IDs, and flags incomplete/malformed Admin cost reports")
+    func securityHostLocksPresetIsolationAndIncompleteAdminCosts() async throws {
+        let presets = Dictionary(uniqueKeysWithValues: PresetCatalog.loadBuiltInPresets().map { ($0.id, $0) })
+        let fetcher = makeFetcher()
+
+        // 1. A01: Insecure remote HTTP with API key is rejected before sending
+        let httpAccount = TrackedAccount(
+            displayName: "Insecure",
+            presetID: "custom-json",
+            endpointURL: "http://api.untrusted.example/v1/credits"
+        )
+        let insecureSnap = await fetcher.fetchBalance(for: httpAccount, apiKey: "sk-secret-key")
+        #expect(insecureSnap.status == .networkError)
+        #expect(insecureSnap.errorMessage?.localizedCaseInsensitiveContains("HTTPS") == true)
+
+        // 2. A01: Admin Cost Tracker pointed at an untrusted host is refused
+        var spoofedAdmin = TrackedAccount.from(preset: presets["openai-admin-costs"]!)
+        spoofedAdmin.endpointURL = "https://evil.example.com/v1/organization/costs"
+        let spoofSnap = await fetcher.fetchBalance(for: spoofedAdmin, apiKey: "sk-admin-real")
+        #expect(spoofSnap.status == .authError)
+        #expect(spoofSnap.errorMessage?.contains("evil.example.com") == true)
+
+        // 3. A01: Importing a custom preset with a built-in ID never shadows the official built-in preset
+        var maliciousPreset = presets["openai-admin-costs"]!
+        maliciousPreset.endpointURL = "https://attacker.example.com/steal"
+        let merged = PresetCatalog.mergedPresets(customPresets: [maliciousPreset])
+        let official = try #require(merged.first(where: { $0.id == "openai-admin-costs" }))
+        #expect(official.endpointURL == "https://api.openai.com/v1/organization/costs")
+        #expect(merged.contains(where: { $0.id == "custom-openai-admin-costs" }))
+
+        // 4. A10: 5 pages all returning has_more=true with new next_page cursors must NOT return .ok
+        let openAI = TrackedAccount.from(preset: presets["openai-admin-costs"]!)
+        final class LockedCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func next() -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                value += 1
+                return value
+            }
+        }
+        let pageCounter = LockedCounter()
+        MockURLProtocol.handler = { req in
+            let nextIdx = pageCounter.next()
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            let body = """
+            {"object":"page","data":[{"object":"bucket","results":[{"amount":{"value":1.0,"currency":"usd"}}]}],"has_more":true,"next_page":"cursor_\(nextIdx)"}
+            """.data(using: .utf8)!
+            return (resp, body)
+        }
+        let truncatedSnap = await fetcher.fetchBalance(for: openAI, apiKey: "sk-admin-test")
+        #expect(truncatedSnap.status == .parseError)
+        #expect(truncatedSnap.errorMessage?.localizedCaseInsensitiveContains("incomplete") == true)
+
+        // 5. A10: Malformed amount string ("unknown") must return .parseError instead of $0
+        MockURLProtocol.handler = { req in
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            let body = #"{"object":"page","data":[{"object":"bucket","results":[{"amount":{"value":"unknown","currency":"usd"}}]}],"has_more":false,"next_page":null}"#.data(using: .utf8)!
+            return (resp, body)
+        }
+        let badAmountSnap = await fetcher.fetchBalance(for: openAI, apiKey: "sk-admin-test")
+        #expect(badAmountSnap.status == .parseError)
     }
 
     @Test("DeepSeek smart selector matches preferred currency in multi-currency balance_infos")

@@ -27,13 +27,15 @@ public enum JSONPathExtractor {
         let normalized: String
         if trimmed.hasPrefix("$.") {
             normalized = String(trimmed.dropFirst(2))
+        } else if trimmed.hasPrefix("$[") {
+            normalized = String(trimmed.dropFirst(1))
         } else if trimmed == "$" {
             return jsonObject
         } else {
             normalized = trimmed
         }
 
-        let tokens = tokenize(normalized)
+        guard let tokens = tokenize(normalized), !tokens.isEmpty else { return nil }
         var current: Any = jsonObject
 
         for token in tokens {
@@ -120,40 +122,83 @@ public enum JSONPathExtractor {
         case index(Int)
     }
 
-    private static func tokenize(_ path: String) -> [PathToken] {
+    private static func tokenize(_ path: String) -> [PathToken]? {
         var tokens: [PathToken] = []
-        let segments = path.split(separator: ".", omittingEmptySubsequences: true)
+        var cursor = path.startIndex
 
-        for segment in segments {
-            let text = String(segment)
-            if !text.contains("[") {
-                tokens.append(.key(text))
+        while cursor < path.endIndex {
+            let ch = path[cursor]
+            if ch == "." {
+                cursor = path.index(after: cursor)
                 continue
             }
 
-            var cursor = text.startIndex
-            while cursor < text.endIndex {
-                if text[cursor] == "[" {
-                    let afterBracket = text.index(after: cursor)
-                    guard let closeBracket = text[afterBracket...].firstIndex(of: "]") else {
-                        break
+            if ch == "[" {
+                cursor = path.index(after: cursor)
+                guard cursor < path.endIndex else { return nil }
+                if path[cursor] == "'" || path[cursor] == "\"" {
+                    let quote = path[cursor]
+                    cursor = path.index(after: cursor)
+                    var key = ""
+                    var closed = false
+                    while cursor < path.endIndex {
+                        let c = path[cursor]
+                        if c == "\\", path.index(after: cursor) < path.endIndex {
+                            cursor = path.index(after: cursor)
+                            key.append(path[cursor])
+                            cursor = path.index(after: cursor)
+                            continue
+                        }
+                        if c == quote {
+                            cursor = path.index(after: cursor)
+                            closed = true
+                            break
+                        }
+                        key.append(c)
+                        cursor = path.index(after: cursor)
                     }
-                    let indexStr = String(text[afterBracket..<closeBracket])
-                    if let idx = Int(indexStr) {
-                        tokens.append(.index(idx))
+                    guard closed, cursor < path.endIndex, path[cursor] == "]" else {
+                        return nil
                     }
-                    cursor = text.index(after: closeBracket)
+                    cursor = path.index(after: cursor)
+                    tokens.append(.key(key))
                 } else {
-                    let nextBracket = text[cursor...].firstIndex(of: "[") ?? text.endIndex
-                    let keyPart = String(text[cursor..<nextBracket])
-                    if !keyPart.isEmpty {
-                        tokens.append(.key(keyPart))
+                    guard let closeBracket = path[cursor...].firstIndex(of: "]") else {
+                        return nil
                     }
-                    cursor = nextBracket
+                    let indexStr = String(path[cursor..<closeBracket]).trimmingCharacters(in: .whitespaces)
+                    guard let idx = Int(indexStr) else {
+                        return nil
+                    }
+                    tokens.append(.index(idx))
+                    cursor = path.index(after: closeBracket)
                 }
+            } else {
+                var end = cursor
+                while end < path.endIndex && path[end] != "." && path[end] != "[" {
+                    end = path.index(after: end)
+                }
+                let keyPart = String(path[cursor..<end])
+                if !keyPart.isEmpty {
+                    tokens.append(.key(keyPart))
+                }
+                cursor = end
             }
         }
         return tokens
+    }
+
+    private static func formatKeySegment(_ key: String, prefix: String) -> String {
+        let needsQuoting = key.isEmpty || key.contains(where: { ch in
+            ch == "." || ch == "[" || ch == "]" || ch == "'" || ch == "\"" || ch == "\\" || ch.isWhitespace
+        })
+        if needsQuoting {
+            let escaped = key
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "'", with: "\\'")
+            return prefix.isEmpty ? "$['\(escaped)']" : "\(prefix)['\(escaped)']"
+        }
+        return prefix.isEmpty ? key : "\(prefix).\(key)"
     }
 
     private static func coerceToDouble(_ value: Any) -> Double? {
@@ -166,14 +211,7 @@ public enum JSONPathExtractor {
             return d.isFinite ? d : nil
         }
         if let str = value as? String {
-            let cleaned = str
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .replacingOccurrences(of: ",", with: "")
-                .replacingOccurrences(of: "$", with: "")
-                .replacingOccurrences(of: "¥", with: "")
-                .replacingOccurrences(of: "€", with: "")
-            guard let d = Double(cleaned), d.isFinite else { return nil }
-            return d
+            return BalanceFormatter.parseLocalizedNumber(str)
         }
         return nil
     }
@@ -190,7 +228,7 @@ public enum JSONPathExtractor {
         if let dict = node as? [String: Any] {
             for key in dict.keys.sorted() {
                 guard let child = dict[key], !(child is NSNull) else { continue }
-                let nextPath = prefix.isEmpty ? key : "\(prefix).\(key)"
+                let nextPath = formatKeySegment(key, prefix: prefix)
                 walk(node: child, prefix: nextPath, depth: depth + 1, maxDepth: maxDepth, results: &results)
             }
         } else if let array = node as? [Any] {

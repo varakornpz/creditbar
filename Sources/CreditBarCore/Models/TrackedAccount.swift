@@ -1,4 +1,21 @@
+import CryptoKit
 import Foundation
+
+/// Sensitive custom request configuration (non-allowlisted HTTP headers and custom POST bodies)
+/// persisted in macOS Keychain rather than plaintext `creditbar-state.json`.
+public struct SensitiveRequestConfig: Codable, Equatable, Sendable {
+    public var extraHeaders: [String: String]
+    public var requestBody: String?
+
+    public init(extraHeaders: [String: String] = [:], requestBody: String? = nil) {
+        self.extraHeaders = extraHeaders
+        self.requestBody = requestBody
+    }
+
+    public var isEmpty: Bool {
+        extraHeaders.isEmpty && PresetCatalog.isSafePlaintextRequestBody(requestBody)
+    }
+}
 
 /// A user-configured provider account tracked by CreditBar.
 /// Supports both prepaid/pay-as-you-go API credit accounts and consumer/developer AI subscriptions.
@@ -279,6 +296,41 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
             if subscriptionAuthMode == .localApp { return false }
         }
         return true
+    }
+
+    /// Deterministic companion Keychain key for sensitive custom `extraHeaders` / `requestBody`
+    /// so they stay in the same consolidated vault without ever touching plaintext JSON on disk.
+    public static func sensitiveConfigSecretID(for accountID: UUID) -> UUID {
+        let digest = SHA256.hash(data: Data("creditbar-sensitive-config-v1:\(accountID.uuidString)".utf8))
+        let bytes = Array(digest)
+        let tuple: uuid_t = (
+            bytes[0], bytes[1], bytes[2], bytes[3],
+            bytes[4], bytes[5], (bytes[6] & 0x0F) | 0x50, bytes[7],
+            (bytes[8] & 0x3F) | 0x80, bytes[9], bytes[10], bytes[11],
+            bytes[12], bytes[13], bytes[14], bytes[15]
+        )
+        return UUID(uuid: tuple)
+    }
+
+    public var sensitiveRequestConfig: SensitiveRequestConfig {
+        SensitiveRequestConfig(
+            extraHeaders: PresetCatalog.sensitiveHeadersOnly(extraHeaders),
+            requestBody: PresetCatalog.isSafePlaintextRequestBody(requestBody) ? nil : requestBody
+        )
+    }
+
+    /// Normalized request origin (`scheme://host[:port]`) used to bind credentials to a specific endpoint.
+    public static func endpointOrigin(for rawURL: String) -> String? {
+        guard let url = URL(string: rawURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = url.scheme?.lowercased(),
+              let host = url.host?.lowercased(),
+              !host.isEmpty else {
+            return nil
+        }
+        if let port = url.port {
+            return "\(scheme)://\(host):\(port)"
+        }
+        return "\(scheme)://\(host)"
     }
 
     public var hostDisplay: String {

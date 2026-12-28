@@ -1,3 +1,4 @@
+#if DEBUG || CREDITBAR_DEMO
 import Foundation
 import Testing
 @testable import CreditBarCore
@@ -129,3 +130,4 @@ struct DemoModeTests {
         #expect(abs((claudeResult.snapshot.remaining ?? 0) + (claudeResult.snapshot.used ?? 0) - 100.0) < 0.01)
     }
 }
+#endif

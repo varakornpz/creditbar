@@ -149,6 +149,8 @@ final class CreditBarStore {
     var isAddProviderWindowOpen: Bool = false
     var isAddProviderSigningIn: Bool = false
     var isAddProviderFloating: Bool = false
+    var hasUnsavedEditorDraft: Bool = false
+    var pendingEditorReplacement: (account: TrackedAccount?, request: NewAccountDraftRequest?)?
     var activeSignInProviderName: String?
 
     var activeAddProviderBannerTitle: String {
@@ -208,6 +210,8 @@ final class CreditBarStore {
     #endif
     private var autoRefreshTask: Task<Void, Never>?
     private var autoUpdateTask: Task<Void, Never>?
+    private var localScanTask: Task<Void, Never>?
+    private var widgetReloadTask: Task<Void, Never>?
     private var wakeObserver: NSObjectProtocol?
     private var isCheckingUpdatesInBackground: Bool = false
     private var accountRevisions: [UUID: Int] = [:]
@@ -246,11 +250,15 @@ final class CreditBarStore {
                     Task { @MainActor [weak self] in
                         guard let self,
                               !self.isDemoMode,
+                              !self.isAddProviderSigningIn,
                               let account = self.accounts.first(where: { $0.id == accountID }),
                               account.usesKeychainSecret else {
                             return
                         }
-                        Task.detached(priority: .utility) {
+                        let revBefore = self.accountRevisions[accountID, default: 0]
+                        Task.detached(priority: .utility) { [weak self] in
+                            let revNow = await MainActor.run { self?.accountRevisions[accountID, default: 0] }
+                            guard revNow == revBefore else { return }
                             try? secretStore.saveSecret(encoded, for: accountID)
                         }
                     }
@@ -259,7 +267,9 @@ final class CreditBarStore {
         }
         loadInitialSession()
         probeKeychainAccess()
-        scanLocalSubscriptions()
+        if !isDemoMode {
+            scanLocalSubscriptions()
+        }
         observeSystemWake()
         startAutoRefreshLoop(refreshImmediately: true, initialSettleSeconds: 0.5)
         startAutoUpdateLoop()
@@ -307,6 +317,14 @@ final class CreditBarStore {
 
     var totalsByCurrency: [(currency: String, total: Double)] {
         BalanceFormatter.totalsByCurrency(accounts: accounts, snapshots: snapshots)
+    }
+
+    var budgetRemainingByCurrency: [(currency: String, total: Double)] {
+        BalanceFormatter.budgetRemainingByCurrency(accounts: accounts, snapshots: snapshots)
+    }
+
+    var monthlySpendByCurrency: [(currency: String, total: Double)] {
+        BalanceFormatter.monthlySpendByCurrency(accounts: accounts, snapshots: snapshots)
     }
 
     var attentionCount: Int {
@@ -532,16 +550,43 @@ final class CreditBarStore {
 
     // MARK: - Window / Editor Coordination
 
-    func prepareStandaloneAdd(_ request: NewAccountDraftRequest = NewAccountDraftRequest()) {
+    func prepareStandaloneAdd(_ request: NewAccountDraftRequest = NewAccountDraftRequest(), force: Bool = false) {
+        if !force && isAddProviderWindowOpen && hasUnsavedEditorDraft {
+            pendingEditorReplacement = (account: nil, request: request)
+            return
+        }
+        pendingEditorReplacement = nil
+        hasUnsavedEditorDraft = false
         standaloneEditorAccount = nil
         standaloneDraftRequest = request
         standaloneEditorNonce = UUID()
     }
 
-    func prepareStandaloneEdit(_ account: TrackedAccount) {
+    func prepareStandaloneEdit(_ account: TrackedAccount, force: Bool = false) {
+        if !force && isAddProviderWindowOpen && hasUnsavedEditorDraft {
+            pendingEditorReplacement = (account: account, request: nil)
+            return
+        }
+        pendingEditorReplacement = nil
+        hasUnsavedEditorDraft = false
         standaloneEditorAccount = account
         standaloneDraftRequest = nil
         standaloneEditorNonce = UUID()
+    }
+
+    func confirmPendingEditorReplacement() {
+        guard let pending = pendingEditorReplacement else { return }
+        pendingEditorReplacement = nil
+        hasUnsavedEditorDraft = false
+        if let account = pending.account {
+            prepareStandaloneEdit(account, force: true)
+        } else {
+            prepareStandaloneAdd(pending.request ?? NewAccountDraftRequest(), force: true)
+        }
+    }
+
+    func cancelPendingEditorReplacement() {
+        pendingEditorReplacement = nil
     }
 
     func selectAccountFromDeepLink(id: UUID) {
@@ -554,11 +599,28 @@ final class CreditBarStore {
     // MARK: - Local Subscription Detection
 
     func scanLocalSubscriptions() {
-        detectedLocalSubscriptions = LocalCredentialDetector.detectAll()
+        #if CREDITBAR_DEMO
+        if isDemoMode {
+            localScanTask?.cancel()
+            detectedLocalSubscriptions = []
+            return
+        }
+        #endif
+        localScanTask?.cancel()
+        let sessionIsDemo = isDemoMode
+        localScanTask = Task { [weak self] in
+            let detected = await Task.detached(priority: .utility) {
+                LocalCredentialDetector.detectAll()
+            }.value
+            guard !Task.isCancelled else { return }
+            guard let self, self.isDemoMode == sessionIsDemo else { return }
+            self.detectedLocalSubscriptions = detected
+        }
     }
 
     var visibleUnconnectedDetectedSubscriptions: [DetectedSubscription] {
-        detectedLocalSubscriptions.filter { detected in
+        guard !isDemoMode else { return [] }
+        return detectedLocalSubscriptions.filter { detected in
             !dismissedDetectedProviders.contains(detected.provider)
                 && !accounts.contains(where: { $0.subscriptionProvider == detected.provider })
         }
@@ -569,6 +631,7 @@ final class CreditBarStore {
     }
 
     func connectAllDetectedSubscriptions() {
+        guard !isDemoMode else { return }
         let targets = detectedLocalSubscriptions.filter { detected in
             !accounts.contains(where: { $0.subscriptionProvider == detected.provider })
         }
@@ -578,11 +641,12 @@ final class CreditBarStore {
     }
 
     /// One-click connect for an auto-detected local CLI/app subscription.
-    /// Idempotent if the same local session is already tracked.
+    /// Never mutates live state while isolated Demo Mode is active.
     func connectDetectedSubscription(_ detected: DetectedSubscription) {
         #if CREDITBAR_DEMO
         if isDemoMode {
-            exitDemoMode()
+            statusBannerMessage = "Exit Demo Mode first to connect real local accounts."
+            return
         }
         #endif
         let draft = TrackedAccount.subscription(
@@ -601,10 +665,10 @@ final class CreditBarStore {
             if let label = detected.accountLabel, !label.isEmpty {
                 updated.accountEmail = label
             }
-            upsertAccount(updated, apiKey: "")
+            _ = upsertAccount(updated, apiKey: "")
             return
         }
-        upsertAccount(draft, apiKey: "")
+        _ = upsertAccount(draft, apiKey: "")
     }
 
     /// Checks whether `candidate` matches an already-tracked account in the active session.
@@ -651,7 +715,7 @@ final class CreditBarStore {
     }
 
     private func apply(state: SharedAppState) {
-        self.accounts = state.accounts
+        self.accounts = hydrateSensitiveConfigs(for: state.accounts)
         self.snapshots = state.snapshots
         self.history = state.history
         self.customPresets = state.customPresets
@@ -666,13 +730,64 @@ final class CreditBarStore {
         }
     }
 
-    func loadPersistedState() {
-        #if CREDITBAR_DEMO
-        let state = isDemoMode ? (sharedStore.loadDemoState() ?? DemoFixtures.makeInitialState()) : sharedStore.loadState()
-        #else
-        let state = sharedStore.loadState()
-        #endif
-        apply(state: state)
+    /// Hydrates any sensitive custom headers/request bodies stored in Keychain for API accounts,
+    /// and migrates legacy plaintext ones into Keychain so `creditbar-state.json` never holds them.
+    private func hydrateSensitiveConfigs(for loadedAccounts: [TrackedAccount]) -> [TrackedAccount] {
+        var didMigrateLegacyPlaintext = false
+        let hydrated = loadedAccounts.map { account -> TrackedAccount in
+            guard !account.isSubscription else { return account }
+            var copy = account
+            let configKeyID = TrackedAccount.sensitiveConfigSecretID(for: account.id)
+            let legacySensitive = account.sensitiveRequestConfig
+            if !legacySensitive.isEmpty {
+                if let encoded = try? JSONEncoder().encode(legacySensitive),
+                   let str = String(data: encoded, encoding: .utf8),
+                   (try? activeSecretStore.saveSecret(str, for: configKeyID)) != nil {
+                    didMigrateLegacyPlaintext = true
+                }
+                return copy
+            }
+            if let raw = activeSecretStore.loadSecretResult(for: configKeyID, allowInteraction: false).value,
+               let data = raw.data(using: .utf8),
+               let config = try? JSONDecoder().decode(SensitiveRequestConfig.self, from: data) {
+                for (k, v) in config.extraHeaders {
+                    copy.extraHeaders[k] = v
+                }
+                if let body = config.requestBody, !body.isEmpty {
+                    copy.requestBody = body
+                }
+            }
+            return copy
+        }
+        if didMigrateLegacyPlaintext {
+            // Re-save sanitized JSON immediately to purge migrated sensitive headers/bodies from disk.
+            let sanitized = SharedAppState(
+                accounts: hydrated,
+                snapshots: snapshots,
+                history: history,
+                customPresets: customPresets,
+                preferences: preferences,
+                keychainApprovalNeeded: needsKeychainUnlock,
+                updatedAt: Date()
+            )
+            #if CREDITBAR_DEMO
+            if !isDemoMode {
+                try? sharedStore.saveState(sanitized)
+            }
+            #else
+            try? sharedStore.saveState(sanitized)
+            #endif
+        }
+        return hydrated
+    }
+
+    private func scheduleWidgetReload() {
+        widgetReloadTask?.cancel()
+        widgetReloadTask = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            WidgetCenter.shared.reloadAllTimelines()
+        }
     }
 
     private func currentStateSnapshot() -> SharedAppState {
@@ -687,19 +802,23 @@ final class CreditBarStore {
         )
     }
 
-    func persistState() {
+    private func persistStateThrowing() throws {
         let state = currentStateSnapshot()
-        do {
-            #if CREDITBAR_DEMO
-            if isDemoMode {
-                try sharedStore.saveDemoState(state)
-            } else {
-                try sharedStore.saveState(state)
-            }
-            #else
+        #if CREDITBAR_DEMO
+        if isDemoMode {
+            try sharedStore.saveDemoState(state)
+        } else {
             try sharedStore.saveState(state)
-            #endif
-            WidgetCenter.shared.reloadAllTimelines()
+        }
+        #else
+        try sharedStore.saveState(state)
+        #endif
+        scheduleWidgetReload()
+    }
+
+    func persistState() {
+        do {
+            try persistStateThrowing()
         } catch {
             statusBannerMessage = "Could not save state: \(error.localizedDescription)"
         }
@@ -712,6 +831,8 @@ final class CreditBarStore {
         let liveSnapshot = currentStateSnapshot()
         stashedLiveState = liveSnapshot
         try? sharedStore.saveState(liveSnapshot)
+        localScanTask?.cancel()
+        detectedLocalSubscriptions = []
         keychainLockedAccountIDs.removeAll()
         isDemoMode = true
         resetDemoMode()
@@ -745,6 +866,7 @@ final class CreditBarStore {
         }
         stashedLiveState = nil
         probeKeychainAccess()
+        scanLocalSubscriptions()
         WidgetCenter.shared.reloadAllTimelines()
     }
 
@@ -776,22 +898,52 @@ final class CreditBarStore {
         return activeSecretStore.loadSecretResult(for: accountID, allowInteraction: false).value ?? ""
     }
 
-    func upsertAccount(_ account: TrackedAccount, apiKey: String) {
+    @discardableResult
+    func upsertAccount(_ account: TrackedAccount, apiKey: String) -> Result<Void, Error> {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let previousAccount = accounts.first(where: { $0.id == account.id })
+        let previousAccounts = accounts
+        let previousSnapshots = snapshots
+        let previousHistory = history
+        let previousPreferences = preferences
+
+        let configKeyID = TrackedAccount.sensitiveConfigSecretID(for: account.id)
+        let previousSecret = previousAccount?.usesKeychainSecret == true
+            ? activeSecretStore.loadSecretResult(for: account.id, allowInteraction: false).value
+            : nil
+
         var didSaveSecret = false
-        if account.usesKeychainSecret && !trimmedKey.isEmpty {
-            do {
-                try activeSecretStore.saveSecret(trimmedKey, for: account.id)
+        do {
+            if account.usesKeychainSecret {
+                if !trimmedKey.isEmpty {
+                    try activeSecretStore.saveSecret(trimmedKey, for: account.id)
+                    keychainLockedAccountIDs.remove(account.id)
+                    didSaveSecret = true
+                }
+            } else {
+                // Switched from Keychain-backed auth (e.g. OAuth/Manual) to Local CLI: purge old stored token.
+                if previousAccount?.usesKeychainSecret == true {
+                    try activeSecretStore.deleteSecret(for: account.id)
+                }
                 keychainLockedAccountIDs.remove(account.id)
-                didSaveSecret = true
-            } catch {
-                statusBannerMessage = error.localizedDescription
             }
-        } else if !account.usesKeychainSecret {
-            keychainLockedAccountIDs.remove(account.id)
+
+            if !account.isSubscription {
+                let sensitive = account.sensitiveRequestConfig
+                if !sensitive.isEmpty {
+                    let encoded = try JSONEncoder().encode(sensitive)
+                    if let str = String(data: encoded, encoding: .utf8) {
+                        try activeSecretStore.saveSecret(str, for: configKeyID)
+                    }
+                } else {
+                    try? activeSecretStore.deleteSecret(for: configKeyID)
+                }
+            }
+        } catch {
+            statusBannerMessage = "Could not save credentials to Keychain: \(error.localizedDescription)"
+            return .failure(error)
         }
 
-        let previousAccount = accounts.first(where: { $0.id == account.id })
         let previouslyPinned = previousAccount?.isPinnedToMenuBar ?? false
         if let index = accounts.firstIndex(where: { $0.id == account.id }) {
             accounts[index] = account
@@ -808,7 +960,6 @@ final class CreditBarStore {
         }
 
         recomputeSnapshotStatus(for: account.id)
-        accountRevisions[account.id, default: 0] += 1
 
         // If the user explicitly pinned a provider while Menu Bar was Icon Only, switch to Pinned mode
         // so the percentage/balance immediately appears in the top Menu Bar.
@@ -816,11 +967,29 @@ final class CreditBarStore {
             preferences.menuBarDisplayMode = .pinnedAccount
         }
 
+        do {
+            try persistStateThrowing()
+        } catch {
+            // Roll back in-memory state and best-effort compensate Keychain if writing JSON failed.
+            accounts = previousAccounts
+            snapshots = previousSnapshots
+            history = previousHistory
+            preferences = previousPreferences
+            if didSaveSecret {
+                if let previousSecret {
+                    try? activeSecretStore.saveSecret(previousSecret, for: account.id)
+                } else if previousAccount == nil {
+                    try? activeSecretStore.deleteSecret(for: account.id)
+                }
+            }
+            statusBannerMessage = "Could not save provider settings: \(error.localizedDescription)"
+            return .failure(error)
+        }
+
+        accountRevisions[account.id, default: 0] += 1
         if didSaveSecret {
             probeKeychainAccess()
         }
-
-        persistState()
 
         if refreshingAccountIDs.contains(account.id) {
             pendingRefreshAccountIDs.insert(account.id)
@@ -829,10 +998,32 @@ final class CreditBarStore {
                 await refreshAccount(id: account.id)
             }
         }
+        return .success(())
     }
 
-    func deleteAccount(id: UUID) {
+    @discardableResult
+    func deleteAccount(id: UUID) -> Result<Void, Error> {
         let removedAccount = accounts.first(where: { $0.id == id })
+        let previousAccounts = accounts
+        let previousSnapshots = snapshots
+        let previousHistory = history
+        let previousSelection = dashboardSelection
+
+        // Purge stored credentials BEFORE mutating UI/state so UI never pretends deletion succeeded
+        // when Keychain rejects removing the credential.
+        do {
+            if removedAccount?.usesKeychainSecret ?? true {
+                try activeSecretStore.deleteSecret(for: id)
+            } else {
+                // Best-effort cleanup of any legacy secret left from an earlier auth mode.
+                try? activeSecretStore.deleteSecret(for: id)
+            }
+            try? activeSecretStore.deleteSecret(for: TrackedAccount.sensitiveConfigSecretID(for: id))
+        } catch {
+            statusBannerMessage = "Could not remove stored credential from Keychain: \(error.localizedDescription)"
+            return .failure(error)
+        }
+
         accounts.removeAll { $0.id == id }
         snapshots.removeValue(forKey: id)
         history.removeAll { $0.accountID == id }
@@ -842,14 +1033,23 @@ final class CreditBarStore {
         keychainLockedAccountIDs.remove(id)
         if standaloneEditorAccount?.id == id {
             standaloneEditorAccount = nil
-        }
-        if removedAccount?.usesKeychainSecret ?? true {
-            try? activeSecretStore.deleteSecret(for: id)
+            hasUnsavedEditorDraft = false
         }
         if dashboardSelection == .account(id) {
             dashboardSelection = .overview
         }
-        persistState()
+
+        do {
+            try persistStateThrowing()
+            return .success(())
+        } catch {
+            accounts = previousAccounts
+            snapshots = previousSnapshots
+            history = previousHistory
+            dashboardSelection = previousSelection
+            statusBannerMessage = "Could not save removal: \(error.localizedDescription)"
+            return .failure(error)
+        }
     }
 
     func togglePin(for id: UUID) {
@@ -1131,7 +1331,9 @@ final class CreditBarStore {
 
     func refreshAll(allowKeychainInteraction: Bool = false) async {
         guard !isRefreshingAll else { return }
-        let targets = accounts.filter(\.isEnabled)
+        // Deduplicate against any single-account refresh already in flight (B12) so an older
+        // overlapping request can never race and overwrite a newer snapshot or OAuth token.
+        let targets = accounts.filter { $0.isEnabled && !refreshingAccountIDs.contains($0.id) }
         guard !targets.isEmpty else { return }
 
         isRefreshingAll = true
@@ -1206,8 +1408,9 @@ final class CreditBarStore {
                 queuedResyncIDs.append(snap.accountID)
                 continue
             }
-            let previousStatus = snapshots[snap.accountID]?.status
-            snapshots[snap.accountID] = snap
+            let previousSnap = snapshots[snap.accountID]
+            let previousStatus = previousSnap?.status
+            snapshots[snap.accountID] = mergingIncompleteSnapshot(incoming: snap, previous: previousSnap)
             if startedRevisions[snap.accountID] != accountRevisions[snap.accountID, default: 0] {
                 recomputeSnapshotStatus(for: snap.accountID)
             }
@@ -1254,7 +1457,8 @@ final class CreditBarStore {
         refreshingAccountIDs.insert(id)
         defer { refreshingAccountIDs.remove(id) }
 
-        let previousStatus = snapshots[id]?.status
+        let previousSnap = snapshots[id]
+        let previousStatus = previousSnap?.status
         let snap = await activeFetcher.fetchBalance(for: account, apiKey: key)
 
         guard sessionIsDemo == isDemoMode,
@@ -1269,7 +1473,7 @@ final class CreditBarStore {
             return
         }
 
-        snapshots[id] = snap
+        snapshots[id] = mergingIncompleteSnapshot(incoming: snap, previous: previousSnap)
         if startedRevision != accountRevisions[id, default: 0] {
             recomputeSnapshotStatus(for: id)
         }
@@ -1278,6 +1482,38 @@ final class CreditBarStore {
         lastSyncDate = Date()
         maybeNotifyLowBalance(account: currentAccount, previous: previousStatus, current: effectiveSnap)
         persistState()
+    }
+
+    /// Preserves the last known complete reading when a refresh fails to parse (e.g. truncated Admin Costs
+    /// pagination) while keeping the error status so low-balance alerts and history are never polluted (A10).
+    private func mergingIncompleteSnapshot(
+        incoming: BalanceSnapshot,
+        previous: BalanceSnapshot?
+    ) -> BalanceSnapshot {
+        guard incoming.isError,
+              incoming.remaining == nil,
+              incoming.used == nil,
+              incoming.quotaWindows == nil,
+              let previous,
+              !previous.isError,
+              (previous.remaining != nil || previous.used != nil || previous.quotaWindows != nil) else {
+            return incoming
+        }
+        var merged = incoming
+        merged.remaining = previous.remaining
+        merged.total = previous.total
+        merged.used = previous.used
+        merged.currency = previous.currency
+        merged.planName = previous.planName
+        merged.quotaWindows = previous.quotaWindows
+        merged.extraSpendText = previous.extraSpendText
+        let timestamp = previous.fetchedAt.formatted(date: .abbreviated, time: .shortened)
+        if let message = merged.errorMessage, !message.isEmpty {
+            merged.errorMessage = "\(message) Showing last complete reading from \(timestamp)."
+        } else {
+            merged.errorMessage = "Showing last complete reading from \(timestamp)."
+        }
+        return merged
     }
 
     func testConnection(account: TrackedAccount, apiKey: String) async -> ConnectionTestResult {
@@ -1316,7 +1552,12 @@ final class CreditBarStore {
         if let account = accounts.first(where: { $0.id == accountID }), account.isSpendOnlyTracker {
             return nil
         }
-        return SharedStore.estimatedDailyBurnRate(for: accountID, history: history, windowDays: 7)
+        return SharedStore.estimatedDailyBurnRate(
+            for: accountID,
+            history: history,
+            windowDays: 7,
+            currency: snapshots[accountID]?.currency
+        )
     }
 
     func estimatedDaysRemaining(for accountID: UUID) -> Int? {
@@ -1599,10 +1840,16 @@ final class CreditBarStore {
 
         #if CREDITBAR_DEMO
         if isDemoMode {
-            statusBannerMessage = "Demo mode — live DMG download is disabled."
+            statusBannerMessage = "Demo mode: live DMG download is disabled."
             return
         }
         #endif
+
+        // Never download or auto-open a DMG without a valid published SHA-256 checksum.
+        guard release.hasChecksum else {
+            updateState = .downloadFailed(release, message: UpdateDownloadError.missingChecksum.localizedDescription)
+            return
+        }
 
         // If the release URL is a webpage (not a direct .dmg download), open it in the browser cleanly.
         guard release.downloadURL.pathExtension.lowercased() == "dmg" else {
@@ -1614,8 +1861,13 @@ final class CreditBarStore {
         do {
             let fileURL = try await updateChecker.downloadAndVerifyUpdate(release, destinationDirectory: nil)
             guard sessionIsDemo == isDemoMode else { return }
-            updateState = .downloaded(release, fileURL: fileURL)
-            NSWorkspace.shared.open(fileURL)
+            switch UpdateChecker.verifyBeforeOpening(fileURL: fileURL, release: release) {
+            case .success(let verifiedURL):
+                updateState = .downloaded(release, fileURL: verifiedURL)
+                NSWorkspace.shared.open(verifiedURL)
+            case .failure(let error):
+                updateState = .downloadFailed(release, message: error.localizedDescription)
+            }
         } catch {
             guard sessionIsDemo == isDemoMode else { return }
             updateState = .downloadFailed(release, message: error.localizedDescription)
@@ -1623,22 +1875,26 @@ final class CreditBarStore {
     }
 
     func openDownloadedUpdate(_ fileURL: URL) {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            if case .downloaded(let release, _) = updateState {
-                updateState = .available(release)
-            }
-            statusBannerMessage = "The downloaded DMG was moved or deleted. Download it again to install."
+        guard case .downloaded(let release, _) = updateState else {
+            statusBannerMessage = UpdateDownloadError.fileMissing.localizedDescription
             return
         }
-        NSWorkspace.shared.open(fileURL)
+        switch UpdateChecker.verifyBeforeOpening(fileURL: fileURL, release: release) {
+        case .success(let verifiedURL):
+            NSWorkspace.shared.open(verifiedURL)
+        case .failure(let error):
+            updateState = .downloadFailed(release, message: error.localizedDescription)
+            statusBannerMessage = error.localizedDescription
+        }
     }
 
     func revealDownloadedUpdate(_ fileURL: URL) {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: fileURL.path, isDirectory: &isDir), !isDir.boolValue else {
             if case .downloaded(let release, _) = updateState {
                 updateState = .available(release)
             }
-            statusBannerMessage = "The downloaded DMG was moved or deleted. Download it again to install."
+            statusBannerMessage = UpdateDownloadError.fileMissing.localizedDescription
             return
         }
         NSWorkspace.shared.activateFileViewerSelecting([fileURL])

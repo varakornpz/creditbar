@@ -4,7 +4,7 @@ set -euo pipefail
 # Builds a Release Universal (arm64 + x86_64) CreditBar.app and packages it into a compressed macOS .dmg.
 # Usage:
 #   ./scripts/package_dmg.sh                 # production build (no Demo Mode)
-#   ./scripts/package_dmg.sh 0.1.0           # explicit version tag
+#   ./scripts/package_dmg.sh 0.1.0           # explicit SemVer release version
 #   ENABLE_DEMO=1 ./scripts/package_dmg.sh   # internal demo-enabled build (-D CREDITBAR_DEMO)
 #
 # Optional signing/notarization environment variables (for Apple Developer ID builds):
@@ -28,9 +28,18 @@ read_build_setting() {
   fi
 }
 
-RAW_VERSION="${1:-$(read_build_setting MARKETING_VERSION 0.1.0)}"
+RAW_VERSION="${1:-$(read_build_setting CREDITBAR_SEMVER 0.1.0)}"
 VERSION="${RAW_VERSION#[vV]}"
 BUILD_NUMBER="${BUILD_NUMBER:-$(read_build_setting CURRENT_PROJECT_VERSION 1)}"
+
+# Strict SemVer 2.0 validation (3-part core X.Y.Z, optional non-empty prerelease/build identifiers).
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+  echo "Error: Version must be strict 3-part SemVer 2.0 (e.g. 0.1.0 or 0.2.0-beta.1), got: ${RAW_VERSION}" >&2
+  exit 1
+fi
+
+# Apple CFBundleShortVersionString requires numeric X.Y.Z; full SemVer (including prerelease) goes in CreditBarSemVer.
+BUNDLE_VERSION_CORE="${VERSION%%[-+]*}"
 
 SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
 DEVELOPMENT_TEAM="${DEVELOPMENT_TEAM:-}"
@@ -57,6 +66,7 @@ DERIVED_DIR="$ROOT_DIR/build/ReleaseDerivedData"
 STAGE_DIR="$ROOT_DIR/build/dmg-stage"
 BG_WORK_DIR="$ROOT_DIR/build/dmg-bg"
 RW_DMG="$ROOT_DIR/build/CreditBar-rw.dmg"
+VERIFY_MNT=""
 APP_NAME="CreditBar.app"
 MOUNT_DEV=""
 MOUNT_POINT=""
@@ -64,6 +74,12 @@ MOUNT_POINT=""
 cleanup_dmg_mount() {
   if [[ -n "${MOUNT_DEV:-}" && -n "${MOUNT_POINT:-}" ]] && mount | grep -Fq " on ${MOUNT_POINT} ("; then
     hdiutil detach "$MOUNT_DEV" -quiet 2>/dev/null || hdiutil detach "$MOUNT_DEV" -force -quiet 2>/dev/null || true
+  fi
+  if [[ -n "${VERIFY_MNT:-}" ]]; then
+    if mount | grep -Fq " on ${VERIFY_MNT} ("; then
+      hdiutil detach "$VERIFY_MNT" -quiet 2>/dev/null || hdiutil detach "$VERIFY_MNT" -force -quiet 2>/dev/null || true
+    fi
+    rmdir "$VERIFY_MNT" 2>/dev/null || true
   fi
   rm -rf "$STAGE_DIR" "$BG_WORK_DIR" "$RW_DMG"
 }
@@ -79,7 +95,7 @@ DMG_NAME="CreditBar-${VERSION}${DEMO_SUFFIX}-${ARCH_SUFFIX}.dmg"
 DMG_PATH="$DIST_DIR/$DMG_NAME"
 SHA_PATH="$DMG_PATH.sha256"
 
-echo "==> Building CreditBar v${VERSION} (build ${BUILD_NUMBER}, ${ARCH_LIST}, sign: ${SIGN_IDENTITY}, demo: ${ENABLE_DEMO})"
+echo "==> Building CreditBar v${VERSION} (bundle ${BUNDLE_VERSION_CORE}, build ${BUILD_NUMBER}, ${ARCH_LIST}, sign: ${SIGN_IDENTITY}, demo: ${ENABLE_DEMO})"
 rm -rf "$DERIVED_DIR" "$STAGE_DIR" "$BG_WORK_DIR" "$RW_DMG"
 mkdir -p "$DIST_DIR" "$STAGE_DIR" "$BG_WORK_DIR"
 
@@ -91,7 +107,9 @@ BUILD_ARGS=(
   ARCHS="$ARCH_LIST"
   ONLY_ACTIVE_ARCH=NO
   CODE_SIGN_IDENTITY="$SIGN_IDENTITY"
-  MARKETING_VERSION="$VERSION"
+  CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO
+  MARKETING_VERSION="$BUNDLE_VERSION_CORE"
+  CREDITBAR_SEMVER="$VERSION"
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
 )
 
@@ -99,7 +117,6 @@ if [[ "$SIGN_IDENTITY" != "-" ]]; then
   BUILD_ARGS+=(
     ENABLE_HARDENED_RUNTIME=YES
     CODE_SIGN_STYLE=Manual
-    CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO
     OTHER_CODE_SIGN_FLAGS="--timestamp"
   )
   if [[ -n "$DEVELOPMENT_TEAM" ]]; then
@@ -135,17 +152,41 @@ lipo -info "$WIDGET_PATH/Contents/MacOS/CreditBarWidgetExtension"
 verify_plist_version() {
   local plist_path="$1"
   local label="$2"
-  local actual_ver actual_build
+  local check_semver="$3"
+  local actual_ver actual_build actual_semver
   actual_ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist_path")"
   actual_build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist_path")"
-  if [[ "$actual_ver" != "$VERSION" || "$actual_build" != "$BUILD_NUMBER" ]]; then
-    echo "Error: ${label} Info.plist version mismatch (expected ${VERSION} / ${BUILD_NUMBER}, got ${actual_ver} / ${actual_build})" >&2
+  if [[ "$actual_ver" != "$BUNDLE_VERSION_CORE" || "$actual_build" != "$BUILD_NUMBER" ]]; then
+    echo "Error: ${label} Info.plist version mismatch (expected ${BUNDLE_VERSION_CORE} / ${BUILD_NUMBER}, got ${actual_ver} / ${actual_build})" >&2
     exit 1
+  fi
+  if [[ "$check_semver" == "1" ]]; then
+    actual_semver="$(/usr/libexec/PlistBuddy -c 'Print :CreditBarSemVer' "$plist_path")"
+    if [[ "$actual_semver" != "$VERSION" ]]; then
+      echo "Error: ${label} CreditBarSemVer mismatch (expected ${VERSION}, got ${actual_semver})" >&2
+      exit 1
+    fi
   fi
 }
 
-verify_plist_version "$APP_PATH/Contents/Info.plist" "CreditBar.app"
-verify_plist_version "$WIDGET_PATH/Contents/Info.plist" "CreditBarWidgetExtension.appex"
+verify_plist_version "$APP_PATH/Contents/Info.plist" "CreditBar.app" 1
+verify_plist_version "$WIDGET_PATH/Contents/Info.plist" "CreditBarWidgetExtension.appex" 0
+
+echo "==> Verifying Release entitlements (no get-task-allow) and production binary hygiene"
+for bundle in "$APP_PATH" "$WIDGET_PATH"; do
+  entitlements_out="$(codesign -d --entitlements :- "$bundle" 2>/dev/null || true)"
+  if echo "$entitlements_out" | grep -q "com.apple.security.get-task-allow"; then
+    echo "Error: Release bundle unexpectedly contains get-task-allow entitlement: $bundle" >&2
+    exit 1
+  fi
+done
+
+if [[ "$ENABLE_DEMO" != "1" ]]; then
+  if nm -gU "$APP_PATH/Contents/MacOS/CreditBar" 2>/dev/null | grep -qiE "DemoFixtures|DemoBalanceFetcher"; then
+    echo "Error: Production Release binary unexpectedly contains Demo symbols" >&2
+    exit 1
+  fi
+fi
 
 if [[ "$SIGN_IDENTITY" != "-" ]]; then
   echo "==> Verifying Developer ID code signature"
@@ -304,6 +345,17 @@ hdiutil convert "$RW_DMG" \
   -imagekey zlib-level=9 \
   -ov \
   -o "$DMG_PATH" >/dev/null
+
+echo "==> Verifying compressed DMG integrity and .DS_Store layout"
+hdiutil verify "$DMG_PATH" >/dev/null
+VERIFY_MNT="$(mktemp -d /tmp/creditbar-dmg-verify.XXXXXX)"
+hdiutil attach -readonly -nobrowse -mountpoint "$VERIFY_MNT" "$DMG_PATH" >/dev/null
+if [[ "$REQUIRE_DMG_DSSTORE" == "1" || -f "$VERIFY_MNT/.DS_Store" ]]; then
+  "$DSSTORE_PYTHON" "$ROOT_DIR/scripts/generate_dmg_dsstore.py" --verify "$VERIFY_MNT" "$APP_NAME" "$BG_FILE_NAME"
+fi
+hdiutil detach "$VERIFY_MNT" -quiet
+rmdir "$VERIFY_MNT"
+VERIFY_MNT=""
 
 if [[ "$SIGN_IDENTITY" != "-" ]]; then
   echo "==> Signing DMG with Developer ID"

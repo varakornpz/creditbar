@@ -42,6 +42,7 @@ struct AccountEditorSheet: View {
     @State private var selectedPresetID: String = "openuncensored"
     @State private var presetFilterText: String = ""
     @State private var apiKey: String = ""
+    @State private var keyBoundOrigin: String? = nil
     @State private var showAPIKey: Bool = false
     @State private var method: HTTPMethod = .get
     @State private var endpointURL: String = ""
@@ -57,9 +58,12 @@ struct AccountEditorSheet: View {
     @State private var referenceBudgetText: String = ""
     @State private var showAdvancedConfig: Bool = false
 
-    // Live tester state
+    // Live tester & draft safety state
     @State private var isTesting: Bool = false
     @State private var testResult: ConnectionTestResult?
+    @State private var testRequestRevision: Int = 0
+    @State private var saveErrorMessage: String? = nil
+    @State private var isPopulatingInitialValues: Bool = false
 
     // Duplicate confirmation state
     @State private var pendingDuplicateSave: (draft: TrackedAccount, secret: String, match: DuplicateAccountMatch)?
@@ -157,23 +161,20 @@ struct AccountEditorSheet: View {
                     updated.hiddenQuotaWindowIDs = payload.match.existing.hiddenQuotaWindowIDs
                     updated.showExtraSpend = payload.match.existing.showExtraSpend
                     updated.showBurnRate = payload.match.existing.showBurnRate
-                    store.upsertAccount(updated, apiKey: payload.secret)
                     pendingDuplicateSave = nil
-                    closeEditor()
+                    commitSave(account: updated, secret: payload.secret)
                 }
                 Button("Add Duplicate") {
-                    store.upsertAccount(payload.draft, apiKey: payload.secret)
                     pendingDuplicateSave = nil
-                    closeEditor()
+                    commitSave(account: payload.draft, secret: payload.secret)
                 }
                 Button("Cancel", role: .cancel) {
                     pendingDuplicateSave = nil
                 }
             } else {
                 Button("Add Anyway") {
-                    store.upsertAccount(payload.draft, apiKey: payload.secret)
                     pendingDuplicateSave = nil
-                    closeEditor()
+                    commitSave(account: payload.draft, secret: payload.secret)
                 }
                 Button("Cancel", role: .cancel) {
                     pendingDuplicateSave = nil
@@ -181,6 +182,66 @@ struct AccountEditorSheet: View {
             }
         } message: { payload in
             Text(duplicateAlertMessage(for: payload.match))
+        }
+        .alert(
+            "Discard Unsaved Changes?",
+            isPresented: Binding(
+                get: { store.pendingEditorReplacement != nil },
+                set: { presented in
+                    if !presented {
+                        store.cancelPendingEditorReplacement()
+                    }
+                }
+            )
+        ) {
+            Button("Keep Editing", role: .cancel) {
+                store.cancelPendingEditorReplacement()
+            }
+            Button("Discard & Switch", role: .destructive) {
+                store.confirmPendingEditorReplacement()
+            }
+        } message: {
+            Text("You have unsaved edits in this provider form. Switching now will discard them.")
+        }
+        .onChange(of: displayName) { _, _ in markDraftDirtyIfInteractive() }
+        .onChange(of: apiKey) { _, _ in
+            markDraftDirtyIfInteractive()
+            if !isPopulatingInitialValues {
+                invalidateLiveTest()
+            }
+        }
+        .onChange(of: manualTokenText) { _, _ in
+            markDraftDirtyIfInteractive()
+            if !isPopulatingInitialValues {
+                invalidateLiveTest()
+            }
+        }
+        .onChange(of: endpointURL) { _, newURL in
+            markDraftDirtyIfInteractive()
+            guard !isPopulatingInitialValues else { return }
+            let newOrigin = TrackedAccount.endpointOrigin(for: newURL)
+            if let bound = keyBoundOrigin, newOrigin != bound {
+                // Origin changed manually — clear secret and hide reveal to prevent sending
+                // an API key intended for one provider to a different host.
+                apiKey = ""
+                showAPIKey = false
+                keyBoundOrigin = newOrigin
+            } else if keyBoundOrigin == nil {
+                keyBoundOrigin = newOrigin
+            }
+            invalidateLiveTest()
+        }
+        .onChange(of: remainingPathsText) { _, _ in
+            markDraftDirtyIfInteractive()
+            if !isPopulatingInitialValues {
+                invalidateLiveTest()
+            }
+        }
+        .onChange(of: referenceBudgetText) { _, _ in markDraftDirtyIfInteractive() }
+        .onChange(of: lowBalanceThresholdText) { _, _ in markDraftDirtyIfInteractive() }
+        .onChange(of: lowQuotaThresholdText) { _, _ in markDraftDirtyIfInteractive() }
+        .onDisappear {
+            store.hasUnsavedEditorDraft = false
         }
     }
 
@@ -1203,6 +1264,27 @@ struct AccountEditorSheet: View {
                         }
                         .buttonStyle(.bordered)
                         .help(showAPIKey ? "Hide API key" : "Reveal API key")
+                        .accessibilityLabel(showAPIKey ? "Hide API key" : "Reveal API key")
+                    }
+                }
+
+                if let targetHost = URL(string: endpointURL.trimmingCharacters(in: .whitespacesAndNewlines))?.host,
+                   !targetHost.isEmpty {
+                    GridRow {
+                        Color.clear.frame(width: 96, height: 1)
+                        HStack(spacing: 5) {
+                            Image(systemName: endpointIsSecureForSecret ? "lock.fill" : "exclamationmark.triangle.fill")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(endpointIsSecureForSecret ? Color.secondary : CreditBarTheme.danger)
+                            Text(
+                                endpointIsSecureForSecret
+                                    ? "Key will be sent only to \(targetHost) over HTTPS"
+                                    : "Insecure HTTP endpoint (\(targetHost)): HTTPS is required to send API keys"
+                            )
+                            .font(.caption2)
+                            .foregroundStyle(endpointIsSecureForSecret ? Color.secondary : CreditBarTheme.danger)
+                            .lineLimit(1)
+                        }
                     }
                 }
 
@@ -1436,18 +1518,20 @@ struct AccountEditorSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                     } else if let remaining = result.snapshot.remaining {
-                        if isSelectedAdminCostPreset && parsedReferenceBudget == nil {
-                            Text("MTD spend: \(BalanceFormatter.format(remaining, currency: result.snapshot.currency))")
-                                .font(.callout.weight(.semibold))
-                                .monospacedDigit()
-                        } else if isSelectedAdminCostPreset {
-                            Text("Est. remaining: \(BalanceFormatter.format(remaining, currency: result.snapshot.currency))")
-                                .font(.callout.weight(.semibold))
-                                .monospacedDigit()
-                            if let used = result.snapshot.used {
-                                Text("(MTD \(BalanceFormatter.format(used, currency: result.snapshot.currency)))")
+                        if isSelectedAdminCostPreset {
+                            let mtdSpend = result.snapshot.used ?? remaining
+                            if let budget = parsedReferenceBudget {
+                                let computedRemaining = max(budget - mtdSpend, 0)
+                                Text("Est. remaining: \(BalanceFormatter.format(computedRemaining, currency: result.snapshot.currency))")
+                                    .font(.callout.weight(.semibold))
+                                    .monospacedDigit()
+                                Text("(MTD \(BalanceFormatter.format(mtdSpend, currency: result.snapshot.currency)))")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            } else {
+                                Text("MTD spend: \(BalanceFormatter.format(mtdSpend, currency: result.snapshot.currency))")
+                                    .font(.callout.weight(.semibold))
                                     .monospacedDigit()
                             }
                         } else {
@@ -1567,7 +1651,12 @@ struct AccountEditorSheet: View {
 
     private var sheetFooter: some View {
         HStack(spacing: 8) {
-            if let dup = currentDuplicateMatch {
+            if let saveError = saveErrorMessage, !saveError.isEmpty {
+                Label(saveError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(CreditBarTheme.danger)
+                    .lineLimit(2)
+            } else if let dup = currentDuplicateMatch {
                 HStack(spacing: 5) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.caption2)
@@ -1618,8 +1707,10 @@ struct AccountEditorSheet: View {
     }
 
     private func handleSaveAction() {
+        saveErrorMessage = nil
         let account = buildDraftAccount()
         let preserveExistingOAuthToken = existingAccount != nil
+            && existingAccount?.subscriptionAuthMode == .oauth
             && accountKind == .subscription
             && subscriptionAuthMode == .oauth
             && !didAuthenticateFreshOAuth
@@ -1628,17 +1719,44 @@ struct AccountEditorSheet: View {
             pendingDuplicateSave = (draft: account, secret: secret, match: match)
             return
         }
-        store.upsertAccount(account, apiKey: secret)
-        closeEditor()
+        commitSave(account: account, secret: secret)
+    }
+
+    private func commitSave(account: TrackedAccount, secret: String) {
+        switch store.upsertAccount(account, apiKey: secret) {
+        case .success:
+            saveErrorMessage = nil
+            closeEditor()
+        case .failure(let error):
+            saveErrorMessage = error.localizedDescription
+        }
     }
 
     private func closeEditor() {
         cancelActiveSignIn()
+        store.hasUnsavedEditorDraft = false
+        store.cancelPendingEditorReplacement()
         if isStandaloneWindow {
             dismissWindow(id: CreditBarWindowID.addProvider)
         } else {
             dismiss()
         }
+    }
+
+    private func markDraftDirtyIfInteractive() {
+        guard !isPopulatingInitialValues else { return }
+        store.hasUnsavedEditorDraft = true
+    }
+
+    private func invalidateLiveTest() {
+        testRequestRevision += 1
+        testResult = nil
+    }
+
+    private var endpointIsSecureForSecret: Bool {
+        let trimmed = endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed) else { return false }
+        return BalanceFetcher.isSecureEndpointForSecret(url)
     }
 
     private var subscriptionFooterHint: String {
@@ -1688,6 +1806,11 @@ struct AccountEditorSheet: View {
               let host = url.host, !host.isEmpty else {
             return false
         }
+        let hasSecret = !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || (existingAccount != nil && !authHeaderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        if hasSecret && !BalanceFetcher.isSecureEndpointForSecret(url) {
+            return false
+        }
         return true
     }
 
@@ -1711,18 +1834,23 @@ struct AccountEditorSheet: View {
         guard hasName else { return false }
         if accountKind == .subscription {
             if store.isDemoMode { return true }
+            let keepingExistingAuthMode = existingAccount != nil
+                && existingAccount?.subscriptionProvider == subscriptionProvider
+                && existingAccount?.subscriptionAuthMode == subscriptionAuthMode
             switch subscriptionAuthMode {
             case .oauth:
-                return tokenBundle != nil || existingAccount != nil
+                return tokenBundle != nil || keepingExistingAuthMode
             case .localApp:
-                return detectedLocal != nil || existingAccount != nil
+                return detectedLocal != nil || keepingExistingAuthMode
             case .manualToken:
-                return !manualTokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || existingAccount != nil
+                return !manualTokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || keepingExistingAuthMode
             }
         }
         guard hasValidEndpointURL && hasConfiguredBalancePaths else { return false }
         let requiresAuth = !authHeaderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if existingAccount == nil && requiresAuth && !store.isDemoMode {
+        let originMatchesExisting = existingAccount.flatMap { TrackedAccount.endpointOrigin(for: $0.endpointURL) }
+            == TrackedAccount.endpointOrigin(for: endpointURL)
+        if (existingAccount == nil || !originMatchesExisting) && requiresAuth && !store.isDemoMode {
             return !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         return true
@@ -1733,6 +1861,14 @@ struct AccountEditorSheet: View {
     }
 
     private func populateInitialValues() {
+        isPopulatingInitialValues = true
+        defer {
+            isPopulatingInitialValues = false
+            store.hasUnsavedEditorDraft = false
+        }
+        saveErrorMessage = nil
+        didAuthenticateFreshOAuth = false
+        showAPIKey = false
         if let account = existingAccount {
             accountKind = account.kind
             displayName = account.displayName
@@ -1756,6 +1892,7 @@ struct AccountEditorSheet: View {
                 apiKey = store.loadAPIKey(for: account.id)
                 method = account.method
                 endpointURL = account.endpointURL
+                keyBoundOrigin = TrackedAccount.endpointOrigin(for: account.endpointURL)
                 authHeaderName = account.authHeaderName
                 authHeaderPrefix = account.authHeaderPrefix
                 requestBody = account.requestBody ?? ""
@@ -1841,6 +1978,10 @@ struct AccountEditorSheet: View {
     }
 
     private func refreshLocalDetection() {
+        if store.isDemoMode {
+            detectedLocal = nil
+            return
+        }
         store.scanLocalSubscriptions()
         detectedLocal = store.detectedLocalSubscriptions.first { $0.provider == subscriptionProvider }
             ?? LocalCredentialDetector.detect(provider: subscriptionProvider)
@@ -1852,6 +1993,13 @@ struct AccountEditorSheet: View {
     }
 
     private func applyPreset(_ preset: ProviderPreset) {
+        let newOrigin = TrackedAccount.endpointOrigin(for: preset.endpointURL)
+        if keyBoundOrigin != newOrigin {
+            // Clear credential and mask toggle when switching to a different provider/origin (A01).
+            apiKey = ""
+            showAPIKey = false
+            keyBoundOrigin = newOrigin
+        }
         let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedName.isEmpty || trimmedName == lastAutoDisplayName {
             displayName = preset.name
@@ -1868,7 +2016,7 @@ struct AccountEditorSheet: View {
         currencyPathsText = preset.currencyPaths.joined(separator: ", ")
         defaultCurrency = preset.defaultCurrency
         showAdvancedConfig = ["custom-json", "oneapi-proxy"].contains(preset.id)
-        testResult = nil
+        invalidateLiveTest()
     }
 
     private func submitPastedOAuthCode() {
@@ -1897,8 +2045,28 @@ struct AccountEditorSheet: View {
 
     private func startBrowserSignIn() {
         cancelActiveSignIn()
-        isSigningIn = true
         loginErrorMessage = nil
+
+        if store.isDemoMode {
+            // Stay 100% offline in Demo Mode: simulate OAuth completion without launching a browser.
+            let provider = subscriptionProvider
+            tokenBundle = SubscriptionTokenBundle(
+                accessToken: "demo-oauth-\(provider.rawValue)",
+                accountLabel: "demo@creditbar.local"
+            )
+            didAuthenticateFreshOAuth = true
+            markDraftDirtyIfInteractive()
+            if accountEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                accountEmail = "demo@creditbar.local"
+            }
+            if displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                displayName = provider.displayName
+            }
+            runLiveTest()
+            return
+        }
+
+        isSigningIn = true
         pastedCodeText = ""
         activeLoginPrompt = nil
         copiedDeviceCode = false
@@ -2074,13 +2242,24 @@ struct AccountEditorSheet: View {
 
     private func runLiveTest() {
         isTesting = true
+        testRequestRevision += 1
+        let expectedRevision = testRequestRevision
         let draft = buildDraftAccount()
         let key = resolvedSecretToSave()
+        let authenticatedFreshlyBeforeTest = didAuthenticateFreshOAuth
         Task {
             let result = await store.testConnection(account: draft, apiKey: key)
+            guard expectedRevision == testRequestRevision else {
+                return
+            }
             testResult = result
-            if let existing = existingAccount,
+            // Only pick up a Keychain-rotated token when testing the existing stored OAuth session;
+            // NEVER overwrite a freshly authenticated new OAuth session (A03)!
+            if !authenticatedFreshlyBeforeTest,
+               !didAuthenticateFreshOAuth,
+               let existing = existingAccount,
                accountKind == .subscription,
+               existing.subscriptionAuthMode == .oauth,
                subscriptionAuthMode == .oauth,
                let latestStored = SubscriptionTokenBundle.decode(from: store.loadAPIKey(for: existing.id)) {
                 tokenBundle = latestStored

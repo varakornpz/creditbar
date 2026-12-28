@@ -113,8 +113,8 @@ struct SharedStoreTests {
         let account = TrackedAccount.from(preset: preset, displayName: "OpenUncensored, Personal")
         let point = BalanceHistoryPoint(accountID: account.id, remaining: 14.25, currency: "USD", timestamp: now)
         let csv = String(decoding: BalanceFormatter.exportHistoryCSV(accounts: [account], snapshots: [:], history: [point]), as: UTF8.self)
-        #expect(csv.hasPrefix("timestamp,provider,category,currency,remaining\n"))
-        #expect(csv.contains("\"OpenUncensored, Personal\",Prepaid API,USD,14.2500"))
+        #expect(csv.hasPrefix("timestamp,provider,category,metric,currency,value\n"))
+        #expect(csv.contains("\"OpenUncensored, Personal\",Prepaid API,prepaid_balance,USD,14.2500"))
     }
 
     @Test("Skips Keychain storage for local CLI and Antigravity subscriptions while keeping Keychain for API keys and OAuth")
@@ -482,5 +482,190 @@ struct SharedStoreTests {
         #expect(backend.rebindCount == 1)
         #expect(relaunched.loadSecretResult(for: id1, allowInteraction: false) == .notFound)
         #expect(relaunched.loadSecretResult(for: id2, allowInteraction: false) == .found("key-2"))
+    }
+
+    @Test("Never persists raw response previews or sensitive custom headers/bodies to disk or preset exports (A04)")
+    func stripsSensitiveDataBeforePersistenceAndExport() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CreditBarPrivacy-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let rawMarker = "RAW_RESPONSE_SECRET_MARKER_991"
+        let headerMarker = "CUSTOM_HEADER_SECRET_MARKER_992"
+        let bodyMarker = "CUSTOM_BODY_SECRET_MARKER_993"
+
+        let account = TrackedAccount(
+            displayName: "Custom Secret API",
+            presetID: "custom-json",
+            method: .post,
+            endpointURL: "https://api.example.com/v1/balance",
+            extraHeaders: [
+                "Accept": "application/json",
+                "X-Internal-Token": headerMarker
+            ],
+            requestBody: #"{"secret":"\#(bodyMarker)"}"#
+        )
+        let snap = BalanceSnapshot(
+            accountID: account.id,
+            remaining: 42.0,
+            currency: "USD",
+            status: .ok,
+            rawResponsePreview: #"{"balance":42,"token":"\#(rawMarker)"}"#
+        )
+        let customPreset = ProviderPreset(
+            id: "custom-secret",
+            name: "Custom Secret",
+            category: "Custom",
+            method: .post,
+            endpointURL: "https://api.example.com/v1/balance",
+            extraHeaders: ["Accept": "application/json", "X-Internal-Token": headerMarker],
+            requestBody: #"{"secret":"\#(bodyMarker)"}"#,
+            remainingPaths: ["balance"]
+        )
+
+        let stateURL = dir.appendingPathComponent("creditbar-state.json")
+        let store = SharedStore(fileURL: stateURL)
+        try store.saveState(SharedAppState(
+            accounts: [account],
+            snapshots: [account.id: snap],
+            customPresets: [customPreset]
+        ))
+
+        let onDisk = try String(contentsOf: stateURL, encoding: .utf8)
+        #expect(!onDisk.contains(rawMarker))
+        #expect(!onDisk.contains(headerMarker))
+        #expect(!onDisk.contains(bodyMarker))
+
+        let exported = String(decoding: try PresetCatalog.encodePresets([customPreset]), as: UTF8.self)
+        #expect(!exported.contains(headerMarker))
+        #expect(!exported.contains(bodyMarker))
+    }
+
+    @Test("Protects Keychain vault from corrupt overwrites, failed ACL rebind loss, and failed last-item delete (A05, A06)")
+    func keychainCorruptProtectionRebindRecoveryAndDeleteFailure() throws {
+        final class FaultInjectingBackend: KeychainBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            var items: [String: Data] = [:]
+            var requireInteractiveForPrimary = false
+            var failRebindAfterDelete = false
+            var failVaultDelete = false
+
+            func readItem(service: String, account: String, allowInteraction: Bool) -> KeychainReadOutcome {
+                lock.lock()
+                defer { lock.unlock() }
+                guard let data = items[account] else { return .notFound }
+                if account == KeychainSecretStore.vaultAccountKey && requireInteractiveForPrimary && !allowInteraction {
+                    return .interactionRequired(errSecInteractionNotAllowed)
+                }
+                return .found(data)
+            }
+
+            func writeItem(service: String, account: String, data: Data) throws {
+                lock.lock()
+                items[account] = data
+                lock.unlock()
+            }
+
+            func rebindItem(service: String, account: String, data: Data) throws {
+                lock.lock()
+                defer { lock.unlock() }
+                if failRebindAfterDelete {
+                    // Simulate SecItemDelete succeeding followed by SecItemAdd failing!
+                    items.removeValue(forKey: account)
+                    throw SecretStoreError.keychainFailure(errSecAuthFailed)
+                }
+                items[account] = data
+                requireInteractiveForPrimary = false
+            }
+
+            func deleteItem(service: String, account: String) throws {
+                lock.lock()
+                defer { lock.unlock() }
+                if failVaultDelete && account == KeychainSecretStore.vaultAccountKey {
+                    throw SecretStoreError.keychainFailure(errSecAuthFailed)
+                }
+                items.removeValue(forKey: account)
+            }
+        }
+
+        // 1. A05: Corrupt vault JSON must throw corruptVault and preserve original bytes untouched
+        let corruptBackend = FaultInjectingBackend()
+        let corruptBytes = Data("{corrupted-vault-bytes".utf8)
+        corruptBackend.items[KeychainSecretStore.vaultAccountKey] = corruptBytes
+        let corruptStore = KeychainSecretStore(service: "com.creditbar.corrupt", backend: corruptBackend)
+        do {
+            try corruptStore.saveSecret("new-secret", for: UUID())
+            Issue.record("Expected SecretStoreError.corruptVault")
+        } catch SecretStoreError.corruptVault {
+            // Expected
+        }
+        #expect(corruptBackend.items[KeychainSecretStore.vaultAccountKey] == corruptBytes)
+
+        // 2. A05: Rebind fails after deleting primary vault -> fresh KeychainSecretStore recovers keys from backup!
+        let rebindBackend = FaultInjectingBackend()
+        let keyID = UUID()
+        let initialStore = KeychainSecretStore(service: "com.creditbar.rebind", backend: rebindBackend)
+        try initialStore.saveSecret("precious-key", for: keyID)
+        rebindBackend.requireInteractiveForPrimary = true
+        rebindBackend.failRebindAfterDelete = true
+
+        let unlockedStore = KeychainSecretStore(service: "com.creditbar.rebind", backend: rebindBackend)
+        #expect(unlockedStore.loadSecretResult(for: keyID, allowInteraction: true) == .found("precious-key"))
+        // Primary was deleted by the failed rebind, yet a brand-new cold store must still recover the key!
+        #expect(rebindBackend.items[KeychainSecretStore.vaultAccountKey] == nil)
+        let recoveredStore = KeychainSecretStore(service: "com.creditbar.rebind", backend: rebindBackend)
+        #expect(recoveredStore.loadSecretResult(for: keyID, allowInteraction: false) == .found("precious-key"))
+
+        // 3. A06: Failing to delete the last vault item throws and keeps cache consistent with storage
+        let deleteFailBackend = FaultInjectingBackend()
+        let onlyID = UUID()
+        let delStore = KeychainSecretStore(service: "com.creditbar.deletefail", backend: deleteFailBackend)
+        try delStore.saveSecret("only-secret", for: onlyID)
+        deleteFailBackend.failVaultDelete = true
+        do {
+            try delStore.deleteSecret(for: onlyID)
+            Issue.record("Expected deleteSecret to throw when backend refuses deleting the last vault item")
+        } catch SecretStoreError.keychainFailure {
+            // Expected
+        }
+        #expect(delStore.loadSecretResult(for: onlyID, allowInteraction: false) == .found("only-secret"))
+    }
+
+    @Test("Preserves full 7-day history span across 673 15-min polls and records currency switches immediately (B03)")
+    func tieredHistoryRetentionAndCurrencyDedup() throws {
+        let accountID = UUID()
+        let start = Date(timeIntervalSince1970: 1_770_000_000)
+        var history: [BalanceHistoryPoint] = []
+
+        for step in 0...672 {
+            let ts = start.addingTimeInterval(Double(step) * 900.0)
+            let snap = BalanceSnapshot(
+                accountID: accountID,
+                remaining: 50.0,
+                currency: "USD",
+                status: .ok,
+                fetchedAt: ts
+            )
+            history = SharedStore.appendingHistory(from: snap, into: history, minimumInterval: 600, retentionDays: 30)
+        }
+
+        let first = try #require(history.first)
+        let last = try #require(history.last)
+        #expect(history.count <= 500)
+        // Must cover virtually the entire 7-day span (604,800s) rather than truncating to 5.2 days!
+        let spanDays = last.timestamp.timeIntervalSince(first.timestamp) / 86_400.0
+        #expect(spanDays >= 6.9)
+
+        // Switching USD 50.0 -> CNY 50.0 within 60 seconds must NOT be skipped by numeric deduplication
+        let cnySnap = BalanceSnapshot(
+            accountID: accountID,
+            remaining: 50.0,
+            currency: "CNY",
+            status: .ok,
+            fetchedAt: last.timestamp.addingTimeInterval(60)
+        )
+        let afterSwitch = SharedStore.appendingHistory(from: cnySnap, into: history, minimumInterval: 600, retentionDays: 30)
+        #expect(afterSwitch.last?.currency == "CNY")
     }
 }

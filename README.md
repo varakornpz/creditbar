@@ -17,13 +17,14 @@ CreditBar keeps your **15 AI subscriptions** (ChatGPT, Claude, Antigravity, Curs
 
 ### Download (`.dmg`)
 
-1. Download the latest `CreditBar-*-universal.dmg` (Apple Silicon and Intel Macs, macOS 14.0+) from [GitHub Releases](https://github.com/varakornpz/creditbar/releases).
-2. Open the `.dmg` and drag **CreditBar.app** into **Applications**.
-3. **First launch (unsigned app):** CreditBar is an indie open-source project and isn't signed with a paid Apple Developer ID yet, so macOS will show an "unidentified developer" warning the first time you open it. To allow it, go to **System Settings -> Privacy & Security -> Open Anyway**, or remove the quarantine flag in Terminal:
+1. Download the latest `CreditBar-*-universal.dmg` and its matching `.sha256` file (Apple Silicon and Intel Macs, macOS 14.0+) from [GitHub Releases](https://github.com/varakornpz/creditbar/releases).
+2. Optional (recommended): verify the download integrity before opening:
    ```bash
-   xattr -cr /Applications/CreditBar.app
+   shasum -a 256 -c CreditBar-*-universal.dmg.sha256
    ```
-4. **Desktop Widgets:** Right-click your macOS desktop, choose **Edit Widgets...**, and search for **CreditBar** (Small, Medium, or Large).
+3. Open the `.dmg` and drag **CreditBar.app** into **Applications**.
+4. **First launch (unsigned ad-hoc build):** CreditBar is an indie open-source project and isn't signed or notarized with a paid Apple Developer ID yet, so macOS will show an "unidentified developer" warning the first time you open it. Because unsigned builds bypass Apple notarization checks, always download directly from GitHub Releases and verify the SHA-256 checksum above (or build from source below). To allow the app, open **System Settings -> Privacy & Security -> Open Anyway**.
+5. **Desktop Widgets:** Right-click your macOS desktop, choose **Edit Widgets...**, and search for **CreditBar** (Small, Medium, or Large).
 
 ### Build from Source (Xcode 16+ / Swift 6)
 

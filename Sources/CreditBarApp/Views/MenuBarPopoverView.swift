@@ -706,6 +706,10 @@ private struct MenuBarSubscriptionRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: onInspect)
         .onHover { isHovered = $0 }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(account.displayName)
+        .accessibilityAction { onInspect() }
         .contextMenu {
             Button("Quick Controls", action: onInspect)
             Button("Refresh now", action: onRefresh)
@@ -862,6 +866,10 @@ private struct MenuBarAPIRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: onInspect)
         .onHover { isHovered = $0 }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(account.displayName)
+        .accessibilityAction { onInspect() }
         .contextMenu {
             Button("Quick Controls", action: onInspect)
             Button("Refresh now", action: onRefresh)

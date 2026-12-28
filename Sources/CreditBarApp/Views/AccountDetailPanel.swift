@@ -44,7 +44,11 @@ struct AccountDetailPanel: View {
     @FocusState private var focusedField: InlineField?
 
     private var snapshot: BalanceSnapshot? { store.snapshots[account.id] }
-    private var history: [BalanceHistoryPoint] { store.historyPoints(for: account.id, days: historyRange.rawValue) }
+    private var history: [BalanceHistoryPoint] {
+        let targetCurrency = currency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return store.historyPoints(for: account.id, days: historyRange.rawValue)
+            .filter { $0.currency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == targetCurrency }
+    }
     private var burnRate: Double? { store.dailyBurnRate(for: account.id) }
     private var runwayDays: Int? { store.estimatedDaysRemaining(for: account.id) }
     private var preset: ProviderPreset? { store.allPresets.first { $0.id == account.presetID } }

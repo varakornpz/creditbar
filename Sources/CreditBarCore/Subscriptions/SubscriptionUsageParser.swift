@@ -336,17 +336,25 @@ public enum SubscriptionUsageParser {
                     periodSeconds: 2_592_000
                 ))
             } else if let limit = parseNumber(planUsage["limit"]), limit > 0 {
-                let spent = parseNumber(planUsage["totalSpend"])
-                    ?? max(0, limit - (parseNumber(planUsage["remaining"]) ?? limit))
-                let pct = clampPercent((spent / limit) * 100.0)
-                windows.append(QuotaWindow(
-                    id: "plan",
-                    label: "Plan usage",
-                    usedPercent: pct,
-                    resetsAt: resetsAt,
-                    periodSeconds: 2_592_000,
-                    detailText: "\(BalanceFormatter.format(spent / 100.0, currency: "USD")) / \(BalanceFormatter.format(limit / 100.0, currency: "USD"))"
-                ))
+                let spent: Double?
+                if let explicitSpend = parseNumber(planUsage["totalSpend"]), explicitSpend >= 0 {
+                    spent = explicitSpend
+                } else if let explicitRemaining = parseNumber(planUsage["remaining"]), explicitRemaining >= 0 {
+                    spent = max(0, limit - explicitRemaining)
+                } else {
+                    spent = nil
+                }
+                if let spent {
+                    let pct = clampPercent((spent / limit) * 100.0)
+                    windows.append(QuotaWindow(
+                        id: "plan",
+                        label: "Plan usage",
+                        usedPercent: pct,
+                        resetsAt: resetsAt,
+                        periodSeconds: 2_592_000,
+                        detailText: "\(BalanceFormatter.format(spent / 100.0, currency: "USD")) / \(BalanceFormatter.format(limit / 100.0, currency: "USD"))"
+                    ))
+                }
             }
         }
 
@@ -1300,7 +1308,7 @@ public enum SubscriptionUsageParser {
         } else if let rem = parseNumber(detail["remaining"]), rem >= 0 {
             used = max(0, limit - rem)
         } else {
-            used = 0
+            return nil
         }
         let remaining = max(0, limit - used)
         return QuotaWindow(

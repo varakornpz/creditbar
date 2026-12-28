@@ -870,7 +870,7 @@ public final class SubscriptionOAuthClient: Sendable {
 
             let err = (try? JSONSerialization.jsonObject(with: pollData) as? [String: Any])?["error"] as? String ?? ""
             if err == "authorization_pending" { continue }
-            if err == "slow_down" { pollSeconds += 3; continue }
+            if err == "slow_down" { pollSeconds += 5; continue }
             if err == "expired_token" { throw SubscriptionLoginError.expired }
             if err == "access_denied" { throw SubscriptionLoginError.cancelled }
             if !err.isEmpty {
@@ -1033,7 +1033,7 @@ private struct PKCEChallenge: Sendable {
 }
 
 /// Tiny localhost / 127.0.0.1 HTTP callback server built on `Network.framework` (`NWListener`) for OAuth PKCE redirects.
-private final class LoopbackOAuthServer: @unchecked Sendable {
+final class LoopbackOAuthServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "com.creditbar.oauth.loopback")
     private let expectedState: String
@@ -1042,8 +1042,13 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<String, Error>?
     private var resolvedResult: Result<String, Error>?
+    private var _port: UInt16
 
-    public let port: UInt16
+    public var port: UInt16 {
+        lock.lock()
+        defer { lock.unlock() }
+        return _port
+    }
 
     var redirectURI: String {
         "http://\(redirectHost):\(port)\(callbackPath)"
@@ -1051,10 +1056,16 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
 
     private init(listener: NWListener, port: UInt16, expectedState: String, path: String, redirectHost: String) {
         self.listener = listener
-        self.port = port
+        self._port = port
         self.expectedState = expectedState
         self.callbackPath = path
         self.redirectHost = redirectHost
+    }
+
+    private func setBoundPort(_ newPort: UInt16) {
+        lock.lock()
+        _port = newPort
+        lock.unlock()
     }
 
     static func start(
@@ -1069,9 +1080,20 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
         params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
         let listener = try NWListener(using: params)
 
+        // Create server and install `newConnectionHandler` BEFORE calling `listener.start(queue:)`
+        // as required by Apple's Network.framework (`nw_listener_start` fails with EINVAL otherwise).
+        let server = LoopbackOAuthServer(
+            listener: listener,
+            port: port,
+            expectedState: expectedState,
+            path: path,
+            redirectHost: redirectHost
+        )
+        server.beginAccepting()
+
         let boundPort: UInt16 = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { cont in
-                let queue = DispatchQueue(label: "com.creditbar.oauth.startup")
+                let startupQueue = DispatchQueue(label: "com.creditbar.oauth.startup")
                 let resumed = LockedFlag()
                 listener.stateUpdateHandler = { state in
                     switch state {
@@ -1100,20 +1122,13 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
                         break
                     }
                 }
-                listener.start(queue: queue)
+                listener.start(queue: startupQueue)
             }
         } onCancel: {
             listener.cancel()
         }
 
-        let server = LoopbackOAuthServer(
-            listener: listener,
-            port: boundPort,
-            expectedState: expectedState,
-            path: path,
-            redirectHost: redirectHost
-        )
-        server.beginAccepting()
+        server.setBoundPort(boundPort)
         return server
     }
 

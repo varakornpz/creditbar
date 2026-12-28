@@ -534,6 +534,7 @@ def main() -> None:
 \t\t\t\tCLANG_ENABLE_MODULES = YES;
 \t\t\t\tCLANG_ENABLE_OBJC_ARC = YES;
 \t\t\t\tCODE_SIGN_IDENTITY = "-";
+\t\t\t\tCODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
 \t\t\t\tCOPY_PHASE_STRIP = NO;
 \t\t\t\tDEAD_CODE_STRIPPING = YES;
 \t\t\t\tDEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
@@ -568,6 +569,7 @@ def main() -> None:
 \t\t\t\tCODE_SIGN_ENTITLEMENTS = "{app_entitlements}";
 \t\t\t\tCODE_SIGN_IDENTITY = "-";
 \t\t\t\tCOMBINE_HIDPI_IMAGES = YES;
+\t\t\t\tCREDITBAR_SEMVER = 0.1.0;
 \t\t\t\tCURRENT_PROJECT_VERSION = 1;
 \t\t\t\tGENERATE_INFOPLIST_FILE = NO;
 \t\t\t\tINFOPLIST_FILE = "{app_info_plist}";
@@ -586,7 +588,9 @@ def main() -> None:
 \t\t\tbuildSettings = {{
 \t\t\t\tCODE_SIGN_ENTITLEMENTS = "{app_entitlements}";
 \t\t\t\tCODE_SIGN_IDENTITY = "-";
+\t\t\t\tCODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
 \t\t\t\tCOMBINE_HIDPI_IMAGES = YES;
+\t\t\t\tCREDITBAR_SEMVER = 0.1.0;
 \t\t\t\tCURRENT_PROJECT_VERSION = 1;
 \t\t\t\tGENERATE_INFOPLIST_FILE = NO;
 \t\t\t\tINFOPLIST_FILE = "{app_info_plist}";
@@ -627,6 +631,7 @@ def main() -> None:
 \t\t\t\tAPPLICATION_EXTENSION_API_ONLY = YES;
 \t\t\t\tCODE_SIGN_ENTITLEMENTS = "{widget_entitlements}";
 \t\t\t\tCODE_SIGN_IDENTITY = "-";
+\t\t\t\tCODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
 \t\t\t\tCURRENT_PROJECT_VERSION = 1;
 \t\t\t\tGENERATE_INFOPLIST_FILE = NO;
 \t\t\t\tINFOPLIST_FILE = "{widget_info_plist}";

@@ -4,12 +4,15 @@ import Security
 
 public enum SecretStoreError: LocalizedError, Sendable {
     case encodingFailed
+    case corruptVault
     case keychainFailure(OSStatus)
 
     public var errorDescription: String? {
         switch self {
         case .encodingFailed:
             return "Unable to encode secret as UTF-8."
+        case .corruptVault:
+            return "Stored Keychain vault could not be decoded and was left untouched to prevent data loss."
         case .keychainFailure(let status):
             if let message = SecCopyErrorMessageString(status, nil) as String? {
                 return "Keychain error (\(status)): \(message)"
@@ -213,6 +216,7 @@ public final class SystemKeychainBackend: KeychainBackend, Sendable {
 /// Legacy per-account Keychain items are transparently migrated into the single vault on read/unlock.
 public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable {
     public static let vaultAccountKey = "creditbar-vault-v1"
+    public static let vaultBackupAccountKey = "creditbar-vault-v1.rebind-backup"
 
     private let service: String
     private let backend: KeychainBackend
@@ -279,6 +283,8 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
             }
         case .interactionRequired(let status):
             return .interactionRequired(status)
+        case .corrupt:
+            return .notFound
         }
     }
 
@@ -288,8 +294,8 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
         switch loadVaultIfNeeded(allowInteraction: true) {
         case .loaded(let loaded):
             vault = loaded
-        case .interactionRequired:
-            // User denied unlocking the consolidated vault — don't spam additional prompts.
+        case .interactionRequired, .corrupt:
+            // User denied unlocking or vault is unreadable — don't spam additional prompts.
             return Set(knownAccountIDs)
         }
 
@@ -353,17 +359,29 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
             vaultOutcome = .loaded(loaded)
         case .interactionRequired:
             vaultOutcome = loadVaultIfNeeded(allowInteraction: true)
+        case .corrupt:
+            throw SecretStoreError.corruptVault
         }
-        if case .loaded(var vault) = vaultOutcome {
+
+        switch vaultOutcome {
+        case .loaded(var vault):
             if vault.removeValue(forKey: accountID.uuidString) != nil {
                 if vault.isEmpty {
+                    // Delete persisted vault BEFORE clearing in-memory cache so UI/cache never
+                    // diverge from persistent storage if Keychain rejects the delete.
+                    try backend.deleteItem(service: service, account: Self.vaultAccountKey)
+                    try? backend.deleteItem(service: service, account: Self.vaultBackupAccountKey)
                     setVaultCache([:])
-                    try? backend.deleteItem(service: service, account: Self.vaultAccountKey)
                 } else {
                     try persistVaultLocked(vault)
                 }
             }
+        case .interactionRequired(let status):
+            throw SecretStoreError.keychainFailure(status)
+        case .corrupt:
+            throw SecretStoreError.corruptVault
         }
+
         try backend.deleteItem(service: service, account: accountID.uuidString)
     }
 
@@ -372,6 +390,7 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
     private enum VaultLoadOutcome {
         case loaded([String: String])
         case interactionRequired(OSStatus)
+        case corrupt
     }
 
     private func loadVaultIfNeeded(allowInteraction: Bool) -> VaultLoadOutcome {
@@ -387,10 +406,15 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
         )
         switch silentOutcome {
         case .found(let data):
-            let decoded = decodeVault(data)
+            guard let decoded = decodeVault(data) else {
+                return .corrupt
+            }
             setVaultCacheIfNil(decoded)
             return .loaded(getVaultCache() ?? decoded)
         case .notFound:
+            if let recovered = recoverFromRebindBackup(allowInteraction: allowInteraction) {
+                return recovered
+            }
             setVaultCacheIfNil([:])
             return .loaded(getVaultCache() ?? [:])
         case .interactionRequired(let status):
@@ -406,13 +430,39 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
         )
         switch interactiveOutcome {
         case .found(let data):
-            let decoded = decodeVault(data)
+            guard let decoded = decodeVault(data) else {
+                return .corrupt
+            }
             setVaultCacheIfNil(decoded)
             rebindVaultACLOnce()
             return .loaded(getVaultCache() ?? decoded)
         case .notFound:
+            if let recovered = recoverFromRebindBackup(allowInteraction: allowInteraction) {
+                return recovered
+            }
             setVaultCacheIfNil([:])
             return .loaded(getVaultCache() ?? [:])
+        case .interactionRequired(let status):
+            return .interactionRequired(status)
+        }
+    }
+
+    /// Recovers the vault if a previous ACL rebind failed between deleting the old primary item
+    /// and writing the new primary item.
+    private func recoverFromRebindBackup(allowInteraction: Bool) -> VaultLoadOutcome? {
+        switch backend.readItem(service: service, account: Self.vaultBackupAccountKey, allowInteraction: allowInteraction) {
+        case .found(let data):
+            guard let decoded = decodeVault(data) else {
+                return .corrupt
+            }
+            setVaultCacheIfNil(decoded)
+            // Attempt to restore primary item cleanly so normal reads succeed without fallback.
+            if (try? backend.writeItem(service: service, account: Self.vaultAccountKey, data: data)) != nil {
+                try? backend.deleteItem(service: service, account: Self.vaultBackupAccountKey)
+            }
+            return .loaded(getVaultCache() ?? decoded)
+        case .notFound:
+            return nil
         case .interactionRequired(let status):
             return .interactionRequired(status)
         }
@@ -428,6 +478,9 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
         case .interactionRequired(let status):
             // Never overwrite an existing locked vault with partial data.
             throw SecretStoreError.keychainFailure(status)
+        case .corrupt:
+            // Never overwrite an unreadable vault with a fresh empty dictionary.
+            throw SecretStoreError.corruptVault
         }
     }
 
@@ -436,7 +489,11 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
             throw SecretStoreError.encodingFailed
         }
         if rebindACL {
+            // Two-phase safe rebind: write backup first under the current binary's ACL so even if
+            // rebindItem deletes the primary item and fails to re-add it, no keys are lost.
+            try backend.writeItem(service: service, account: Self.vaultBackupAccountKey, data: data)
             try backend.rebindItem(service: service, account: Self.vaultAccountKey, data: data)
+            try? backend.deleteItem(service: service, account: Self.vaultBackupAccountKey)
         } else {
             try backend.writeItem(service: service, account: Self.vaultAccountKey, data: data)
         }
@@ -458,12 +515,13 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
         guard !alreadyRebound, let currentVault else { return }
 
         if (try? persistVaultLocked(currentVault, rebindACL: true)) == nil {
-            // Non-fatal: keep using cached vault if ACL rebind fails.
+            // Non-fatal: keep backup item intact on Keychain so a fresh launch recovers cleanly.
         }
     }
 
-    private func decodeVault(_ data: Data) -> [String: String] {
-        (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
+    private func decodeVault(_ data: Data) -> [String: String]? {
+        guard !data.isEmpty else { return [:] }
+        return try? JSONDecoder().decode([String: String].self, from: data)
     }
 
     private func cachedSecret(for accountID: UUID) -> String? {

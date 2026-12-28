@@ -16,19 +16,19 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Show toolchain versions
         run: |
           swift --version
           xcodebuild -version
 
-      - name: Verify Xcode project is in sync
+      - name: Verify Xcode project and scheme are in sync
         run: |
           python3 scripts/generate_xcodeproj.py
-          git diff --exit-code CreditBar.xcodeproj/project.pbxproj
+          git diff --exit-code -- CreditBar.xcodeproj
 
-      - name: Run CreditBarCore unit tests
+      - name: Run CreditBarCore Debug unit tests (CoreSVG strict)
         env:
           CORESVG_VERBOSE: "1"
         run: |
@@ -38,6 +38,11 @@ jobs:
             echo "Error: CoreSVG warnings detected during swift test" >&2
             exit 1
           fi
+
+      - name: Run CreditBarCore Release unit tests (Production & Demo)
+        run: |
+          swift test -c release
+          swift test -c release -Xswiftc -DCREDITBAR_DEMO
 
       - name: Build Debug (arm64)
         run: |

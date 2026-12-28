@@ -323,12 +323,26 @@ struct SettingsView: View {
                             Text("CreditBar \(release.displayTag) available")
                                 .font(.caption.weight(.semibold))
                             if release.hasChecksum {
-                                Label("SHA-256 verified", systemImage: "checkmark.shield")
+                                let isVerifiedNow: Bool = {
+                                    if case .downloaded = store.updateState { return true }
+                                    return false
+                                }()
+                                Label(
+                                    isVerifiedNow ? "SHA-256 verified" : "SHA-256 checksum included",
+                                    systemImage: isVerifiedNow ? "checkmark.shield.fill" : "checkmark.shield"
+                                )
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(isVerifiedNow ? CreditBarTheme.healthy : .secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(Color.primary.opacity(0.06)))
+                            } else {
+                                Label("No SHA-256 checksum", systemImage: "exclamationmark.shield")
                                     .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(CreditBarTheme.warning)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 1.5)
-                                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+                                    .background(Capsule().fill(CreditBarTheme.warning.opacity(0.12)))
                             }
                             Spacer()
                         }
@@ -354,14 +368,14 @@ struct SettingsView: View {
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
-                            } else {
+                            } else if release.hasChecksum {
                                 Button {
                                     Task { await store.downloadAndOpenUpdate(release) }
                                 } label: {
                                     if case .downloading = store.updateState {
                                         HStack(spacing: 5) {
                                             ProgressView().controlSize(.mini)
-                                            Text(release.hasChecksum ? "Downloading & Verifying…" : "Downloading…")
+                                            Text("Downloading & Verifying…")
                                         }
                                     } else if case .downloadFailed = store.updateState {
                                         Text("Retry Download")
@@ -372,6 +386,12 @@ struct SettingsView: View {
                                 .buttonStyle(.borderedProminent)
                                 .controlSize(.small)
                                 .disabled(store.updateState.isBusy)
+                            } else if let pageURL = release.releasePageURL {
+                                Button("Open Release Page") {
+                                    NSWorkspace.shared.open(pageURL)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
                             }
 
                             if let pageURL = release.releasePageURL {
@@ -567,12 +587,24 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .disabled(store.isDemoMode)
             }
             .frame(height: 24)
             .padding(.horizontal, 2)
 
             SettingsCard {
-                if store.detectedLocalSubscriptions.isEmpty {
+                if store.isDemoMode {
+                    SettingsRow {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Offline Demo Mode active")
+                                .font(.body)
+                            Text("Local CLI scanning and account linking are disabled while Demo Mode is active.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                } else if store.detectedLocalSubscriptions.isEmpty {
                     SettingsRow {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("No local CLI or desktop app sessions found")
@@ -1579,11 +1611,13 @@ private struct SettingsToggleRow: View {
                 }
             }
             Spacer(minLength: 12)
-            Toggle("", isOn: $isOn)
+            Toggle(title, isOn: $isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .disabled(isDisabled)
+                .accessibilityLabel(title)
+                .accessibilityValue(subtitle ?? "")
                 .help(helpText ?? "")
         }
     }

@@ -360,4 +360,67 @@ struct AppUpdaterTests {
             Issue.record("Expected updateAvailable from fallback with nil etag, got \(outcome)")
         }
     }
+
+    @Test("Rejects updates without SHA-256, re-verifies before opening, and never overwrites existing files or folders (A07, A08)")
+    func requiresChecksumReverifiesAndPreservesExistingFiles() async throws {
+        let payload = Data("verified-dmg-bytes-v0.3.0".utf8)
+        let expectedSHA = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CreditBarUpdaterSafety-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let checker = UpdateChecker(
+            manifestURL: URL(string: "https://updates.creditbar.test/latest.json")!,
+            gitHubFallbackURL: nil,
+            session: makeMockSession()
+        )
+        UpdateMockURLProtocol.handler = { req in
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (resp, payload)
+        }
+
+        // 1. A07: Missing checksum must throw missingChecksum before downloading
+        let unsignedRelease = UpdateReleaseInfo(
+            version: "0.3.0",
+            downloadURL: URL(string: "https://updates.creditbar.test/CreditBar-0.3.0-universal.dmg")!,
+            sha256: nil
+        )
+        do {
+            _ = try await checker.downloadAndVerifyUpdate(unsignedRelease, destinationDirectory: tempDir)
+            Issue.record("Expected missingChecksum")
+        } catch UpdateDownloadError.missingChecksum {
+            // Expected
+        }
+
+        // 2. A08: Pre-existing folder AND pre-existing file with the same name must remain untouched
+        let existingFolder = tempDir.appendingPathComponent("CreditBar-0.3.0-universal.dmg", isDirectory: true)
+        try FileManager.default.createDirectory(at: existingFolder, withIntermediateDirectories: true)
+        let markerInFolder = existingFolder.appendingPathComponent("keep-me.txt")
+        try Data("user-data".utf8).write(to: markerInFolder)
+
+        let existingFile2 = tempDir.appendingPathComponent("CreditBar-0.3.0-universal-2.dmg")
+        try Data("existing-user-file".utf8).write(to: existingFile2)
+
+        let signedRelease = UpdateReleaseInfo(
+            version: "0.3.0",
+            downloadURL: URL(string: "https://updates.creditbar.test/CreditBar-0.3.0-universal.dmg")!,
+            sha256: expectedSHA
+        )
+        let savedURL = try await checker.downloadAndVerifyUpdate(signedRelease, destinationDirectory: tempDir)
+        #expect(savedURL.lastPathComponent == "CreditBar-0.3.0-universal-3.dmg")
+        #expect(FileManager.default.fileExists(atPath: markerInFolder.path))
+        #expect(try String(contentsOf: existingFile2, encoding: .utf8) == "existing-user-file")
+
+        // 3. A07: verifyBeforeOpening succeeds on genuine file and rejects post-download tampering
+        if case .failure(let err) = UpdateChecker.verifyBeforeOpening(fileURL: savedURL, release: signedRelease) {
+            Issue.record("Expected verified file, got \(err)")
+        }
+        try Data("tampered-after-download".utf8).write(to: savedURL)
+        if case .failure(.checksumMismatch) = UpdateChecker.verifyBeforeOpening(fileURL: savedURL, release: signedRelease) {
+            // Expected
+        } else {
+            Issue.record("Expected checksumMismatch after post-download tampering")
+        }
+    }
 }

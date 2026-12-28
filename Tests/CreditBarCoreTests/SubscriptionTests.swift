@@ -926,4 +926,41 @@ struct SubscriptionTests {
         let parsed = SubscriptionUsageParser.parseZAIUsage(data: zaiJSON, account: zaiAccount, now: now)
         #expect(parsed.quotaWindows?.map(\.label) == ["Session", "Daily", "Weekly", "Monthly"])
     }
+
+    @Test("Refuses to fabricate 100% remaining when Cursor or Kimi returns only a limit without usage data (B10)")
+    func doesNotFabricate100PercentRemainingWhenUsageMissing() {
+        let cursorAccount = TrackedAccount.subscription(provider: .cursor, authMode: .manualToken)
+        let cursorOnlyLimit = #"{"planUsage":{"limit":100}}"#.data(using: .utf8)!
+        let cursorSnap = SubscriptionUsageParser.parseCursorUsage(data: cursorOnlyLimit, account: cursorAccount)
+        #expect(cursorSnap.status == .parseError)
+
+        let kimiAccount = TrackedAccount.subscription(provider: .kimi, authMode: .manualToken)
+        let kimiOnlyLimit = #"{"usages":[{"scope":"FEATURE_CODING","detail":{"limit":100}}]}"#.data(using: .utf8)!
+        let kimiSnap = SubscriptionUsageParser.parseKimiCodeUsage(data: kimiOnlyLimit, account: kimiAccount)
+        #expect(kimiSnap.status == .parseError)
+    }
+
+    @Test("LoopbackOAuthServer installs newConnectionHandler before starting and receives callback cleanly (A02)")
+    func loopbackOAuthServerAcceptsCallbackWithoutEINVAL() async throws {
+        let server = try await LoopbackOAuthServer.start(
+            expectedState: "state-xyz-123",
+            port: 0,
+            path: "/callback",
+            redirectHost: "127.0.0.1"
+        )
+        defer { server.stop() }
+
+        #expect(server.port > 0)
+        #expect(server.redirectURI == "http://127.0.0.1:\(server.port)/callback")
+
+        let codeTask = Task { try await server.waitForCode() }
+
+        // Fire a real loopback HTTP GET callback matching expected state
+        let callbackURL = URL(string: "http://127.0.0.1:\(server.port)/callback?code=auth-code-999&state=state-xyz-123")!
+        let (_, response) = try await URLSession.shared.data(from: callbackURL)
+        #expect((response as? HTTPURLResponse)?.statusCode == 200)
+
+        let code = try await codeTask.value
+        #expect(code == "auth-code-999")
+    }
 }

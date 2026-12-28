@@ -572,9 +572,11 @@ struct UpdateAvailableBanner: View {
                     if isDownloading {
                         Text("Downloading…")
                     } else if errorMessage != nil {
-                        Text("Retry")
+                        Text(release.hasChecksum ? "Retry" : "Open Release")
                     } else if downloadedFileURL != nil {
                         Text("Open DMG")
+                    } else if !release.hasChecksum {
+                        Text(compact ? "Release" : "Open Release")
                     } else {
                         Text(compact ? "Update" : "Download")
                     }

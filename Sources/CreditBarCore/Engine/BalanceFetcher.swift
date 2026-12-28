@@ -71,6 +71,18 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
             return ConnectionTestResult(snapshot: snap, prettyJSON: "", discoveredNumericFields: [])
         }
 
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedKey.isEmpty && !Self.isSecureEndpointForSecret(url) {
+            let snap = BalanceSnapshot(
+                accountID: account.id,
+                currency: account.defaultCurrency,
+                status: .networkError,
+                errorMessage: "Refused to send API key over insecure HTTP. Use HTTPS (or localhost for local proxies).",
+                fetchedAt: now
+            )
+            return ConnectionTestResult(snapshot: snap, prettyJSON: "", discoveredNumericFields: [])
+        }
+
         var request = URLRequest(url: url)
         request.httpMethod = account.method.rawValue
         request.timeoutInterval = 15
@@ -82,7 +94,6 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
         }
 
         let trimmedHeaderName = account.authHeaderName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedHeaderName.isEmpty && !trimmedKey.isEmpty {
             request.setValue("\(account.authHeaderPrefix)\(trimmedKey)", forHTTPHeaderField: trimmedHeaderName)
         }
@@ -284,6 +295,22 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
         return (chosen.remaining, chosen.currency, "balance_infos[\(chosen.index)].total_balance")
     }
 
+    /// Requires HTTPS whenever sending credentials to any non-loopback host.
+    public static func isSecureEndpointForSecret(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(),
+              let host = url.host?.lowercased(),
+              !host.isEmpty else {
+            return false
+        }
+        if scheme == "https" {
+            return true
+        }
+        if scheme == "http" && (host == "localhost" || host == "127.0.0.1" || host == "::1") {
+            return true
+        }
+        return false
+    }
+
     // MARK: - Official Organization Admin Cost APIs (OpenAI & Anthropic)
 
     public struct AdminCostsPageParseResult: Equatable, Sendable {
@@ -291,18 +318,43 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
         public let currency: String
         public let nextPage: String?
         public let bucketCount: Int
+        public let hasMore: Bool
+        public let hasMalformedAmount: Bool
 
-        public init(spendUSD: Double, currency: String, nextPage: String?, bucketCount: Int) {
+        public init(
+            spendUSD: Double,
+            currency: String,
+            nextPage: String?,
+            bucketCount: Int,
+            hasMore: Bool = false,
+            hasMalformedAmount: Bool = false
+        ) {
             self.spendUSD = spendUSD
             self.currency = currency
             self.nextPage = nextPage
             self.bucketCount = bucketCount
+            self.hasMore = hasMore
+            self.hasMalformedAmount = hasMalformedAmount
         }
     }
 
     private enum AdminCostProvider {
         case openAI
         case anthropic
+
+        var displayName: String {
+            switch self {
+            case .openAI: return "OpenAI"
+            case .anthropic: return "Anthropic"
+            }
+        }
+
+        var officialHost: String {
+            switch self {
+            case .openAI: return "api.openai.com"
+            case .anthropic: return "api.anthropic.com"
+            }
+        }
 
         var authErrorHint: String {
             switch self {
@@ -344,6 +396,7 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
         }
         var totalUSD = 0.0
         var currency = "USD"
+        var hasMalformedAmount = false
         for rawBucket in buckets {
             guard let bucket = rawBucket as? [String: Any],
                   let results = bucket["results"] as? [Any] else {
@@ -354,8 +407,12 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
                       let amount = result["amount"] as? [String: Any] else {
                     continue
                 }
-                if let value = parseNumericAmount(amount["value"]), value.isFinite {
-                    totalUSD += value
+                if let rawValue = amount["value"], !(rawValue is NSNull) {
+                    if let value = parseNumericAmount(rawValue), value.isFinite {
+                        totalUSD += value
+                    } else {
+                        hasMalformedAmount = true
+                    }
                 }
                 if let curr = amount["currency"] as? String, !curr.isEmpty {
                     currency = curr.uppercased()
@@ -369,7 +426,9 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
             spendUSD: totalUSD,
             currency: currency,
             nextPage: nextPage,
-            bucketCount: buckets.count
+            bucketCount: buckets.count,
+            hasMore: hasMore,
+            hasMalformedAmount: hasMalformedAmount
         )
     }
 
@@ -383,6 +442,7 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
         }
         var totalUSD = 0.0
         var currency = "USD"
+        var hasMalformedAmount = false
         for rawBucket in buckets {
             guard let bucket = rawBucket as? [String: Any],
                   let results = bucket["results"] as? [Any] else {
@@ -390,8 +450,12 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
             }
             for rawResult in results {
                 guard let result = rawResult as? [String: Any] else { continue }
-                if let cents = parseNumericAmount(result["amount"]), cents.isFinite {
-                    totalUSD += cents / 100.0
+                if let rawAmount = result["amount"], !(rawAmount is NSNull) {
+                    if let cents = parseNumericAmount(rawAmount), cents.isFinite {
+                        totalUSD += cents / 100.0
+                    } else {
+                        hasMalformedAmount = true
+                    }
                 }
                 if let curr = result["currency"] as? String, !curr.isEmpty {
                     currency = curr.uppercased()
@@ -405,7 +469,9 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
             spendUSD: totalUSD,
             currency: currency,
             nextPage: nextPage,
-            bucketCount: buckets.count
+            bucketCount: buckets.count,
+            hasMore: hasMore,
+            hasMalformedAmount: hasMalformedAmount
         )
     }
 
@@ -486,13 +552,25 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
     ) async -> ConnectionTestResult {
         let now = Date()
         guard let baseURL = URL(string: account.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)),
-              let scheme = baseURL.scheme?.lowercased(),
-              scheme == "https" || scheme == "http" else {
+              let host = baseURL.host?.lowercased(),
+              Self.isSecureEndpointForSecret(baseURL) else {
             let snap = BalanceSnapshot(
                 accountID: account.id,
                 currency: account.defaultCurrency,
                 status: .networkError,
-                errorMessage: "Invalid endpoint URL.",
+                errorMessage: "Admin Cost API requires a valid HTTPS endpoint URL.",
+                fetchedAt: now
+            )
+            return ConnectionTestResult(snapshot: snap, prettyJSON: "", discoveredNumericFields: [])
+        }
+
+        let isAllowedAdminHost = host == provider.officialHost || host == "localhost" || host == "127.0.0.1"
+        guard isAllowedAdminHost else {
+            let snap = BalanceSnapshot(
+                accountID: account.id,
+                currency: account.defaultCurrency,
+                status: .authError,
+                errorMessage: "Refused to send \(provider.displayName) Admin key to untrusted host \(host). Expected \(provider.officialHost).",
                 fetchedAt: now
             )
             return ConnectionTestResult(snapshot: snap, prettyJSON: "", discoveredNumericFields: [])
@@ -509,9 +587,11 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
         var lastStatusCode = 200
         var nextPageToken: String? = nil
         var seenPages: Set<String> = []
+        var didCompleteAllPages = false
+        var incompleteReason: String? = nil
         let maxPages = 5
 
-        for _ in 0..<maxPages {
+        for pageIndex in 0..<maxPages {
             guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
                 let snap = BalanceSnapshot(
                     accountID: account.id,
@@ -645,15 +725,44 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
                     return ConnectionTestResult(snapshot: snap, prettyJSON: pretty, discoveredNumericFields: [])
                 }
 
+                if page.hasMalformedAmount {
+                    let snap = BalanceSnapshot(
+                        accountID: account.id,
+                        currency: page.currency,
+                        status: .parseError,
+                        errorMessage: "Cost report contained an unparseable amount value; total was withheld.",
+                        httpStatusCode: statusCode,
+                        rawResponsePreview: pretty,
+                        fetchedAt: now
+                    )
+                    return ConnectionTestResult(snapshot: snap, prettyJSON: pretty, discoveredNumericFields: [])
+                }
+
                 totalSpendUSD += page.spendUSD
                 resolvedCurrency = page.currency
 
-                if let next = page.nextPage, !seenPages.contains(next) {
-                    seenPages.insert(next)
-                    nextPageToken = next
-                } else {
+                if !page.hasMore {
+                    didCompleteAllPages = true
                     break
                 }
+
+                guard let next = page.nextPage else {
+                    incompleteReason = "Cost report reported more pages (`has_more: true`) without a `next_page` cursor."
+                    break
+                }
+
+                if seenPages.contains(next) {
+                    incompleteReason = "Cost report pagination returned a duplicate cursor (`\(next)`)."
+                    break
+                }
+
+                if pageIndex == maxPages - 1 {
+                    incompleteReason = "Cost report exceeded \(maxPages) pages and is incomplete; partial spend total was withheld."
+                    break
+                }
+
+                seenPages.insert(next)
+                nextPageToken = next
             } catch {
                 let snap = BalanceSnapshot(
                     accountID: account.id,
@@ -664,6 +773,19 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
                 )
                 return ConnectionTestResult(snapshot: snap, prettyJSON: "", discoveredNumericFields: [])
             }
+        }
+
+        if !didCompleteAllPages {
+            let snap = BalanceSnapshot(
+                accountID: account.id,
+                currency: resolvedCurrency,
+                status: .parseError,
+                errorMessage: incompleteReason ?? "Monthly cost report could not be read completely.",
+                httpStatusCode: lastStatusCode,
+                rawResponsePreview: lastPrettyJSON,
+                fetchedAt: now
+            )
+            return ConnectionTestResult(snapshot: snap, prettyJSON: lastPrettyJSON, discoveredNumericFields: [])
         }
 
         let snap = Self.makeAdminCostSnapshot(

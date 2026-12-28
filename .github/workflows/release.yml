@@ -7,23 +7,34 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 0.1.0 or 0.2.0-beta.1)"
+        description: "Strict SemVer 2.0 release version (e.g. 0.1.0 or 0.2.0-beta.1)"
         required: true
-        default: "0.1.0"
 
-permissions:
-  contents: write
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref_name }}-${{ github.event.inputs.version }}
+  cancel-in-progress: false
 
 jobs:
-  release:
-    name: Build & Publish Universal DMG
+  build:
+    name: Test & Build Universal DMG
     runs-on: macos-15
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      source_sha: ${{ steps.meta.outputs.source_sha }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
 
-      - name: Determine release version
+      - name: Determine & validate release version
         id: meta
         env:
           INPUT_VERSION: ${{ github.event.inputs.version }}
@@ -35,8 +46,8 @@ jobs:
           fi
 
           VERSION="${RAW_VERSION#[vV]}"
-          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
-            echo "Error: Invalid SemVer release version: ${RAW_VERSION}" >&2
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "Error: Invalid strict SemVer 2.0 release version: ${RAW_VERSION}" >&2
             exit 1
           fi
 
@@ -46,11 +57,26 @@ jobs:
             IS_PRERELEASE="true"
           fi
 
+          # Refuse to build a dispatch release whose tag already exists on a different commit.
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            TAG_SHA="$(git rev-list -n 1 "refs/tags/${TAG}")"
+            if [[ "$TAG_SHA" != "${GITHUB_SHA}" ]]; then
+              echo "Error: Tag ${TAG} already points to ${TAG_SHA}, not current commit ${GITHUB_SHA}." >&2
+              exit 1
+            fi
+          fi
+
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "source_sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
 
-      - name: Run CreditBarCore unit tests
+      - name: Verify Xcode project and scheme are in sync
+        run: |
+          python3 scripts/generate_xcodeproj.py
+          git diff --exit-code -- CreditBar.xcodeproj
+
+      - name: Run CreditBarCore unit tests (Debug & Release)
         env:
           CORESVG_VERBOSE: "1"
         run: |
@@ -60,13 +86,14 @@ jobs:
             echo "Error: CoreSVG warnings detected during swift test" >&2
             exit 1
           fi
+          swift test -c release
 
-      - name: Install headless DMG styling helper
+      - name: Install hash-pinned headless DMG styling helpers
         run: |
           python3 -m venv /tmp/dmg-tools
-          /tmp/dmg-tools/bin/pip install --quiet ds-store mac-alias
+          /tmp/dmg-tools/bin/pip install --quiet --require-hashes -r scripts/requirements-dmg.txt
 
-      - name: Prepare release notes
+      - name: Prepare release summary
         run: |
           cat > /tmp/changelog-summary.txt <<'EOF'
           Universal macOS release (Apple Silicon & Intel, macOS 14.0+).
@@ -78,22 +105,61 @@ jobs:
           BUILD_NUMBER: ${{ github.run_number }}
           RELEASE_NOTES_FILE: /tmp/changelog-summary.txt
           DSSTORE_PYTHON: /tmp/dmg-tools/bin/python
+          SKIP_DMG_FINDER_STYLE: "1"
           REQUIRE_DMG_DSSTORE: "1"
-        run: ./scripts/package_dmg.sh "$RELEASE_VERSION"
+        run: |
+          ./scripts/package_dmg.sh "$RELEASE_VERSION"
+          cp "dist/CreditBar-${RELEASE_VERSION}-universal.dmg" "dist/CreditBar-universal.dmg"
+          (cd dist && shasum -a 256 -c "CreditBar-${RELEASE_VERSION}-universal.dmg.sha256")
 
-      - name: Publish GitHub Release
+      - name: Upload verified release artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: creditbar-release-dist
+          path: |
+            dist/CreditBar-*-universal.dmg
+            dist/CreditBar-universal.dmg
+            dist/CreditBar-*-universal.dmg.sha256
+            dist/latest.json
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download verified release artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: creditbar-release-dist
+          path: dist
+
+      - name: Verify artifacts & publish atomically via Draft Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.meta.outputs.tag }}
-          VERSION: ${{ steps.meta.outputs.version }}
-          IS_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+          IS_PRERELEASE: ${{ needs.build.outputs.prerelease }}
+          SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
         run: |
           DMG="dist/CreditBar-${VERSION}-universal.dmg"
           STABLE_DMG="dist/CreditBar-universal.dmg"
           SHA="${DMG}.sha256"
           MANIFEST="dist/latest.json"
 
-          cp "$DMG" "$STABLE_DMG"
+          (cd dist && shasum -a 256 -c "$(basename "$SHA")")
+
+          # Never clobber an already-published release.
+          if EXISTING_DRAFT="$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null)"; then
+            if [[ "$EXISTING_DRAFT" != "true" ]]; then
+              echo "Error: Release ${TAG} is already published. Refusing to overwrite published assets." >&2
+              exit 1
+            fi
+          fi
 
           cat > /tmp/release-notes.md <<EOF
           ## CreditBar ${TAG}
@@ -101,12 +167,13 @@ jobs:
           Native macOS Menu Bar, Desktop Widget (WidgetKit), and Dashboard app for tracking AI subscriptions and API credit balances.
 
           ### Installation
-          1. Download **CreditBar-${VERSION}-universal.dmg** below (Universal binary for Apple Silicon & Intel Macs, macOS 14.0+).
-          2. Open the \`.dmg\` and drag **CreditBar.app** into **Applications**.
-          3. **First launch (unsigned app):** CreditBar is an indie open-source project and isn't signed with a paid Apple Developer ID yet, so macOS will show an "unidentified developer" warning the first time you open it. To allow it, go to **System Settings -> Privacy & Security -> Open Anyway**, or run:
+          1. Download **CreditBar-${VERSION}-universal.dmg** and **CreditBar-${VERSION}-universal.dmg.sha256** below (Universal binary for Apple Silicon & Intel Macs, macOS 14.0+).
+          2. Verify the download before opening:
              \`\`\`bash
-             xattr -cr /Applications/CreditBar.app
+             shasum -a 256 -c CreditBar-${VERSION}-universal.dmg.sha256
              \`\`\`
+          3. Open the \`.dmg\` and drag **CreditBar.app** into **Applications**.
+          4. **First launch (unsigned ad-hoc build):** CreditBar is an indie open-source project and isn't signed with a paid Apple Developer ID yet, so macOS will show an "unidentified developer" warning on first launch. After verifying the checksum above, allow it via **System Settings -> Privacy & Security -> Open Anyway**.
 
           ### SHA-256 Checksum
           \`\`\`text
@@ -119,13 +186,23 @@ jobs:
             RELEASE_FLAGS+=(--prerelease)
           fi
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          if [[ -n "${EXISTING_DRAFT:-}" ]]; then
             gh release upload "$TAG" "$DMG" "$STABLE_DMG" "$SHA" "$MANIFEST" --clobber
-            gh release edit "$TAG" --notes-file /tmp/release-notes.md ${RELEASE_FLAGS[@]+"${RELEASE_FLAGS[@]}"}
+            gh release edit "$TAG" --title "CreditBar ${TAG}" --notes-file /tmp/release-notes.md ${RELEASE_FLAGS[@]+"${RELEASE_FLAGS[@]}"}
           else
             gh release create "$TAG" "$DMG" "$STABLE_DMG" "$SHA" "$MANIFEST" \
-              --target "${GITHUB_SHA}" \
+              --draft \
+              --target "$SOURCE_SHA" \
               --title "CreditBar ${TAG}" \
               --notes-file /tmp/release-notes.md \
               ${RELEASE_FLAGS[@]+"${RELEASE_FLAGS[@]}"}
           fi
+
+          # Confirm all 4 expected assets exist on the draft before making the release public.
+          ASSET_COUNT="$(gh release view "$TAG" --json assets --jq '.assets | length')"
+          if [[ "$ASSET_COUNT" -lt 4 ]]; then
+            echo "Error: Expected 4 release assets on draft ${TAG}, found ${ASSET_COUNT}." >&2
+            exit 1
+          fi
+
+          gh release edit "$TAG" --draft=false

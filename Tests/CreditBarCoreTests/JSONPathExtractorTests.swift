@@ -113,4 +113,38 @@ struct JSONPathExtractorTests {
         let discovered = JSONPathExtractor.discoverNumericFields(in: obj)
         #expect(discovered.map(\.path) == ["valid"])
     }
+
+    @Test("Round-trips flat dotted JSON keys and parses European decimal commas without inflating values (B10)")
+    func flatDottedKeysAndLocaleDecimals() throws {
+        let json = """
+        {
+          "wallet.balance": "€12,34",
+          "nested": {
+            "euro.amount": "1.250,50",
+            "us_amount": "$1,250.50",
+            "ambiguous": "1,2,3"
+          }
+        }
+        """.data(using: .utf8)!
+        let obj = try JSONSerialization.jsonObject(with: json)
+
+        let discovered = JSONPathExtractor.discoverNumericFields(in: obj)
+        let byPath = Dictionary(uniqueKeysWithValues: discovered.map { ($0.path, $0.value) })
+
+        // Every discovered path must round-trip cleanly via extractDouble
+        for field in discovered {
+            let extracted = JSONPathExtractor.extractDouble(from: obj, path: field.path)
+            #expect(extracted == field.value)
+        }
+        #expect(byPath["$['wallet.balance']"] == 12.34)
+        #expect(byPath["nested['euro.amount']"] == 1250.50)
+        #expect(byPath["nested.us_amount"] == 1250.50)
+        #expect(JSONPathExtractor.extractDouble(from: obj, path: "nested.ambiguous") == nil)
+
+        // Threshold input matches the same locale-safe rules
+        #expect(BalanceFormatter.parseThresholdInput("€12,34") == (true, 12.34))
+        #expect(BalanceFormatter.parseThresholdInput("1.250,50") == (true, 1250.50))
+        #expect(BalanceFormatter.parseThresholdInput("1,2,3").valid == false)
+        #expect(BalanceFormatter.parseThresholdInput("12,3456").valid == false)
+    }
 }

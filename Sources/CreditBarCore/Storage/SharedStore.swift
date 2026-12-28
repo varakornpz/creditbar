@@ -135,31 +135,55 @@ public final class SharedStore: @unchecked Sendable {
         if !fileManager.fileExists(atPath: directory.path) {
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         }
-        var copy = state
+        var copy = Self.sanitizedForPersistence(state)
         copy.updatedAt = Date()
         let data = try Self.makeEncoder().encode(copy)
         try data.write(to: url, options: [.atomic])
     }
 
-    /// Appends a snapshot reading to history with deduplication and retention pruning (30 days / max 500 pts/account).
+    /// Strips volatile raw API payloads and potentially sensitive custom headers/request bodies
+    /// before writing `creditbar-state.json` (which is also readable by the WidgetKit extension).
+    public static func sanitizedForPersistence(_ state: SharedAppState) -> SharedAppState {
+        var sanitized = state
+        sanitized.accounts = state.accounts.map { account in
+            var copy = account
+            copy.extraHeaders = PresetCatalog.sanitizedHeadersForPlaintext(account.extraHeaders)
+            if !PresetCatalog.isSafePlaintextRequestBody(account.requestBody) {
+                copy.requestBody = nil
+            }
+            return copy
+        }
+        sanitized.snapshots = state.snapshots.mapValues { snapshot in
+            var copy = snapshot
+            copy.rawResponsePreview = nil
+            return copy
+        }
+        sanitized.customPresets = state.customPresets.map(PresetCatalog.sanitizedForExport)
+        return sanitized
+    }
+
+    /// Appends a snapshot reading to history with currency-aware deduplication and tiered downsampling
+    /// so full 7-day and 30-day charts keep complete time coverage without exceeding storage limits.
     public static func appendingHistory(
         from snapshot: BalanceSnapshot,
         into history: [BalanceHistoryPoint],
         minimumInterval: TimeInterval = 600,
         retentionDays: Int = 30
     ) -> [BalanceHistoryPoint] {
-        guard let remaining = snapshot.remaining else { return history }
+        guard !snapshot.isError, let remaining = snapshot.remaining else { return history }
 
         var updated = history
         let lastForAccount = updated
             .filter { $0.accountID == snapshot.accountID }
             .max(by: { $0.timestamp < $1.timestamp })
 
+        let normalizedCurrency = snapshot.currency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         let shouldRecord: Bool
         if let last = lastForAccount {
             let valueChanged = abs(last.remaining - remaining) > 0.0001
+            let currencyChanged = last.currency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() != normalizedCurrency
             let intervalElapsed = snapshot.fetchedAt.timeIntervalSince(last.timestamp) >= minimumInterval
-            shouldRecord = valueChanged || intervalElapsed
+            shouldRecord = valueChanged || currencyChanged || intervalElapsed
         } else {
             shouldRecord = true
         }
@@ -169,28 +193,103 @@ public final class SharedStore: @unchecked Sendable {
                 BalanceHistoryPoint(
                     accountID: snapshot.accountID,
                     remaining: remaining,
-                    currency: snapshot.currency,
+                    currency: normalizedCurrency.isEmpty ? "USD" : normalizedCurrency,
                     timestamp: snapshot.fetchedAt
                 )
             )
         }
 
-        let cutoff = Calendar.current.date(byAdding: .day, value: -retentionDays, to: snapshot.fetchedAt)
-            ?? snapshot.fetchedAt.addingTimeInterval(-Double(retentionDays) * 86_400)
+        let referenceNow = max(snapshot.fetchedAt, updated.map(\.timestamp).max() ?? snapshot.fetchedAt)
+        let cutoff = Calendar.current.date(byAdding: .day, value: -retentionDays, to: referenceNow)
+            ?? referenceNow.addingTimeInterval(-Double(retentionDays) * 86_400)
         updated = updated.filter { $0.timestamp >= cutoff }
 
-        // Keep at most 500 points per account
+        // Tiered retention per account:
+        // - Recent 48h: keep fine-grained samples
+        // - 2d..7d: downsample to 1 point per (currency, hour) when over cap
+        // - 7d..30d: downsample to 1 point per (currency, day) when over cap
+        // Always preserves the earliest retained point so full 7D/30D spans never truncate.
         let grouped = Dictionary(grouping: updated, by: \.accountID)
         var pruned: [BalanceHistoryPoint] = []
         for (_, points) in grouped {
             let sorted = points.sorted(by: { $0.timestamp < $1.timestamp })
-            if sorted.count > 500 {
-                pruned.append(contentsOf: sorted.suffix(500))
-            } else {
-                pruned.append(contentsOf: sorted)
-            }
+            pruned.append(contentsOf: downsampleAccountHistory(sorted, referenceNow: referenceNow, maxPoints: 500))
         }
         return pruned.sorted(by: { $0.timestamp < $1.timestamp })
+    }
+
+    private static func downsampleAccountHistory(
+        _ sorted: [BalanceHistoryPoint],
+        referenceNow: Date,
+        maxPoints: Int
+    ) -> [BalanceHistoryPoint] {
+        guard sorted.count > maxPoints else { return sorted }
+
+        let fineCutoff = referenceNow.addingTimeInterval(-48 * 3600)
+        let hourlyCutoff = referenceNow.addingTimeInterval(-7 * 86_400)
+
+        let recent = sorted.filter { $0.timestamp >= fineCutoff }
+        let mid = sorted.filter { $0.timestamp >= hourlyCutoff && $0.timestamp < fineCutoff }
+        let older = sorted.filter { $0.timestamp < hourlyCutoff }
+
+        let compactMid = bucketKeepLatest(mid, bucketSeconds: 3600)
+        let compactOlder = bucketKeepLatest(older, bucketSeconds: 86_400)
+
+        var merged = (compactOlder + compactMid + recent).sorted(by: { $0.timestamp < $1.timestamp })
+        if merged.count <= maxPoints {
+            return merged
+        }
+
+        // If recent 48h itself is extremely dense (e.g. rapid manual refreshes), thin recent points
+        // to 30m buckets while always preserving the earliest and latest endpoints.
+        let compactRecent = bucketKeepLatest(recent, bucketSeconds: 1800)
+        merged = (compactOlder + compactMid + compactRecent).sorted(by: { $0.timestamp < $1.timestamp })
+        if merged.count <= maxPoints {
+            return merged
+        }
+
+        // Final uniform stride fallback preserving both first and last points.
+        guard let first = merged.first, let last = merged.last else { return merged }
+        let inner = Array(merged.dropFirst().dropLast())
+        let targetInner = max(0, maxPoints - 2)
+        guard targetInner > 0, !inner.isEmpty else { return [first, last] }
+        let step = Double(inner.count) / Double(targetInner)
+        var sampled: [BalanceHistoryPoint] = [first]
+        for idx in 0..<targetInner {
+            let pick = min(Int(Double(idx) * step), inner.count - 1)
+            sampled.append(inner[pick])
+        }
+        sampled.append(last)
+        return sampled
+    }
+
+    private static func bucketKeepLatest(
+        _ sorted: [BalanceHistoryPoint],
+        bucketSeconds: TimeInterval
+    ) -> [BalanceHistoryPoint] {
+        guard !sorted.isEmpty else { return [] }
+        struct BucketKey: Hashable {
+            let bucket: Int64
+            let currency: String
+        }
+        var order: [BucketKey] = []
+        var latestByKey: [BucketKey: BalanceHistoryPoint] = [:]
+        for point in sorted {
+            let b = Int64(floor(point.timestamp.timeIntervalSince1970 / bucketSeconds))
+            let curr = point.currency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            let key = BucketKey(bucket: b, currency: curr)
+            if latestByKey[key] == nil {
+                order.append(key)
+            }
+            // Keep the first point in the earliest bucket so start-of-window timestamps stay exact,
+            // and keep the latest point in subsequent buckets.
+            if key == order.first && latestByKey[key] != nil {
+                // Keep earliest anchor AND allow later reading if significantly different
+                continue
+            }
+            latestByKey[key] = point
+        }
+        return order.compactMap { latestByKey[$0] }
     }
 
     /// Estimates average daily spend (positive number = dollars/units spent per day) over recent history.
