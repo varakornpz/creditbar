@@ -673,6 +673,25 @@ struct SettingsView: View {
                     .frame(width: 170)
                 }
 
+                if store.preferences.menuBarDisplayMode != .iconOnly {
+                    SettingsRowDivider()
+                    SettingsRow {
+                        Text("Readout style")
+                        Spacer(minLength: 12)
+                        Picker("", selection: Binding(
+                            get: { store.preferences.menuBarLayoutStyle },
+                            set: { newValue in store.updatePreferences { $0.menuBarLayoutStyle = newValue } }
+                        )) {
+                            ForEach(MenuBarLayoutStyle.allCases) { style in
+                                Text(style.label).tag(style)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(width: 230)
+                    }
+                }
+
                 if store.preferences.menuBarDisplayMode == .pinnedAccount,
                    !store.sortedAccounts.filter(\.isEnabled).isEmpty {
                     let enabled = store.sortedAccounts.filter(\.isEnabled)
@@ -750,7 +769,10 @@ struct SettingsView: View {
                     Text("Preview")
                     Spacer(minLength: 12)
                     Group {
-                        if let rendered = MenuBarItemRenderer.render(entries: menuBarPreviewEntries) {
+                        if let rendered = MenuBarItemRenderer.render(
+                            entries: menuBarPreviewEntries,
+                            style: store.preferences.menuBarLayoutStyle
+                        ) {
                             Image(nsImage: rendered)
                                 .renderingMode(.template)
                         } else if let icon = MenuBarLogo.templateImage {

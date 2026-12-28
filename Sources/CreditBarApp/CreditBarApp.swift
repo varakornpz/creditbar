@@ -381,7 +381,10 @@ struct CreditBarApp: App {
                 }
         } label: {
             Group {
-                if let rendered = MenuBarItemRenderer.render(entries: store.menuBarM2Entries) {
+                if let rendered = MenuBarItemRenderer.render(
+                    entries: store.menuBarM2Entries,
+                    style: store.preferences.menuBarLayoutStyle
+                ) {
                     Image(nsImage: rendered)
                         .renderingMode(.template)
                 } else if let icon = MenuBarLogo.templateImage {
@@ -615,17 +618,24 @@ enum MenuBarItemRenderer {
     private static let primaryValFont = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold)
     private static let secondaryValFont = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium)
     private static let singleValFont = NSFont.monospacedDigitSystemFont(ofSize: 10.0, weight: .semibold)
+    private static let compactTopFont = NSFont.monospacedDigitSystemFont(ofSize: 10.0, weight: .semibold)
+    private static let compactBottomFont = NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .medium)
+    private static let compactInlineFont = NSFont.monospacedDigitSystemFont(ofSize: 12.0, weight: .medium)
 
     private static var lastEntries: [MenuBarM2Entry] = []
+    private static var lastStyle: MenuBarLayoutStyle = .labeledTwoLine
     private static var lastImage: NSImage?
 
-    static func render(entries: [MenuBarM2Entry]) -> NSImage? {
+    static func render(
+        entries: [MenuBarM2Entry],
+        style: MenuBarLayoutStyle = .labeledTwoLine
+    ) -> NSImage? {
         guard !entries.isEmpty else { return nil }
-        if entries == lastEntries, let cached = lastImage {
+        if entries == lastEntries, style == lastStyle, let cached = lastImage {
             return cached
         }
 
-        let measured = entries.map(measureBlock)
+        let measured = entries.map { measureBlock($0, style: style) }
         let dividersWidth = CGFloat(max(0, measured.count - 1)) * (dividerSidePadding * 2 + 1.0)
         let contentWidth = measured.reduce(0) { $0 + $1.totalWidth } + dividersWidth
         let totalWidth = ceil(contentWidth + horizontalInset * 2)
@@ -636,6 +646,8 @@ enum MenuBarItemRenderer {
             let dualBottomBaseline: CGFloat = 18.8
             let singleTopBaseline: CGFloat = 8.9
             let singleBottomBaseline: CGFloat = 18.8
+            let compactTopBaseline: CGFloat = 9.8
+            let compactBottomBaseline: CGFloat = 18.6
 
             for (index, block) in measured.enumerated() {
                 // Draw monochrome template icon
@@ -658,7 +670,7 @@ enum MenuBarItemRenderer {
                     x += iconSize.width + iconTextGap
                 }
 
-                // Draw stacked 2-line micro text
+                // Draw text block according to chosen Menu Bar layout style
                 switch block.textLayout {
                 case .dual(let t1, let v1, let t2, let v2, let tagW, let valW):
                     t1.draw(at: NSPoint(x: x, y: dualTopBaseline - tagFont.ascender))
@@ -671,6 +683,17 @@ enum MenuBarItemRenderer {
                 case .single(let top, let bottom, let colW):
                     top.draw(at: NSPoint(x: x, y: singleTopBaseline - tagFont.ascender))
                     bottom.draw(at: NSPoint(x: x, y: singleBottomBaseline - singleValFont.ascender))
+                    x += colW
+
+                case .compactDual(let top, let bottom, let colW):
+                    let rightEdge = x + colW
+                    top.draw(at: NSPoint(x: rightEdge - top.size().width, y: compactTopBaseline - compactTopFont.ascender))
+                    bottom.draw(at: NSPoint(x: rightEdge - bottom.size().width, y: compactBottomBaseline - compactBottomFont.ascender))
+                    x = rightEdge
+
+                case .compactInline(let value, let colW):
+                    let centeredBaseline = (barHeight + compactInlineFont.capHeight) / 2.0
+                    value.draw(at: NSPoint(x: x, y: centeredBaseline - compactInlineFont.ascender))
                     x += colW
                 }
 
@@ -686,6 +709,7 @@ enum MenuBarItemRenderer {
         composite.isTemplate = true
 
         lastEntries = entries
+        lastStyle = style
         lastImage = composite
         return composite
     }
@@ -701,6 +725,8 @@ enum MenuBarItemRenderer {
                 valW: CGFloat
             )
             case single(top: NSAttributedString, bottom: NSAttributedString, colW: CGFloat)
+            case compactDual(top: NSAttributedString, bottom: NSAttributedString, colW: CGFloat)
+            case compactInline(value: NSAttributedString, colW: CGFloat)
         }
 
         let icon: NSImage?
@@ -709,7 +735,7 @@ enum MenuBarItemRenderer {
         let totalWidth: CGFloat
     }
 
-    private static func measureBlock(_ entry: MenuBarM2Entry) -> MeasuredBlock {
+    private static func measureBlock(_ entry: MenuBarM2Entry, style: MenuBarLayoutStyle) -> MeasuredBlock {
         let icon: NSImage?
         let iconSize: NSSize
         if let markID = entry.markID {
@@ -736,11 +762,23 @@ enum MenuBarItemRenderer {
             .font: singleValFont,
             .foregroundColor: NSColor.black
         ]
+        let compactTopAttrs: [NSAttributedString.Key: Any] = [
+            .font: compactTopFont,
+            .foregroundColor: NSColor.black
+        ]
+        let compactBottomAttrs: [NSAttributedString.Key: Any] = [
+            .font: compactBottomFont,
+            .foregroundColor: NSColor.black.withAlphaComponent(0.56)
+        ]
+        let compactInlineAttrs: [NSAttributedString.Key: Any] = [
+            .font: compactInlineFont,
+            .foregroundColor: NSColor.black
+        ]
 
         let iconPrefix = icon != nil ? (iconSize.width + iconTextGap) : 0
 
-        switch entry.content {
-        case .dual(let topTag, let topValue, let bottomTag, let bottomValue):
+        switch (style, entry.content) {
+        case (.labeledTwoLine, .dual(let topTag, let topValue, let bottomTag, let bottomValue)):
             let t1 = NSAttributedString(string: topTag, attributes: tagAttrs)
             let t2 = NSAttributedString(string: bottomTag, attributes: tagAttrs)
             let v1 = NSAttributedString(string: topValue, attributes: primaryValAttrs)
@@ -754,7 +792,7 @@ enum MenuBarItemRenderer {
                 totalWidth: iconPrefix + tagW + tagValueGap + valW
             )
 
-        case .single(let topLabel, let bottomValue):
+        case (.labeledTwoLine, .single(let topLabel, let bottomValue)):
             let top = NSAttributedString(string: topLabel, attributes: tagAttrs)
             let bottom = NSAttributedString(string: bottomValue, attributes: singleValAttrs)
             let colW = ceil(max(top.size().width, bottom.size().width))
@@ -762,6 +800,27 @@ enum MenuBarItemRenderer {
                 icon: icon,
                 iconSize: iconSize,
                 textLayout: .single(top: top, bottom: bottom, colW: colW),
+                totalWidth: iconPrefix + colW
+            )
+
+        case (.compactTwoLine, .dual(_, let topValue, _, let bottomValue)):
+            let top = NSAttributedString(string: topValue, attributes: compactTopAttrs)
+            let bottom = NSAttributedString(string: bottomValue, attributes: compactBottomAttrs)
+            let colW = ceil(max(top.size().width, bottom.size().width))
+            return MeasuredBlock(
+                icon: icon,
+                iconSize: iconSize,
+                textLayout: .compactDual(top: top, bottom: bottom, colW: colW),
+                totalWidth: iconPrefix + colW
+            )
+
+        case (.compactTwoLine, .single(_, let bottomValue)):
+            let value = NSAttributedString(string: bottomValue, attributes: compactInlineAttrs)
+            let colW = ceil(value.size().width)
+            return MeasuredBlock(
+                icon: icon,
+                iconSize: iconSize,
+                textLayout: .compactInline(value: value, colW: colW),
                 totalWidth: iconPrefix + colW
             )
         }

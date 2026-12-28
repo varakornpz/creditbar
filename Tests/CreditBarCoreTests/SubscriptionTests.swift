@@ -736,8 +736,14 @@ struct SubscriptionTests {
     }
 
     @Test("Formats single and multi-pin Menu Bar quota/balance readouts and defaults to pinnedAccount")
-    func menuBarMultiPinReadoutFormatting() {
+    func menuBarMultiPinReadoutFormatting() throws {
         #expect(AppPreferences().menuBarDisplayMode == .pinnedAccount)
+        #expect(AppPreferences().menuBarLayoutStyle == .labeledTwoLine)
+
+        let compactPrefs = AppPreferences(menuBarLayoutStyle: .compactTwoLine)
+        let encoded = try JSONEncoder().encode(compactPrefs)
+        let decoded = try JSONDecoder().decode(AppPreferences.self, from: encoded)
+        #expect(decoded.menuBarLayoutStyle == .compactTwoLine)
 
         let session = QuotaWindow(id: "session", label: "Session", usedPercent: 9, periodSeconds: 18_000)
         let weekly = QuotaWindow(id: "weekly", label: "Weekly", usedPercent: 15, periodSeconds: 604_800)

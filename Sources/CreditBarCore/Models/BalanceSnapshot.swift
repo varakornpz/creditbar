@@ -230,6 +230,20 @@ public enum MenuBarDisplayMode: String, Codable, CaseIterable, Sendable, Identif
     }
 }
 
+public enum MenuBarLayoutStyle: String, Codable, CaseIterable, Sendable, Identifiable {
+    case labeledTwoLine = "labeledTwoLine"
+    case compactTwoLine = "compactTwoLine"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .labeledTwoLine: return "Labeled 2-Line"
+        case .compactTwoLine: return "Compact 2-Line"
+        }
+    }
+}
+
 public enum AppThemePreference: String, Codable, CaseIterable, Sendable, Identifiable {
     case system = "system"
     case light = "light"
@@ -300,6 +314,7 @@ public enum GaugeColorStyle: String, Codable, CaseIterable, Sendable, Identifiab
 public struct AppPreferences: Codable, Hashable, Sendable {
     public var refreshIntervalMinutes: Int
     public var menuBarDisplayMode: MenuBarDisplayMode
+    public var menuBarLayoutStyle: MenuBarLayoutStyle
     public var notifyOnLowBalance: Bool
     public var showDockIcon: Bool
 
@@ -320,6 +335,7 @@ public struct AppPreferences: Codable, Hashable, Sendable {
     public init(
         refreshIntervalMinutes: Int = 15,
         menuBarDisplayMode: MenuBarDisplayMode = .pinnedAccount,
+        menuBarLayoutStyle: MenuBarLayoutStyle = .labeledTwoLine,
         notifyOnLowBalance: Bool = true,
         showDockIcon: Bool = false,
         quotaMetricStyle: QuotaMetricStyle = .remaining,
@@ -335,6 +351,7 @@ public struct AppPreferences: Codable, Hashable, Sendable {
     ) {
         self.refreshIntervalMinutes = refreshIntervalMinutes
         self.menuBarDisplayMode = menuBarDisplayMode
+        self.menuBarLayoutStyle = menuBarLayoutStyle
         self.notifyOnLowBalance = notifyOnLowBalance
         self.showDockIcon = showDockIcon
         self.quotaMetricStyle = quotaMetricStyle
@@ -350,7 +367,7 @@ public struct AppPreferences: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case refreshIntervalMinutes, menuBarDisplayMode, notifyOnLowBalance, showDockIcon
+        case refreshIntervalMinutes, menuBarDisplayMode, menuBarLayoutStyle, notifyOnLowBalance, showDockIcon
         case quotaMetricStyle, showResetCountdown, showPlanBadge, showAccountEmail
         case showExtraSpend, showBurnRate, showProgressBars
         case theme, popoverDensity, gaugeColorStyle
@@ -360,6 +377,7 @@ public struct AppPreferences: Codable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         refreshIntervalMinutes = try c.decodeIfPresent(Int.self, forKey: .refreshIntervalMinutes) ?? 15
         menuBarDisplayMode = try c.decodeIfPresent(MenuBarDisplayMode.self, forKey: .menuBarDisplayMode) ?? .pinnedAccount
+        menuBarLayoutStyle = try c.decodeIfPresent(MenuBarLayoutStyle.self, forKey: .menuBarLayoutStyle) ?? .labeledTwoLine
         notifyOnLowBalance = try c.decodeIfPresent(Bool.self, forKey: .notifyOnLowBalance) ?? true
         showDockIcon = try c.decodeIfPresent(Bool.self, forKey: .showDockIcon) ?? false
         quotaMetricStyle = try c.decodeIfPresent(QuotaMetricStyle.self, forKey: .quotaMetricStyle) ?? .remaining
