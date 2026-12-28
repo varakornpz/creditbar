@@ -137,6 +137,64 @@ public struct ProviderMark {
         return fitted
     }
 
+    /// Renders the vector SVG directly into an explicit high-DPI Retina `NSBitmapImageRep`
+    /// tinted with `color`, avoiding 1x downsampling or transparency-layer muddying on full-color images.
+    public func tintedImage(
+        side: CGFloat,
+        inset: CGFloat = 0.08,
+        color: NSColor,
+        scale: CGFloat = 2.0
+    ) -> NSImage {
+        let backingScale = max(scale, 2.0)
+        let pixelSide = max(Int(ceil(side * backingScale)), 1)
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelSide,
+            pixelsHigh: pixelSide,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ),
+        let nsContext = NSGraphicsContext(bitmapImageRep: bitmap) else {
+            return fitted(side: side, inset: inset)
+        }
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = nsContext
+        nsContext.shouldAntialias = true
+        nsContext.imageInterpolation = .high
+
+        let ctx = nsContext.cgContext
+        let pixelSquare = CGRect(x: 0, y: 0, width: CGFloat(pixelSide), height: CGFloat(pixelSide))
+        let target = pixelSquare.insetBy(dx: pixelSquare.width * inset, dy: pixelSquare.height * inset)
+        if bounds.width > 0, bounds.height > 0 {
+            let drawScale = min(target.width / bounds.width, target.height / bounds.height)
+            ctx.saveGState()
+            ctx.translateBy(
+                x: target.midX - bounds.midX * drawScale,
+                y: target.midY - bounds.midY * drawScale
+            )
+            ctx.scaleBy(x: drawScale, y: drawScale)
+            rep.draw(in: NSRect(origin: .zero, size: rep.size))
+            ctx.restoreGState()
+
+            color.setFill()
+            pixelSquare.fill(using: .sourceAtop)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        let pointSize = NSSize(width: side, height: side)
+        bitmap.size = pointSize
+        let image = NSImage(size: pointSize)
+        image.addRepresentation(bitmap)
+        image.isTemplate = false
+        return image
+    }
+
     /// Scans the alpha channel of the rasterized SVG to compute tight visible bounds.
     private static func visibleBounds(of cgImage: CGImage) -> CGRect? {
         let width = cgImage.width
@@ -212,6 +270,31 @@ public enum ProviderMarks {
         }
         guard let mark = mark(for: id) else { return nil }
         let rendered = mark.fitted(side: side, inset: inset)
+        imageCache[key] = rendered
+        return rendered
+    }
+
+    public static func tintedImage(
+        for id: String,
+        side: CGFloat,
+        inset: CGFloat = 0.08,
+        color: NSColor,
+        scale: CGFloat = 2.0
+    ) -> NSImage? {
+        let rgb = color.usingColorSpace(.sRGB) ?? color
+        let colorKey = String(
+            format: "%.2f_%.2f_%.2f_%.2f",
+            rgb.redComponent,
+            rgb.greenComponent,
+            rgb.blueComponent,
+            rgb.alphaComponent
+        )
+        let key = "tinted:\(id)@\(Int((side * 10).rounded()))@\(Int((inset * 100).rounded()))@\(Int(scale.rounded()))@\(colorKey)"
+        if let cached = imageCache[key] {
+            return cached
+        }
+        guard let mark = mark(for: id) else { return nil }
+        let rendered = mark.tintedImage(side: side, inset: inset, color: color, scale: scale)
         imageCache[key] = rendered
         return rendered
     }

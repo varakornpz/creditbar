@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import CreditBarCore
@@ -19,6 +20,21 @@ struct ProviderMarksTests {
             #expect(image != nil, "Expected fitted template image for \(markID)")
             #expect(image?.isTemplate == true)
             #expect(image?.size == NSSize(width: 20, height: 20))
+
+            let tinted = ProviderMarks.tintedImage(
+                for: markID,
+                side: 12.5,
+                inset: 0.04,
+                color: NSColor(calibratedWhite: 1.0, alpha: 0.96),
+                scale: 2.0
+            )
+            #expect(tinted != nil, "Expected Retina tinted bitmap for \(markID)")
+            #expect(tinted?.isTemplate == false)
+            #expect(tinted?.size == NSSize(width: 12.5, height: 12.5))
+            let bitmap = tinted?.representations.first as? NSBitmapImageRep
+            #expect(bitmap != nil)
+            #expect((bitmap?.pixelsWide ?? 0) >= 25)
+            #expect((bitmap?.pixelsHigh ?? 0) >= 25)
         }
     }
 

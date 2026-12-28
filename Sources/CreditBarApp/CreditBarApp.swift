@@ -627,11 +627,11 @@ enum MenuBarItemRenderer {
     private static let dividerSidePadding: CGFloat = 6.5
 
     // M11 Adaptive Scrim Pill metrics
-    private static let pillHeight: CGFloat = 18.5
+    private static let pillHeight: CGFloat = 19.0
     private static let pillCornerRadius: CGFloat = 5.5
     private static let pillPadX: CGFloat = 6.0
-    private static let pillIconSide: CGFloat = 11.0
-    private static let pillBrandLogoSize = NSSize(width: 13.5, height: 11.0)
+    private static let pillIconSide: CGFloat = 12.5
+    private static let pillBrandLogoSize = NSSize(width: 15.0, height: 12.0)
     private static let pillIconGap: CGFloat = 4.5
     private static let pillDualGap: CGFloat = 4.0
     private static let pillInterSpacing: CGFloat = 4.5
@@ -650,6 +650,7 @@ enum MenuBarItemRenderer {
     private static var lastEntries: [MenuBarM2Entry] = []
     private static var lastStyle: MenuBarLayoutStyle = .labeledTwoLine
     private static var lastIsDark: Bool = true
+    private static var lastScale: CGFloat = 2.0
     private static var lastImage: NSImage?
 
     static func render(
@@ -658,16 +659,10 @@ enum MenuBarItemRenderer {
         isDark: Bool = true
     ) -> NSImage? {
         guard !entries.isEmpty else { return nil }
-        if entries == lastEntries, style == lastStyle, isDark == lastIsDark, let cached = lastImage {
+        let backingScale = max(NSScreen.screens.map(\.backingScaleFactor).max() ?? 2.0, 2.0)
+        if entries == lastEntries, style == lastStyle, isDark == lastIsDark, backingScale == lastScale, let cached = lastImage {
             return cached
         }
-
-        let measured = entries.map { measureBlock($0, style: style, isDark: isDark) }
-        let isPillStyle = (style == .pillChips)
-        let separatorUnit: CGFloat = isPillStyle ? pillInterSpacing : (dividerSidePadding * 2 + 1.0)
-        let dividersWidth = CGFloat(max(0, measured.count - 1)) * separatorUnit
-        let contentWidth = measured.reduce(0) { $0 + $1.totalWidth } + dividersWidth
-        let totalWidth = ceil(contentWidth + horizontalInset * 2)
 
         // Adaptive dark/light scrim palette for M11 Pill Chips so busy wallpapers never bleed through.
         let pillFillColor = isDark
@@ -677,10 +672,19 @@ enum MenuBarItemRenderer {
             ? NSColor(calibratedWhite: 1.0, alpha: 0.16)
             : NSColor(calibratedWhite: 0.0, alpha: 0.14)
         let pillIconTint = isDark
-            ? NSColor(calibratedWhite: 1.0, alpha: 0.94)
-            : NSColor(calibratedWhite: 0.0, alpha: 0.88)
+            ? NSColor(calibratedWhite: 1.0, alpha: 0.96)
+            : NSColor(calibratedWhite: 0.0, alpha: 0.90)
 
-        let composite = NSImage(size: NSSize(width: totalWidth, height: barHeight), flipped: true) { _ in
+        let measured = entries.map {
+            measureBlock($0, style: style, isDark: isDark, pillIconTint: pillIconTint, scale: backingScale)
+        }
+        let isPillStyle = (style == .pillChips)
+        let separatorUnit: CGFloat = isPillStyle ? pillInterSpacing : (dividerSidePadding * 2 + 1.0)
+        let dividersWidth = CGFloat(max(0, measured.count - 1)) * separatorUnit
+        let contentWidth = measured.reduce(0) { $0 + $1.totalWidth } + dividersWidth
+        let totalWidth = ceil(contentWidth + horizontalInset * 2)
+
+        let drawContent: () -> Void = {
             var x = horizontalInset
             let dualTopBaseline: CGFloat = 9.7
             let dualBottomBaseline: CGFloat = 18.8
@@ -690,14 +694,11 @@ enum MenuBarItemRenderer {
             let compactBottomBaseline: CGFloat = 18.6
 
             for (index, block) in measured.enumerated() {
-                let blockStartX = x
+                let blockStartX = isPillStyle ? (round(x * backingScale) / backingScale) : x
                 if block.isPill {
-                    let pillRect = NSRect(
-                        x: blockStartX,
-                        y: (barHeight - pillHeight) / 2.0,
-                        width: block.totalWidth,
-                        height: pillHeight
-                    )
+                    let pillY = round(((barHeight - pillHeight) / 2.0) * backingScale) / backingScale
+                    let pillW = round(block.totalWidth * backingScale) / backingScale
+                    let pillRect = NSRect(x: blockStartX, y: pillY, width: pillW, height: pillHeight)
                     let pillPath = NSBezierPath(
                         roundedRect: pillRect,
                         xRadius: pillCornerRadius,
@@ -716,30 +717,30 @@ enum MenuBarItemRenderer {
                     pillBorderColor.setStroke()
                     strokePath.stroke()
 
-                    x += pillPadX
+                    x = blockStartX + pillPadX
                 }
 
-                // Draw provider icon (tinted for full-color M11 scrim chips; monochrome template otherwise)
+                // Draw provider icon (pre-rendered 2x/3x Retina tinted bitmap for M11; template vector otherwise)
                 if let icon = block.icon {
                     let iconSize = block.iconSize
+                    let iconX = isPillStyle ? (round(x * backingScale) / backingScale) : x
+                    let iconY = isPillStyle
+                        ? (round(((barHeight - iconSize.height) / 2.0) * backingScale) / backingScale)
+                        : ((barHeight - iconSize.height) / 2.0)
                     let iconRect = NSRect(
-                        x: x,
-                        y: (barHeight - iconSize.height) / 2.0,
+                        x: iconX,
+                        y: iconY,
                         width: iconSize.width,
                         height: iconSize.height
                     )
-                    if block.isPill {
-                        drawTintedIcon(icon, in: iconRect, color: pillIconTint)
-                    } else {
-                        icon.draw(
-                            in: iconRect,
-                            from: .zero,
-                            operation: .sourceOver,
-                            fraction: 0.96,
-                            respectFlipped: true,
-                            hints: nil
-                        )
-                    }
+                    icon.draw(
+                        in: iconRect,
+                        from: .zero,
+                        operation: .sourceOver,
+                        fraction: block.isPill ? 1.0 : 0.96,
+                        respectFlipped: true,
+                        hints: nil
+                    )
                     x += iconSize.width + (block.isPill ? pillIconGap : iconTextGap)
                 }
 
@@ -792,35 +793,112 @@ enum MenuBarItemRenderer {
                     }
                 }
             }
-            return true
         }
-        composite.isTemplate = !isPillStyle
+
+        let composite: NSImage
+        if isPillStyle {
+            // Render non-template M11 pills directly into an explicit 2x/3x Retina NSBitmapImageRep
+            // so SwiftUI MenuBarExtra never downsamples to 1x or blurs detailed vector marks.
+            let pixelW = max(Int(ceil(totalWidth * backingScale)), 1)
+            let pixelH = max(Int(ceil(barHeight * backingScale)), 1)
+            if let bitmap = NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: pixelW,
+                pixelsHigh: pixelH,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            ),
+            let baseContext = NSGraphicsContext(bitmapImageRep: bitmap) {
+                NSGraphicsContext.saveGraphicsState()
+                let cg = baseContext.cgContext
+                cg.translateBy(x: 0, y: CGFloat(pixelH))
+                cg.scaleBy(x: backingScale, y: -backingScale)
+                cg.setAllowsAntialiasing(true)
+                cg.setShouldAntialias(true)
+                cg.setShouldSmoothFonts(false)
+                let flipped = NSGraphicsContext(cgContext: cg, flipped: true)
+                NSGraphicsContext.current = flipped
+                flipped.shouldAntialias = true
+                flipped.imageInterpolation = .high
+                drawContent()
+                NSGraphicsContext.restoreGraphicsState()
+
+                let pointSize = NSSize(width: totalWidth, height: barHeight)
+                bitmap.size = pointSize
+                let rendered = NSImage(size: pointSize)
+                rendered.addRepresentation(bitmap)
+                rendered.isTemplate = false
+                composite = rendered
+            } else {
+                let fallback = NSImage(size: NSSize(width: totalWidth, height: barHeight), flipped: true) { _ in
+                    drawContent()
+                    return true
+                }
+                fallback.isTemplate = false
+                composite = fallback
+            }
+        } else {
+            let rendered = NSImage(size: NSSize(width: totalWidth, height: barHeight), flipped: true) { _ in
+                drawContent()
+                return true
+            }
+            rendered.isTemplate = true
+            composite = rendered
+        }
 
         lastEntries = entries
         lastStyle = style
         lastIsDark = isDark
+        lastScale = backingScale
         lastImage = composite
         return composite
     }
 
-    /// Draws a monochrome template icon tinted to an exact color inside an isolated transparency layer,
-    /// preserving Retina sharpness, orientation, and anti-aliased edges over the pill scrim.
-    private static func drawTintedIcon(_ icon: NSImage, in rect: NSRect, color: NSColor) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        ctx.saveGState()
-        ctx.beginTransparencyLayer(in: rect, auxiliaryInfo: nil)
-        icon.draw(
-            in: rect,
-            from: .zero,
-            operation: .sourceOver,
-            fraction: 1.0,
-            respectFlipped: true,
-            hints: nil
-        )
+    /// Tints a fallback `NSImage` (such as `MenuBarLogo`) into an explicit Retina `NSBitmapImageRep`.
+    private static func tintedFallbackImage(
+        _ source: NSImage,
+        color: NSColor,
+        size: NSSize,
+        scale: CGFloat
+    ) -> NSImage {
+        let backingScale = max(scale, 2.0)
+        let pixelW = max(Int(ceil(size.width * backingScale)), 1)
+        let pixelH = max(Int(ceil(size.height * backingScale)), 1)
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelW,
+            pixelsHigh: pixelH,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ),
+        let nsContext = NSGraphicsContext(bitmapImageRep: bitmap) else {
+            return source
+        }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = nsContext
+        nsContext.shouldAntialias = true
+        nsContext.imageInterpolation = .high
+        let pixelRect = NSRect(x: 0, y: 0, width: CGFloat(pixelW), height: CGFloat(pixelH))
+        source.draw(in: pixelRect, from: .zero, operation: .sourceOver, fraction: 1.0)
         color.setFill()
-        rect.fill(using: .sourceAtop)
-        ctx.endTransparencyLayer()
-        ctx.restoreGState()
+        pixelRect.fill(using: .sourceAtop)
+        NSGraphicsContext.restoreGraphicsState()
+
+        bitmap.size = size
+        let image = NSImage(size: size)
+        image.addRepresentation(bitmap)
+        image.isTemplate = false
+        return image
     }
 
     private struct MeasuredBlock {
@@ -847,7 +925,13 @@ enum MenuBarItemRenderer {
         let totalWidth: CGFloat
     }
 
-    private static func measureBlock(_ entry: MenuBarM2Entry, style: MenuBarLayoutStyle, isDark: Bool) -> MeasuredBlock {
+    private static func measureBlock(
+        _ entry: MenuBarM2Entry,
+        style: MenuBarLayoutStyle,
+        isDark: Bool,
+        pillIconTint: NSColor,
+        scale: CGFloat
+    ) -> MeasuredBlock {
         let isPill = (style == .pillChips)
         let targetIconSide = isPill ? pillIconSide : iconSide
         let targetBrandSize = isPill ? pillBrandLogoSize : brandLogoSize
@@ -855,10 +939,28 @@ enum MenuBarItemRenderer {
         let icon: NSImage?
         let iconSize: NSSize
         if let markID = entry.markID {
-            icon = ProviderMarks.image(for: markID, side: targetIconSide, inset: 0.04) ?? MenuBarLogo.templateImage
+            if isPill {
+                icon = ProviderMarks.tintedImage(
+                    for: markID,
+                    side: targetIconSide,
+                    inset: 0.04,
+                    color: pillIconTint,
+                    scale: scale
+                ) ?? MenuBarLogo.templateImage.map {
+                    tintedFallbackImage($0, color: pillIconTint, size: NSSize(width: targetIconSide, height: targetIconSide), scale: scale)
+                }
+            } else {
+                icon = ProviderMarks.image(for: markID, side: targetIconSide, inset: 0.04) ?? MenuBarLogo.templateImage
+            }
             iconSize = NSSize(width: targetIconSide, height: targetIconSide)
         } else {
-            icon = MenuBarLogo.templateImage
+            if isPill {
+                icon = MenuBarLogo.templateImage.map {
+                    tintedFallbackImage($0, color: pillIconTint, size: targetBrandSize, scale: scale)
+                }
+            } else {
+                icon = MenuBarLogo.templateImage
+            }
             iconSize = targetBrandSize
         }
 
