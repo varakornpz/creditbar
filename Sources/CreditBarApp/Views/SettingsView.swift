@@ -736,7 +736,7 @@ struct SettingsView: View {
                             }
                         }
 
-                        Text("Pin 1 provider for full 5h · 7d labels, or up to 3 providers side-by-side.")
+                        Text("Pin up to 3 providers for compact 2-line live readouts in the top Menu Bar.")
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                     }
@@ -749,22 +749,21 @@ struct SettingsView: View {
                 SettingsRow {
                     Text("Preview")
                     Spacer(minLength: 12)
-                    HStack(spacing: 5) {
-                        if let icon = MenuBarLogo.templateImage {
+                    Group {
+                        if let rendered = MenuBarItemRenderer.render(entries: menuBarPreviewEntries) {
+                            Image(nsImage: rendered)
+                                .renderingMode(.template)
+                        } else if let icon = MenuBarLogo.templateImage {
                             Image(nsImage: icon)
                                 .renderingMode(.template)
                         } else {
                             Image(systemName: "creditcard")
                                 .font(.system(size: 12, weight: .medium))
                         }
-                        if !menuBarPreviewText.isEmpty {
-                            Text(menuBarPreviewText)
-                                .font(.system(size: 12, weight: .medium))
-                                .monospacedDigit()
-                        }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .frame(minHeight: 28)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(Color.primary.opacity(0.07))
@@ -1078,22 +1077,34 @@ struct SettingsView: View {
         return Set(visible.map(\.id))
     }
 
-    private var menuBarPreviewText: String {
-        let live = store.menuBarTitle
+    private var menuBarPreviewEntries: [MenuBarM2Entry] {
+        let live = store.menuBarM2Entries
         if !live.isEmpty || store.preferences.menuBarDisplayMode == .iconOnly {
             return live
         }
         switch store.preferences.menuBarDisplayMode {
-        case .iconOnly: return ""
+        case .iconOnly:
+            return []
         case .pinnedAccount:
             if store.hasEnabledAccounts {
-                return ""
+                return []
             }
-            return store.preferences.quotaMetricStyle == .used
-                ? "5h 9% · 7d 15%"
-                : "5h 91% · 7d 85%"
-        case .totalUSD: return "$54.97"
-        case .lowestBalance: return "$1.38"
+            let isUsed = store.preferences.quotaMetricStyle == .used
+            return [
+                MenuBarM2Entry(
+                    markID: "chatgpt",
+                    content: .dual(
+                        topTag: "5H",
+                        topValue: isUsed ? "9%" : "91%",
+                        bottomTag: "7D",
+                        bottomValue: isUsed ? "15%" : "85%"
+                    )
+                )
+            ]
+        case .totalUSD:
+            return [MenuBarM2Entry(markID: nil, content: .single(topLabel: "TOTAL", bottomValue: "$54.97"))]
+        case .lowestBalance:
+            return [MenuBarM2Entry(markID: "openuncensored", content: .single(topLabel: "LOW", bottomValue: "$1.38"))]
         }
     }
 

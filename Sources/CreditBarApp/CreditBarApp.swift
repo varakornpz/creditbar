@@ -380,19 +380,18 @@ struct CreditBarApp: App {
                     wireDeepLinkHandler()
                 }
         } label: {
-            HStack(spacing: 4) {
-                if let icon = MenuBarLogo.templateImage {
+            Group {
+                if let rendered = MenuBarItemRenderer.render(entries: store.menuBarM2Entries) {
+                    Image(nsImage: rendered)
+                        .renderingMode(.template)
+                } else if let icon = MenuBarLogo.templateImage {
                     Image(nsImage: icon)
                         .renderingMode(.template)
                 } else {
                     Image(systemName: "creditcard")
                 }
-                if !store.menuBarTitle.isEmpty {
-                    Text(store.menuBarTitle)
-                        .monospacedDigit()
-                }
             }
-            .accessibilityLabel("CreditBar")
+            .accessibilityLabel(store.menuBarAccessibilitySummary)
             .onAppear {
                 wireDeepLinkHandler()
             }
@@ -571,4 +570,200 @@ enum MenuBarLogo {
         image.isTemplate = true
         return image
     }()
+}
+
+/// Single provider block rendered in the macOS top Menu Bar using the M2 Stacked 2-Line Micro layout.
+struct MenuBarM2Entry: Equatable {
+    enum Content: Equatable {
+        /// Two stacked rows with baseline-aligned micro tags and right-aligned tabular values (e.g. `5H 91%` / `7D 85%`).
+        case dual(topTag: String, topValue: String, bottomTag: String, bottomValue: String)
+        /// Stacked micro label above a single bold tabular value (e.g. `API` / `$14.25` or `5H` / `91%`).
+        case single(topLabel: String, bottomValue: String)
+    }
+
+    /// Bundled provider SVG mark ID, or `nil` to render CreditBar's own Menu Bar card emblem.
+    let markID: String?
+    let content: Content
+
+    static func microTag(for window: QuotaWindow) -> String {
+        let raw = window.compactTag.uppercased()
+        switch raw {
+        case "FLASH": return "FL"
+        case "SONNET": return "SON"
+        case "AGENT": return "AGT"
+        case "3P 5H": return "3P"
+        case "3P 7D": return "3P7"
+        default:
+            return raw.count > 4 ? String(raw.prefix(4)) : raw
+        }
+    }
+}
+
+/// Renders one or more `MenuBarM2Entry` items into a Retina-crisp template `NSImage` (22pt tall)
+/// for macOS `MenuBarExtra` and the live `Settings → Display` preview.
+@MainActor
+enum MenuBarItemRenderer {
+    private static let barHeight: CGFloat = 22.0
+    private static let iconSide: CGFloat = 13.5
+    private static let brandLogoSize = NSSize(width: 17.5, height: 14.0)
+    private static let horizontalInset: CGFloat = 1.5
+    private static let iconTextGap: CGFloat = 4.5
+    private static let tagValueGap: CGFloat = 3.5
+    private static let dividerSidePadding: CGFloat = 6.5
+
+    private static let tagFont = NSFont.systemFont(ofSize: 7.5, weight: .semibold)
+    private static let primaryValFont = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold)
+    private static let secondaryValFont = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium)
+    private static let singleValFont = NSFont.monospacedDigitSystemFont(ofSize: 10.0, weight: .semibold)
+
+    private static var lastEntries: [MenuBarM2Entry] = []
+    private static var lastImage: NSImage?
+
+    static func render(entries: [MenuBarM2Entry]) -> NSImage? {
+        guard !entries.isEmpty else { return nil }
+        if entries == lastEntries, let cached = lastImage {
+            return cached
+        }
+
+        let measured = entries.map(measureBlock)
+        let dividersWidth = CGFloat(max(0, measured.count - 1)) * (dividerSidePadding * 2 + 1.0)
+        let contentWidth = measured.reduce(0) { $0 + $1.totalWidth } + dividersWidth
+        let totalWidth = ceil(contentWidth + horizontalInset * 2)
+
+        let composite = NSImage(size: NSSize(width: totalWidth, height: barHeight), flipped: true) { _ in
+            var x = horizontalInset
+            let dualTopBaseline: CGFloat = 9.7
+            let dualBottomBaseline: CGFloat = 18.8
+            let singleTopBaseline: CGFloat = 8.9
+            let singleBottomBaseline: CGFloat = 18.8
+
+            for (index, block) in measured.enumerated() {
+                // Draw monochrome template icon
+                if let icon = block.icon {
+                    let iconSize = block.iconSize
+                    let iconRect = NSRect(
+                        x: x,
+                        y: (barHeight - iconSize.height) / 2.0,
+                        width: iconSize.width,
+                        height: iconSize.height
+                    )
+                    icon.draw(
+                        in: iconRect,
+                        from: .zero,
+                        operation: .sourceOver,
+                        fraction: 0.96,
+                        respectFlipped: true,
+                        hints: nil
+                    )
+                    x += iconSize.width + iconTextGap
+                }
+
+                // Draw stacked 2-line micro text
+                switch block.textLayout {
+                case .dual(let t1, let v1, let t2, let v2, let tagW, let valW):
+                    t1.draw(at: NSPoint(x: x, y: dualTopBaseline - tagFont.ascender))
+                    t2.draw(at: NSPoint(x: x, y: dualBottomBaseline - tagFont.ascender))
+                    let valRightEdge = x + tagW + tagValueGap + valW
+                    v1.draw(at: NSPoint(x: valRightEdge - v1.size().width, y: dualTopBaseline - primaryValFont.ascender))
+                    v2.draw(at: NSPoint(x: valRightEdge - v2.size().width, y: dualBottomBaseline - secondaryValFont.ascender))
+                    x = valRightEdge
+
+                case .single(let top, let bottom, let colW):
+                    top.draw(at: NSPoint(x: x, y: singleTopBaseline - tagFont.ascender))
+                    bottom.draw(at: NSPoint(x: x, y: singleBottomBaseline - singleValFont.ascender))
+                    x += colW
+                }
+
+                if index < measured.count - 1 {
+                    x += dividerSidePadding
+                    NSColor.black.withAlphaComponent(0.24).setFill()
+                    NSRect(x: floor(x), y: 4.5, width: 1.0, height: 13.0).fill()
+                    x += 1.0 + dividerSidePadding
+                }
+            }
+            return true
+        }
+        composite.isTemplate = true
+
+        lastEntries = entries
+        lastImage = composite
+        return composite
+    }
+
+    private struct MeasuredBlock {
+        enum TextLayout {
+            case dual(
+                t1: NSAttributedString,
+                v1: NSAttributedString,
+                t2: NSAttributedString,
+                v2: NSAttributedString,
+                tagW: CGFloat,
+                valW: CGFloat
+            )
+            case single(top: NSAttributedString, bottom: NSAttributedString, colW: CGFloat)
+        }
+
+        let icon: NSImage?
+        let iconSize: NSSize
+        let textLayout: TextLayout
+        let totalWidth: CGFloat
+    }
+
+    private static func measureBlock(_ entry: MenuBarM2Entry) -> MeasuredBlock {
+        let icon: NSImage?
+        let iconSize: NSSize
+        if let markID = entry.markID {
+            icon = ProviderMarks.image(for: markID, side: iconSide, inset: 0.04) ?? MenuBarLogo.templateImage
+            iconSize = NSSize(width: iconSide, height: iconSide)
+        } else {
+            icon = MenuBarLogo.templateImage
+            iconSize = brandLogoSize
+        }
+
+        let tagAttrs: [NSAttributedString.Key: Any] = [
+            .font: tagFont,
+            .foregroundColor: NSColor.black.withAlphaComponent(0.56)
+        ]
+        let primaryValAttrs: [NSAttributedString.Key: Any] = [
+            .font: primaryValFont,
+            .foregroundColor: NSColor.black
+        ]
+        let secondaryValAttrs: [NSAttributedString.Key: Any] = [
+            .font: secondaryValFont,
+            .foregroundColor: NSColor.black.withAlphaComponent(0.80)
+        ]
+        let singleValAttrs: [NSAttributedString.Key: Any] = [
+            .font: singleValFont,
+            .foregroundColor: NSColor.black
+        ]
+
+        let iconPrefix = icon != nil ? (iconSize.width + iconTextGap) : 0
+
+        switch entry.content {
+        case .dual(let topTag, let topValue, let bottomTag, let bottomValue):
+            let t1 = NSAttributedString(string: topTag, attributes: tagAttrs)
+            let t2 = NSAttributedString(string: bottomTag, attributes: tagAttrs)
+            let v1 = NSAttributedString(string: topValue, attributes: primaryValAttrs)
+            let v2 = NSAttributedString(string: bottomValue, attributes: secondaryValAttrs)
+            let tagW = ceil(max(t1.size().width, t2.size().width))
+            let valW = ceil(max(v1.size().width, v2.size().width))
+            return MeasuredBlock(
+                icon: icon,
+                iconSize: iconSize,
+                textLayout: .dual(t1: t1, v1: v1, t2: t2, v2: v2, tagW: tagW, valW: valW),
+                totalWidth: iconPrefix + tagW + tagValueGap + valW
+            )
+
+        case .single(let topLabel, let bottomValue):
+            let top = NSAttributedString(string: topLabel, attributes: tagAttrs)
+            let bottom = NSAttributedString(string: bottomValue, attributes: singleValAttrs)
+            let colW = ceil(max(top.size().width, bottom.size().width))
+            return MeasuredBlock(
+                icon: icon,
+                iconSize: iconSize,
+                textLayout: .single(top: top, bottom: bottom, colW: colW),
+                totalWidth: iconPrefix + colW
+            )
+        }
+    }
 }

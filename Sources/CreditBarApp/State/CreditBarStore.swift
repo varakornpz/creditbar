@@ -272,6 +272,97 @@ final class CreditBarStore {
         return best
     }
 
+    var menuBarAccessibilitySummary: String {
+        let text = menuBarTitle
+        return text.isEmpty ? "CreditBar" : "CreditBar: \(text)"
+    }
+
+    /// Structured M2 Stacked 2-Line Micro entries rendered into the top macOS Menu Bar.
+    var menuBarM2Entries: [MenuBarM2Entry] {
+        switch preferences.menuBarDisplayMode {
+        case .iconOnly:
+            return []
+
+        case .pinnedAccount:
+            let pinnedAccounts = sortedAccounts.filter { $0.isPinnedToMenuBar && $0.isEnabled }
+            return pinnedAccounts.prefix(3).compactMap { makeMenuBarM2Entry(for: $0) }
+
+        case .totalUSD:
+            if let primary = totalsByCurrency.first {
+                let formatted = BalanceFormatter.format(primary.total, currency: primary.currency, compact: true)
+                let label = primary.currency.uppercased() == "USD" ? "TOTAL" : primary.currency.uppercased()
+                return [MenuBarM2Entry(markID: nil, content: .single(topLabel: label, bottomValue: formatted))]
+            }
+            if let tight = tightestSubscription, let entry = makeMenuBarM2Entry(for: tight.account) {
+                return [entry]
+            }
+            return []
+
+        case .lowestBalance:
+            let lowestAccount = apiCreditAccounts
+                .filter(\.isEnabled)
+                .compactMap { account -> (TrackedAccount, BalanceSnapshot)? in
+                    guard let snap = snapshots[account.id], snap.remaining != nil else { return nil }
+                    return (account, snap)
+                }
+                .min { ($0.1.remaining ?? .greatestFiniteMagnitude) < ($1.1.remaining ?? .greatestFiniteMagnitude) }
+            if let (account, snap) = lowestAccount, let rem = snap.remaining {
+                let markID = ProviderMarkCatalog.markID(forPresetID: account.presetID, iconName: account.iconName)
+                let formatted = BalanceFormatter.format(rem, currency: snap.currency, compact: true)
+                return [MenuBarM2Entry(markID: markID, content: .single(topLabel: "LOW", bottomValue: formatted))]
+            }
+            if let tight = tightestSubscription, let entry = makeMenuBarM2Entry(for: tight.account) {
+                return [entry]
+            }
+            return []
+        }
+    }
+
+    private func makeMenuBarM2Entry(for account: TrackedAccount) -> MenuBarM2Entry? {
+        guard let snap = snapshots[account.id] else { return nil }
+        let markID = ProviderMarkCatalog.markID(forPresetID: account.presetID, iconName: account.iconName)
+        let style = preferences.quotaMetricStyle
+
+        if account.isSubscription {
+            let visible = account.visibleQuotaWindows(from: snap.quotaWindows)
+            guard !visible.isEmpty else { return nil }
+            if visible.count >= 2 {
+                let first = visible[0]
+                let second = visible.dropFirst().first(where: {
+                    $0.periodSeconds == 604_800 || $0.label.localizedCaseInsensitiveContains("weekly")
+                }) ?? visible[1]
+                return MenuBarM2Entry(
+                    markID: markID,
+                    content: .dual(
+                        topTag: MenuBarM2Entry.microTag(for: first),
+                        topValue: BalanceFormatter.formatPercent(first.displayedPercent(style: style)),
+                        bottomTag: MenuBarM2Entry.microTag(for: second),
+                        bottomValue: BalanceFormatter.formatPercent(second.displayedPercent(style: style))
+                    )
+                )
+            }
+            let only = visible[0]
+            return MenuBarM2Entry(
+                markID: markID,
+                content: .single(
+                    topLabel: MenuBarM2Entry.microTag(for: only),
+                    bottomValue: BalanceFormatter.formatPercent(only.displayedPercent(style: style))
+                )
+            )
+        }
+
+        guard let rem = snap.remaining else { return nil }
+        let formatted = BalanceFormatter.format(rem, currency: snap.currency, compact: true)
+        let topLabel: String
+        if let frac = snap.remainingFraction(referenceBudget: account.referenceBudget) {
+            topLabel = "\(Int((frac * 100).rounded()))%"
+        } else {
+            let curr = snap.currency.uppercased()
+            topLabel = curr == "USD" ? "API" : curr
+        }
+        return MenuBarM2Entry(markID: markID, content: .single(topLabel: topLabel, bottomValue: formatted))
+    }
+
     var menuBarTitle: String {
         switch preferences.menuBarDisplayMode {
         case .iconOnly:
