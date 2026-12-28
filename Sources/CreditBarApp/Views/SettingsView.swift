@@ -598,6 +598,7 @@ struct SettingsView: View {
 
                     SettingsToggleRow(
                         title: "Pin to Menu Bar",
+                        subtitle: "Show live quota % directly in the top Menu Bar",
                         isOn: Binding(
                             get: { account.isPinnedToMenuBar },
                             set: { store.setPinned(accountID: account.id, isPinned: $0) }
@@ -623,6 +624,7 @@ struct SettingsView: View {
 
                     SettingsToggleRow(
                         title: "Pin to Menu Bar",
+                        subtitle: "Show live balance directly in the top Menu Bar",
                         isOn: Binding(
                             get: { account.isPinnedToMenuBar },
                             set: { store.setPinned(accountID: account.id, isPinned: $0) }
@@ -674,26 +676,72 @@ struct SettingsView: View {
                 if store.preferences.menuBarDisplayMode == .pinnedAccount,
                    !store.sortedAccounts.filter(\.isEnabled).isEmpty {
                     let enabled = store.sortedAccounts.filter(\.isEnabled)
-                    let currentPinnedID = enabled.first(where: \.isPinnedToMenuBar)?.id ?? enabled.first?.id
+                    let pinnedCount = enabled.filter(\.isPinnedToMenuBar).count
                     SettingsRowDivider()
-                    SettingsRow {
-                        Text("Shown in Menu Bar")
-                        Spacer(minLength: 12)
-                        Picker("", selection: Binding<UUID>(
-                            get: { currentPinnedID ?? UUID() },
-                            set: { selectedID in
-                                for item in store.accounts {
-                                    store.setPinned(accountID: item.id, isPinned: item.id == selectedID)
-                                }
-                            }
-                        )) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Pinned to Menu Bar")
+                                .font(.body)
+                            Spacer()
+                            Text(pinnedCount == 0 ? "None pinned" : "\(min(pinnedCount, 3)) of \(enabled.count) shown")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 118, maximum: 170), spacing: 6)],
+                            alignment: .leading,
+                            spacing: 6
+                        ) {
                             ForEach(enabled) { item in
-                                Text(item.displayName).tag(item.id)
+                                let isPinned = item.isPinnedToMenuBar
+                                Button {
+                                    store.setPinned(accountID: item.id, isPinned: !isPinned)
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        ProviderMarkView(
+                                            account: item,
+                                            size: 12,
+                                            inset: 0.04,
+                                            tint: isPinned ? Color.accentColor : CreditBarTheme.iconInk
+                                        )
+                                        .frame(width: 14, height: 14)
+                                        Text(item.displayName)
+                                            .font(.caption.weight(isPinned ? .semibold : .medium))
+                                            .foregroundStyle(isPinned ? .primary : .secondary)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 2)
+                                        Image(systemName: isPinned ? "pin.fill" : "pin")
+                                            .font(.system(size: 9))
+                                            .foregroundStyle(isPinned ? Color.accentColor : Color(nsColor: .tertiaryLabelColor))
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .frame(maxWidth: .infinity)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(isPinned ? Color.accentColor.opacity(0.11) : Color.primary.opacity(0.04))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .strokeBorder(
+                                                isPinned ? Color.accentColor.opacity(0.45) : CreditBarTheme.cardBorder,
+                                                lineWidth: 1
+                                            )
+                                    )
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
-                        .labelsHidden()
-                        .frame(width: 170)
+
+                        Text("Pin 1 provider for full 5h · 7d labels, or up to 3 providers side-by-side.")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
                 }
 
                 SettingsRowDivider()
@@ -1038,6 +1086,9 @@ struct SettingsView: View {
         switch store.preferences.menuBarDisplayMode {
         case .iconOnly: return ""
         case .pinnedAccount:
+            if store.hasEnabledAccounts {
+                return ""
+            }
             return store.preferences.quotaMetricStyle == .used
                 ? "5h 9% · 7d 15%"
                 : "5h 91% · 7d 85%"

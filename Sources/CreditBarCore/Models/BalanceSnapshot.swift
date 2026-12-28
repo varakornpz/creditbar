@@ -150,6 +150,31 @@ public struct BalanceSnapshot: Codable, Identifiable, Hashable, Sendable {
         return "\(firstTag) \(firstPct) · \(secondTag) \(secondPct)"
     }
 
+    /// Ultra-compact value segment used when 2+ providers are pinned side-by-side in the Menu Bar
+    /// (e.g. `91%·85%` for dual-window subscriptions or `$14.25` for API credits).
+    public func compactMultiPinMenuBarValue(
+        visibleWindows: [QuotaWindow]? = nil,
+        metricStyle: QuotaMetricStyle = .remaining
+    ) -> String? {
+        let windows = visibleWindows ?? (quotaWindows ?? [])
+        if !windows.isEmpty {
+            if windows.count >= 2 {
+                let first = windows[0]
+                let second = windows.dropFirst().first(where: {
+                    $0.periodSeconds == 604_800 || $0.label.localizedCaseInsensitiveContains("weekly")
+                }) ?? windows[1]
+                let firstPct = BalanceFormatter.formatPercent(first.displayedPercent(style: metricStyle))
+                let secondPct = BalanceFormatter.formatPercent(second.displayedPercent(style: metricStyle))
+                return "\(firstPct)·\(secondPct)"
+            }
+            return BalanceFormatter.formatPercent(windows[0].displayedPercent(style: metricStyle))
+        }
+        if let rem = remaining {
+            return BalanceFormatter.format(rem, currency: currency, compact: true)
+        }
+        return nil
+    }
+
     public var isHealthy: Bool {
         status == .ok
     }
@@ -199,7 +224,7 @@ public enum MenuBarDisplayMode: String, Codable, CaseIterable, Sendable, Identif
         switch self {
         case .iconOnly: return "Icon only"
         case .totalUSD: return "Total USD balance"
-        case .pinnedAccount: return "Pinned provider"
+        case .pinnedAccount: return "Pinned providers"
         case .lowestBalance: return "Lowest API balance"
         }
     }
@@ -294,7 +319,7 @@ public struct AppPreferences: Codable, Hashable, Sendable {
 
     public init(
         refreshIntervalMinutes: Int = 15,
-        menuBarDisplayMode: MenuBarDisplayMode = .iconOnly,
+        menuBarDisplayMode: MenuBarDisplayMode = .pinnedAccount,
         notifyOnLowBalance: Bool = true,
         showDockIcon: Bool = false,
         quotaMetricStyle: QuotaMetricStyle = .remaining,
@@ -334,7 +359,7 @@ public struct AppPreferences: Codable, Hashable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         refreshIntervalMinutes = try c.decodeIfPresent(Int.self, forKey: .refreshIntervalMinutes) ?? 15
-        menuBarDisplayMode = try c.decodeIfPresent(MenuBarDisplayMode.self, forKey: .menuBarDisplayMode) ?? .iconOnly
+        menuBarDisplayMode = try c.decodeIfPresent(MenuBarDisplayMode.self, forKey: .menuBarDisplayMode) ?? .pinnedAccount
         notifyOnLowBalance = try c.decodeIfPresent(Bool.self, forKey: .notifyOnLowBalance) ?? true
         showDockIcon = try c.decodeIfPresent(Bool.self, forKey: .showDockIcon) ?? false
         quotaMetricStyle = try c.decodeIfPresent(QuotaMetricStyle.self, forKey: .quotaMetricStyle) ?? .remaining

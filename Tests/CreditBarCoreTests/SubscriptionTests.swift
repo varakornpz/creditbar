@@ -734,4 +734,20 @@ struct SubscriptionTests {
         #expect(prefs.popoverDensity == .comfortable)
         #expect(prefs.gaugeColorStyle == .monochrome)
     }
+
+    @Test("Formats single and multi-pin Menu Bar quota/balance readouts and defaults to pinnedAccount")
+    func menuBarMultiPinReadoutFormatting() {
+        #expect(AppPreferences().menuBarDisplayMode == .pinnedAccount)
+
+        let session = QuotaWindow(id: "session", label: "Session", usedPercent: 9, periodSeconds: 18_000)
+        let weekly = QuotaWindow(id: "weekly", label: "Weekly", usedPercent: 15, periodSeconds: 604_800)
+        let subSnap = BalanceSnapshot(accountID: UUID(), status: .ok, planName: "Plus", quotaWindows: [session, weekly])
+        let apiSnap = BalanceSnapshot(accountID: UUID(), remaining: 14.25, currency: "USD", status: .ok)
+
+        #expect(subSnap.compactMenuBarQuotaSummary(metricStyle: .remaining) == "5h 91% · 7d 85%")
+        #expect(subSnap.compactMultiPinMenuBarValue(metricStyle: .remaining) == "91%·85%")
+        #expect(subSnap.compactMultiPinMenuBarValue(metricStyle: .used) == "9%·15%")
+        #expect(subSnap.compactMultiPinMenuBarValue(visibleWindows: [session], metricStyle: .remaining) == "91%")
+        #expect(apiSnap.compactMultiPinMenuBarValue(metricStyle: .remaining) == "$14.25")
+    }
 }

@@ -288,11 +288,14 @@ final class CreditBarStore {
             }
             return ""
         case .pinnedAccount:
-            if let pinned = sortedAccounts.first(where: { $0.isPinnedToMenuBar && $0.isEnabled }),
-               let snap = snapshots[pinned.id] {
-                if pinned.isSubscription,
+            let pinnedAccounts = sortedAccounts.filter { $0.isPinnedToMenuBar && $0.isEnabled }
+            guard !pinnedAccounts.isEmpty else {
+                return ""
+            }
+            if pinnedAccounts.count == 1, let only = pinnedAccounts.first, let snap = snapshots[only.id] {
+                if only.isSubscription,
                    let summary = snap.compactMenuBarQuotaSummary(
-                       visibleWindows: pinned.visibleQuotaWindows(from: snap.quotaWindows),
+                       visibleWindows: only.visibleQuotaWindows(from: snap.quotaWindows),
                        metricStyle: preferences.quotaMetricStyle
                    ) {
                     return summary
@@ -300,19 +303,28 @@ final class CreditBarStore {
                 if let rem = snap.remaining {
                     return BalanceFormatter.format(rem, currency: snap.currency, compact: true)
                 }
+                return ""
             }
-            if let primary = totalsByCurrency.first {
-                return BalanceFormatter.format(primary.total, currency: primary.currency, compact: true)
+            let segments: [String] = pinnedAccounts.prefix(3).compactMap { account in
+                guard let snap = snapshots[account.id] else { return nil }
+                let shortName: String
+                if account.isSubscription,
+                   let provider = account.subscriptionProvider,
+                   account.displayName == provider.displayName {
+                    shortName = provider.compactName
+                } else {
+                    shortName = account.displayName
+                }
+                let visible = account.isSubscription ? account.visibleQuotaWindows(from: snap.quotaWindows) : nil
+                guard let value = snap.compactMultiPinMenuBarValue(
+                    visibleWindows: visible,
+                    metricStyle: preferences.quotaMetricStyle
+                ) else {
+                    return nil
+                }
+                return "\(shortName) \(value)"
             }
-            if let firstSub = subscriptionAccounts.first(where: \.isEnabled),
-               let snap = snapshots[firstSub.id],
-               let summary = snap.compactMenuBarQuotaSummary(
-                   visibleWindows: firstSub.visibleQuotaWindows(from: snap.quotaWindows),
-                   metricStyle: preferences.quotaMetricStyle
-               ) {
-                return summary
-            }
-            return ""
+            return segments.joined(separator: "  ·  ")
         case .lowestBalance:
             let lowest = apiCreditAccounts
                 .filter(\.isEnabled)
@@ -592,12 +604,19 @@ final class CreditBarStore {
             keychainLockedAccountIDs.remove(account.id)
         }
 
+        let previouslyPinned = accounts.first(where: { $0.id == account.id })?.isPinnedToMenuBar ?? false
         if let index = accounts.firstIndex(where: { $0.id == account.id }) {
             accounts[index] = account
         } else {
             var newAccount = account
             newAccount.sortOrder = (accounts.map(\.sortOrder).max() ?? -1) + 1
             accounts.append(newAccount)
+        }
+
+        // If the user explicitly pinned a provider while Menu Bar was Icon Only, switch to Pinned mode
+        // so the percentage/balance immediately appears in the top Menu Bar.
+        if account.isPinnedToMenuBar && !previouslyPinned && preferences.menuBarDisplayMode == .iconOnly {
+            preferences.menuBarDisplayMode = .pinnedAccount
         }
 
         selectedAccountID = account.id
@@ -627,6 +646,9 @@ final class CreditBarStore {
     func togglePin(for id: UUID) {
         guard let index = accounts.firstIndex(where: { $0.id == id }) else { return }
         accounts[index].isPinnedToMenuBar.toggle()
+        if accounts[index].isPinnedToMenuBar && preferences.menuBarDisplayMode == .iconOnly {
+            preferences.menuBarDisplayMode = .pinnedAccount
+        }
         persistState()
     }
 
@@ -673,6 +695,9 @@ final class CreditBarStore {
     func setPinned(accountID: UUID, isPinned: Bool) {
         guard let index = accounts.firstIndex(where: { $0.id == accountID }) else { return }
         accounts[index].isPinnedToMenuBar = isPinned
+        if isPinned && preferences.menuBarDisplayMode == .iconOnly {
+            preferences.menuBarDisplayMode = .pinnedAccount
+        }
         persistState()
     }
 

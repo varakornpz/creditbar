@@ -827,6 +827,7 @@ struct AccountEditorSheet: View {
                         Spacer()
                         Toggle("Pin to Menu Bar", isOn: $isPinnedToMenuBar)
                             .toggleStyle(.checkbox)
+                            .help("Show this provider's live quota % or balance directly in the top Menu Bar")
                     }
                 }
             }
@@ -1177,6 +1178,7 @@ struct AccountEditorSheet: View {
                         Spacer()
                         Toggle("Pin to Menu Bar", isOn: $isPinnedToMenuBar)
                             .toggleStyle(.checkbox)
+                            .help("Show this provider's live quota % or balance directly in the top Menu Bar")
                     }
                 }
 
