@@ -25,10 +25,6 @@ CreditBar keeps your **15 AI subscriptions** (ChatGPT, Claude, Antigravity, Curs
    ```
 4. **Desktop Widgets:** Right-click your macOS desktop, choose **Edit Widgets...**, and search for **CreditBar** (Small, Medium, or Large).
 
-### Automatic Updates
-
-CreditBar checks GitHub Releases once a day for new versions and verifies downloaded `.dmg` files with SHA-256 before opening. You can check manually anytime from **CreditBar -> Check for Updates...** or turn off automatic checks in **Settings -> General**.
-
 ### Build from Source (Xcode 16+ / Swift 6)
 
 ```bash
@@ -50,7 +46,7 @@ Select the **CreditBar** scheme and press **Cmd + R**. It uses ad-hoc signing, s
 - **Quiet in the Dock:** Stays in the Menu Bar when all windows are closed, and appears in the Dock and `Cmd+Tab` only while Dashboard, Settings, or Add Provider is open (with an option in Settings to keep the Dock icon visible).
 - **Interactive Desktop Widgets (`WidgetKit`):** Small, Medium, and Large widgets with monochrome brand marks, reset countdowns, burn rate, and one-click deep links straight to the provider in CreditBar.
 - **Prepaid Wallets, Admin Cost Trackers & Live JSON Inspector:** Prepaid wallets display remaining balance, daily burn rate, and estimated days left, with an optional Reference Budget if you want a progress bar. Official OpenAI and Claude Admin presets track month-to-date USD spend, or remaining monthly budget when a Reference Budget is set. For any custom REST API, click **Test Connection** and pick fields directly in the Live JSON Inspector.
-- **Built-In Updates:** Checks GitHub Releases automatically for new versions and verifies each `.dmg` with SHA-256 before opening.
+- **Automatic Updates:** Get notified inside the app when a new version is available and download it in one click, or check manually anytime from **CreditBar -> Check for Updates...** (configurable in **Settings -> General**).
 
 ---
 
