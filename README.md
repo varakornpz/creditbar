@@ -9,6 +9,55 @@
 
 CreditBar keeps your **15 AI subscriptions** (ChatGPT, Claude, Antigravity, Cursor, GitHub Copilot, Gemini CLI, Grok, OpenCode Go, Amp, Devin, Kiro, Z.AI, MiniMax, Kimi Code, Ollama Cloud) and your **API credits and monthly spend** (OpenAI Admin, Claude Admin, OpenUncensored, OpenRouter, DeepSeek, SiliconFlow, Moonshot, NanoGPT, OneAPI / NewAPI, or any custom JSON REST endpoint) in one native SwiftUI app.
 
+[Getting Started](#getting-started) · [Features](#features) · [Supported Providers](#supported-providers) · [Security](#security--privacy) · [Project Structure](#project-structure) · [Contributing](#contributing)
+
+---
+
+## Getting Started
+
+### Option 1: Download Pre-Built `.dmg` (No Xcode Needed)
+
+1. Download the latest `CreditBar-*-universal.dmg` (Apple Silicon and Intel Macs, macOS 14.0+) from [GitHub Releases](https://github.com/varakornpz/creditbar/releases).
+2. Open the `.dmg` and drag **CreditBar.app** into **Applications**.
+3. **Gatekeeper note (unsigned builds):** Until notarized with an Apple Developer ID certificate, macOS may block the first launch. Allow it via **System Settings -> Privacy & Security -> Open Anyway**, or run:
+   ```bash
+   xattr -cr /Applications/CreditBar.app
+   ```
+4. To add Desktop Widgets, right-click your macOS desktop, choose **Edit Widgets...**, and search for **CreditBar** (Small, Medium, or Large).
+
+### Option 2: Build & Run Locally (Xcode 16+ / Swift 6)
+
+```bash
+git clone https://github.com/varakornpz/creditbar.git
+cd creditbar
+open CreditBar.xcodeproj
+```
+
+Select the **CreditBar** scheme and press **Cmd + R** (uses ad-hoc signing; no paid Apple Developer account required).
+
+### CLI Testing, Build & DMG Packaging
+
+```bash
+# Run all 56 Swift Testing unit tests across 7 suites
+swift test
+
+# Build a styled Universal (arm64 + x86_64) Release .dmg, SHA-256, and latest.json into dist/
+./scripts/package_dmg.sh 0.1.0
+
+# Build a local DMG with Demo Mode enabled (-D CREDITBAR_DEMO)
+ENABLE_DEMO=1 ./scripts/package_dmg.sh 0.1.0
+
+# Cut an automated GitHub Release (Universal .dmg, SHA-256, latest.json) via GitHub Actions
+git tag v0.1.0 && git push origin v0.1.0
+
+# Regenerate CreditBar.xcodeproj after adding or removing Swift or SVG files
+python3 scripts/generate_xcodeproj.py
+```
+
+### Software Updates
+
+CreditBar checks for updates silently every 24 hours (configurable in **Settings -> General -> Software Update**, or manually via **CreditBar -> Check for Updates...** or `creditbar://updates`). By default it reads `latest.json` from GitHub Releases and verifies the `.dmg` SHA-256 digest before opening. Self-hosted mirrors can override `CreditBarUpdateFeedURL` in `Sources/CreditBarApp/Resources/Info.plist`.
+
 ---
 
 ## Features
@@ -75,53 +124,6 @@ You can also **Import / Export Preset JSON files** from the Dashboard to share c
 - **Production-Safe Demo Isolation:** Offline Demo Mode is gated behind a compile-time flag (`#if CREDITBAR_DEMO`) and completely excluded from Production release builds.
 
 See [SECURITY.md](SECURITY.md) for full details.
-
----
-
-## Getting Started
-
-### Option 1: Download Pre-Built `.dmg` (No Xcode Needed)
-
-1. Download the latest `CreditBar-*-universal.dmg` (Apple Silicon and Intel Macs, macOS 14.0+) from [GitHub Releases](https://github.com/varakornpz/creditbar/releases).
-2. Open the `.dmg` and drag **CreditBar.app** into **Applications**.
-3. **Gatekeeper note (unsigned builds):** Until notarized with an Apple Developer ID certificate, macOS may block the first launch. Allow it via **System Settings -> Privacy & Security -> Open Anyway**, or run:
-   ```bash
-   xattr -cr /Applications/CreditBar.app
-   ```
-4. To add Desktop Widgets, right-click your macOS desktop, choose **Edit Widgets...**, and search for **CreditBar** (Small, Medium, or Large).
-
-### Option 2: Build & Run Locally (Xcode 16+ / Swift 6)
-
-```bash
-git clone https://github.com/varakornpz/creditbar.git
-cd creditbar
-open CreditBar.xcodeproj
-```
-
-Select the **CreditBar** scheme and press **Cmd + R** (uses ad-hoc signing; no paid Apple Developer account required).
-
-### CLI Testing, Build & DMG Packaging
-
-```bash
-# Run all 56 Swift Testing unit tests across 7 suites
-swift test
-
-# Build a styled Universal (arm64 + x86_64) Release .dmg, SHA-256, and latest.json into dist/
-./scripts/package_dmg.sh 0.1.0
-
-# Build a local DMG with Demo Mode enabled (-D CREDITBAR_DEMO)
-ENABLE_DEMO=1 ./scripts/package_dmg.sh 0.1.0
-
-# Cut an automated GitHub Release (Universal .dmg, SHA-256, latest.json) via GitHub Actions
-git tag v0.1.0 && git push origin v0.1.0
-
-# Regenerate CreditBar.xcodeproj after adding or removing Swift or SVG files
-python3 scripts/generate_xcodeproj.py
-```
-
-### Software Updates
-
-CreditBar checks for updates silently every 24 hours (configurable in **Settings -> General -> Software Update**, or manually via **CreditBar -> Check for Updates...** or `creditbar://updates`). By default it reads `latest.json` from GitHub Releases and verifies the `.dmg` SHA-256 digest before opening. Self-hosted mirrors can override `CreditBarUpdateFeedURL` in `Sources/CreditBarApp/Resources/Info.plist`.
 
 ---
 
