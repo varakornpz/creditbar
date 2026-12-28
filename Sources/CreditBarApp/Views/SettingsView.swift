@@ -688,7 +688,7 @@ struct SettingsView: View {
                         }
                         .labelsHidden()
                         .pickerStyle(.segmented)
-                        .frame(width: 230)
+                        .frame(width: 260)
                     }
                 }
 
@@ -755,7 +755,7 @@ struct SettingsView: View {
                             }
                         }
 
-                        Text("Pinned providers appear side-by-side in the top Menu Bar. Compact 2-Line fits more on smaller or notched screens.")
+                        Text("Pinned providers appear side-by-side in the top Menu Bar. Compact and Pill Chips fit more on smaller or notched screens.")
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                     }

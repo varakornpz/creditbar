@@ -745,6 +745,12 @@ struct SubscriptionTests {
         let decoded = try JSONDecoder().decode(AppPreferences.self, from: encoded)
         #expect(decoded.menuBarLayoutStyle == .compactTwoLine)
 
+        let pillPrefs = AppPreferences(menuBarLayoutStyle: .pillChips)
+        let encodedPill = try JSONEncoder().encode(pillPrefs)
+        let decodedPill = try JSONDecoder().decode(AppPreferences.self, from: encodedPill)
+        #expect(decodedPill.menuBarLayoutStyle == .pillChips)
+        #expect(MenuBarLayoutStyle.allCases == [.labeledTwoLine, .compactTwoLine, .pillChips])
+
         let session = QuotaWindow(id: "session", label: "Session", usedPercent: 9, periodSeconds: 18_000)
         let weekly = QuotaWindow(id: "weekly", label: "Weekly", usedPercent: 15, periodSeconds: 604_800)
         let subSnap = BalanceSnapshot(accountID: UUID(), status: .ok, planName: "Plus", quotaWindows: [session, weekly])

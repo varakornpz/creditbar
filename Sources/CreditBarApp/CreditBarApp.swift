@@ -614,6 +614,16 @@ enum MenuBarItemRenderer {
     private static let tagValueGap: CGFloat = 3.5
     private static let dividerSidePadding: CGFloat = 6.5
 
+    // M11 Soft Pill Chips metrics
+    private static let pillHeight: CGFloat = 18.0
+    private static let pillCornerRadius: CGFloat = 5.0
+    private static let pillPadX: CGFloat = 5.5
+    private static let pillIconSide: CGFloat = 10.5
+    private static let pillBrandLogoSize = NSSize(width: 13.0, height: 10.5)
+    private static let pillIconGap: CGFloat = 4.0
+    private static let pillDualGap: CGFloat = 3.5
+    private static let pillInterSpacing: CGFloat = 4.5
+
     private static let tagFont = NSFont.systemFont(ofSize: 7.5, weight: .semibold)
     private static let primaryValFont = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold)
     private static let secondaryValFont = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium)
@@ -621,6 +631,9 @@ enum MenuBarItemRenderer {
     private static let compactTopFont = NSFont.monospacedDigitSystemFont(ofSize: 10.0, weight: .semibold)
     private static let compactBottomFont = NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .medium)
     private static let compactInlineFont = NSFont.monospacedDigitSystemFont(ofSize: 12.0, weight: .medium)
+    private static let pillPrimaryFont = NSFont.monospacedDigitSystemFont(ofSize: 11.0, weight: .semibold)
+    private static let pillSecondaryFont = NSFont.monospacedDigitSystemFont(ofSize: 10.0, weight: .medium)
+    private static let pillSingleFont = NSFont.monospacedDigitSystemFont(ofSize: 11.0, weight: .medium)
 
     private static var lastEntries: [MenuBarM2Entry] = []
     private static var lastStyle: MenuBarLayoutStyle = .labeledTwoLine
@@ -636,7 +649,9 @@ enum MenuBarItemRenderer {
         }
 
         let measured = entries.map { measureBlock($0, style: style) }
-        let dividersWidth = CGFloat(max(0, measured.count - 1)) * (dividerSidePadding * 2 + 1.0)
+        let isPillStyle = (style == .pillChips)
+        let separatorUnit: CGFloat = isPillStyle ? pillInterSpacing : (dividerSidePadding * 2 + 1.0)
+        let dividersWidth = CGFloat(max(0, measured.count - 1)) * separatorUnit
         let contentWidth = measured.reduce(0) { $0 + $1.totalWidth } + dividersWidth
         let totalWidth = ceil(contentWidth + horizontalInset * 2)
 
@@ -650,6 +665,19 @@ enum MenuBarItemRenderer {
             let compactBottomBaseline: CGFloat = 18.6
 
             for (index, block) in measured.enumerated() {
+                let blockStartX = x
+                if block.isPill {
+                    let pillRect = NSRect(
+                        x: blockStartX,
+                        y: (barHeight - pillHeight) / 2.0,
+                        width: block.totalWidth,
+                        height: pillHeight
+                    )
+                    NSColor.black.withAlphaComponent(0.11).setFill()
+                    NSBezierPath(roundedRect: pillRect, xRadius: pillCornerRadius, yRadius: pillCornerRadius).fill()
+                    x += pillPadX
+                }
+
                 // Draw monochrome template icon
                 if let icon = block.icon {
                     let iconSize = block.iconSize
@@ -663,11 +691,11 @@ enum MenuBarItemRenderer {
                         in: iconRect,
                         from: .zero,
                         operation: .sourceOver,
-                        fraction: 0.96,
+                        fraction: block.isPill ? 0.92 : 0.96,
                         respectFlipped: true,
                         hints: nil
                     )
-                    x += iconSize.width + iconTextGap
+                    x += iconSize.width + (block.isPill ? pillIconGap : iconTextGap)
                 }
 
                 // Draw text block according to chosen Menu Bar layout style
@@ -695,13 +723,28 @@ enum MenuBarItemRenderer {
                     let centeredBaseline = (barHeight + compactInlineFont.capHeight) / 2.0
                     value.draw(at: NSPoint(x: x, y: centeredBaseline - compactInlineFont.ascender))
                     x += colW
+
+                case .pillDual(let primary, let secondary, let primaryW, _):
+                    let baseline = (barHeight + pillPrimaryFont.capHeight) / 2.0
+                    primary.draw(at: NSPoint(x: x, y: baseline - pillPrimaryFont.ascender))
+                    secondary.draw(at: NSPoint(x: x + primaryW + pillDualGap, y: baseline - pillSecondaryFont.ascender))
+                    x = blockStartX + block.totalWidth
+
+                case .pillSingle(let value, _):
+                    let baseline = (barHeight + pillSingleFont.capHeight) / 2.0
+                    value.draw(at: NSPoint(x: x, y: baseline - pillSingleFont.ascender))
+                    x = blockStartX + block.totalWidth
                 }
 
                 if index < measured.count - 1 {
-                    x += dividerSidePadding
-                    NSColor.black.withAlphaComponent(0.24).setFill()
-                    NSRect(x: floor(x), y: 4.5, width: 1.0, height: 13.0).fill()
-                    x += 1.0 + dividerSidePadding
+                    if isPillStyle {
+                        x += pillInterSpacing
+                    } else {
+                        x += dividerSidePadding
+                        NSColor.black.withAlphaComponent(0.24).setFill()
+                        NSRect(x: floor(x), y: 4.5, width: 1.0, height: 13.0).fill()
+                        x += 1.0 + dividerSidePadding
+                    }
                 }
             }
             return true
@@ -727,23 +770,30 @@ enum MenuBarItemRenderer {
             case single(top: NSAttributedString, bottom: NSAttributedString, colW: CGFloat)
             case compactDual(top: NSAttributedString, bottom: NSAttributedString, colW: CGFloat)
             case compactInline(value: NSAttributedString, colW: CGFloat)
+            case pillDual(primary: NSAttributedString, secondary: NSAttributedString, primaryW: CGFloat, secondaryW: CGFloat)
+            case pillSingle(value: NSAttributedString, valueW: CGFloat)
         }
 
         let icon: NSImage?
         let iconSize: NSSize
+        let isPill: Bool
         let textLayout: TextLayout
         let totalWidth: CGFloat
     }
 
     private static func measureBlock(_ entry: MenuBarM2Entry, style: MenuBarLayoutStyle) -> MeasuredBlock {
+        let isPill = (style == .pillChips)
+        let targetIconSide = isPill ? pillIconSide : iconSide
+        let targetBrandSize = isPill ? pillBrandLogoSize : brandLogoSize
+
         let icon: NSImage?
         let iconSize: NSSize
         if let markID = entry.markID {
-            icon = ProviderMarks.image(for: markID, side: iconSide, inset: 0.04) ?? MenuBarLogo.templateImage
-            iconSize = NSSize(width: iconSide, height: iconSide)
+            icon = ProviderMarks.image(for: markID, side: targetIconSide, inset: 0.04) ?? MenuBarLogo.templateImage
+            iconSize = NSSize(width: targetIconSide, height: targetIconSide)
         } else {
             icon = MenuBarLogo.templateImage
-            iconSize = brandLogoSize
+            iconSize = targetBrandSize
         }
 
         let tagAttrs: [NSAttributedString.Key: Any] = [
@@ -774,8 +824,20 @@ enum MenuBarItemRenderer {
             .font: compactInlineFont,
             .foregroundColor: NSColor.black
         ]
+        let pillPrimaryAttrs: [NSAttributedString.Key: Any] = [
+            .font: pillPrimaryFont,
+            .foregroundColor: NSColor.black
+        ]
+        let pillSecondaryAttrs: [NSAttributedString.Key: Any] = [
+            .font: pillSecondaryFont,
+            .foregroundColor: NSColor.black.withAlphaComponent(0.48)
+        ]
+        let pillSingleAttrs: [NSAttributedString.Key: Any] = [
+            .font: pillSingleFont,
+            .foregroundColor: NSColor.black
+        ]
 
-        let iconPrefix = icon != nil ? (iconSize.width + iconTextGap) : 0
+        let iconPrefix = icon != nil ? (iconSize.width + (isPill ? pillIconGap : iconTextGap)) : 0
 
         switch (style, entry.content) {
         case (.labeledTwoLine, .dual(let topTag, let topValue, let bottomTag, let bottomValue)):
@@ -788,6 +850,7 @@ enum MenuBarItemRenderer {
             return MeasuredBlock(
                 icon: icon,
                 iconSize: iconSize,
+                isPill: false,
                 textLayout: .dual(t1: t1, v1: v1, t2: t2, v2: v2, tagW: tagW, valW: valW),
                 totalWidth: iconPrefix + tagW + tagValueGap + valW
             )
@@ -799,6 +862,7 @@ enum MenuBarItemRenderer {
             return MeasuredBlock(
                 icon: icon,
                 iconSize: iconSize,
+                isPill: false,
                 textLayout: .single(top: top, bottom: bottom, colW: colW),
                 totalWidth: iconPrefix + colW
             )
@@ -810,6 +874,7 @@ enum MenuBarItemRenderer {
             return MeasuredBlock(
                 icon: icon,
                 iconSize: iconSize,
+                isPill: false,
                 textLayout: .compactDual(top: top, bottom: bottom, colW: colW),
                 totalWidth: iconPrefix + colW
             )
@@ -820,8 +885,35 @@ enum MenuBarItemRenderer {
             return MeasuredBlock(
                 icon: icon,
                 iconSize: iconSize,
+                isPill: false,
                 textLayout: .compactInline(value: value, colW: colW),
                 totalWidth: iconPrefix + colW
+            )
+
+        case (.pillChips, .dual(_, let topValue, _, let bottomValue)):
+            let primary = NSAttributedString(string: topValue, attributes: pillPrimaryAttrs)
+            let secondary = NSAttributedString(string: bottomValue, attributes: pillSecondaryAttrs)
+            let primaryW = ceil(primary.size().width)
+            let secondaryW = ceil(secondary.size().width)
+            let contentW = iconPrefix + primaryW + pillDualGap + secondaryW
+            return MeasuredBlock(
+                icon: icon,
+                iconSize: iconSize,
+                isPill: true,
+                textLayout: .pillDual(primary: primary, secondary: secondary, primaryW: primaryW, secondaryW: secondaryW),
+                totalWidth: pillPadX + contentW + pillPadX
+            )
+
+        case (.pillChips, .single(_, let bottomValue)):
+            let value = NSAttributedString(string: bottomValue, attributes: pillSingleAttrs)
+            let valueW = ceil(value.size().width)
+            let contentW = iconPrefix + valueW
+            return MeasuredBlock(
+                icon: icon,
+                iconSize: iconSize,
+                isPill: true,
+                textLayout: .pillSingle(value: value, valueW: valueW),
+                totalWidth: pillPadX + contentW + pillPadX
             )
         }
     }

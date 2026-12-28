@@ -918,6 +918,16 @@ struct AccountEditorSheet: View {
         return value
     }
 
+    private var selectableCurrencies: [String]? {
+        guard selectedPresetID == "deepseek" else { return nil }
+        var list = ["USD", "CNY"]
+        let current = defaultCurrency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if !current.isEmpty && !list.contains(current) {
+            list.append(current)
+        }
+        return list
+    }
+
     private var presetPickerSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 6) {
@@ -1193,9 +1203,22 @@ struct AccountEditorSheet: View {
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 78)
                             .monospacedDigit()
-                        Text(defaultCurrency)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        if let currencies = selectableCurrencies {
+                            Picker("", selection: $defaultCurrency) {
+                                ForEach(currencies, id: \.self) { code in
+                                    Text(code).tag(code)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .controlSize(.small)
+                            .frame(width: 92)
+                            .help("Currency for Low alert & Ref. budget (auto-detected on live sync)")
+                        } else {
+                            Text(defaultCurrency)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                         Spacer()
                         Toggle("Pin to Menu Bar", isOn: $isPinnedToMenuBar)
                             .toggleStyle(.checkbox)
@@ -1710,7 +1733,13 @@ struct AccountEditorSheet: View {
                 totalPathsText = account.totalPaths.joined(separator: ", ")
                 usedPathsText = account.usedPaths.joined(separator: ", ")
                 currencyPathsText = account.currencyPaths.joined(separator: ", ")
-                defaultCurrency = account.defaultCurrency
+                let syncedCurrency = store.snapshots[account.id]?.currency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                if !account.currencyPaths.isEmpty, let syncedCurrency, !syncedCurrency.isEmpty {
+                    defaultCurrency = syncedCurrency
+                } else {
+                    let normalized = account.defaultCurrency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                    defaultCurrency = normalized.isEmpty ? "USD" : normalized
+                }
                 lowBalanceThresholdText = account.lowBalanceThreshold.map { String(format: "%.2f", $0) } ?? ""
                 referenceBudgetText = account.referenceBudget.map { String(format: "%.2f", $0) } ?? ""
                 showAdvancedConfig = true
@@ -2009,6 +2038,13 @@ struct AccountEditorSheet: View {
         Task {
             let result = await store.testConnection(account: draft, apiKey: key)
             testResult = result
+            if accountKind == .apiCredit,
+               !result.snapshot.isError {
+                let detected = result.snapshot.currency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                if !detected.isEmpty && detected != defaultCurrency.uppercased() {
+                    defaultCurrency = detected
+                }
+            }
             isTesting = false
         }
     }

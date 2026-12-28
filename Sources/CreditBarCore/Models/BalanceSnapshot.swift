@@ -233,13 +233,15 @@ public enum MenuBarDisplayMode: String, Codable, CaseIterable, Sendable, Identif
 public enum MenuBarLayoutStyle: String, Codable, CaseIterable, Sendable, Identifiable {
     case labeledTwoLine = "labeledTwoLine"
     case compactTwoLine = "compactTwoLine"
+    case pillChips = "pillChips"
 
     public var id: String { rawValue }
 
     public var label: String {
         switch self {
-        case .labeledTwoLine: return "Labeled 2-Line"
-        case .compactTwoLine: return "Compact 2-Line"
+        case .labeledTwoLine: return "Labeled"
+        case .compactTwoLine: return "Compact"
+        case .pillChips: return "Pill Chips"
         }
     }
 }
