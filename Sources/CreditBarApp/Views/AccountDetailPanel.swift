@@ -146,11 +146,11 @@ struct AccountDetailPanel: View {
             Button {
                 Task { await store.refreshAccount(id: account.id) }
             } label: {
-                if store.refreshingAccountIDs.contains(account.id) {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: "arrow.clockwise")
-                }
+                RefreshActionIcon(
+                    isRefreshing: store.refreshingAccountIDs.contains(account.id),
+                    font: .system(size: 11.5, weight: .medium),
+                    frameSize: 14
+                )
             }
             .buttonStyle(.bordered)
             .controlSize(.small)

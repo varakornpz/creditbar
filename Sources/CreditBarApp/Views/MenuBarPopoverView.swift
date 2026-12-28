@@ -264,20 +264,13 @@ struct MenuBarPopoverView: View {
             }
 
             FooterActionButton(
-                disabled: store.isRefreshingAll || store.accounts.isEmpty,
+                disabled: store.accounts.isEmpty,
+                isBusy: store.isRefreshingAll,
                 help: "Refresh all providers"
             ) {
                 Task { await store.refreshAll() }
             } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.caption)
-                    .rotationEffect(.degrees(store.isRefreshingAll ? 360 : 0))
-                    .animation(
-                        store.isRefreshingAll
-                            ? .linear(duration: 0.9).repeatForever(autoreverses: false)
-                            : .default,
-                        value: store.isRefreshingAll
-                    )
+                RefreshActionIcon(isRefreshing: store.isRefreshingAll, font: .caption, frameSize: 14)
             }
 
             #if CREDITBAR_DEMO
@@ -336,26 +329,33 @@ struct MenuBarPopoverView: View {
 
 private struct FooterActionButton<Label: View>: View {
     var disabled: Bool = false
+    var isBusy: Bool = false
     var help: String
     let action: () -> Void
     @ViewBuilder let label: () -> Label
 
     @State private var isHovered = false
 
+    private var isInteractive: Bool {
+        !disabled && !isBusy
+    }
+
     var body: some View {
         Button(action: action) {
             label()
-                .foregroundStyle(disabled ? .tertiary : (isHovered ? .primary : .secondary))
+                .foregroundStyle(
+                    disabled ? .tertiary : (isHovered && isInteractive ? .primary : .secondary)
+                )
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
                 .background(
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(isHovered && !disabled ? Color.primary.opacity(0.07) : Color.clear)
+                        .fill(isHovered && isInteractive ? Color.primary.opacity(0.07) : Color.clear)
                 )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(disabled)
+        .disabled(!isInteractive)
         .onHover { isHovered = $0 }
         .help(help)
     }

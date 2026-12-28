@@ -117,6 +117,7 @@ struct DashboardWindowView: View {
                     Task { await store.refreshAll() }
                 } label: {
                     Label("Refresh All", systemImage: "arrow.clockwise")
+                        .refreshSymbolRotation(isActive: store.isRefreshingAll)
                 }
                 .disabled(store.isRefreshingAll || store.accounts.isEmpty)
                 .help("Refresh all enabled providers")

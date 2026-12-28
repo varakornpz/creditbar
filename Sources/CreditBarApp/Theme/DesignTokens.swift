@@ -408,3 +408,50 @@ struct KeychainApprovalBanner: View {
         }
     }
 }
+
+/// Native refresh icon that spins cleanly around the symbol's optical circle center on macOS 15+
+/// (using SF Symbols `.rotate.clockwise.byLayer` with smooth forward deceleration and zero reverse
+/// rewind), falling back to a fixed-size native spinner on macOS 14.
+struct RefreshActionIcon: View {
+    let isRefreshing: Bool
+    var font: Font = .caption
+    var frameSize: CGFloat = 14
+
+    var body: some View {
+        ZStack {
+            if #available(macOS 15.0, *) {
+                Image(systemName: "arrow.clockwise")
+                    .font(font)
+                    .symbolEffect(
+                        .rotate.clockwise.byLayer,
+                        options: .repeat(.continuous),
+                        isActive: isRefreshing
+                    )
+            } else if isRefreshing {
+                ProgressView()
+                    .controlSize(.small)
+                    .scaleEffect(0.7)
+            } else {
+                Image(systemName: "arrow.clockwise")
+                    .font(font)
+            }
+        }
+        .frame(width: frameSize, height: frameSize)
+    }
+}
+
+extension View {
+    /// Applies Apple's optical-center continuous clockwise SF Symbol rotation on macOS 15+.
+    @ViewBuilder
+    func refreshSymbolRotation(isActive: Bool) -> some View {
+        if #available(macOS 15.0, *) {
+            self.symbolEffect(
+                .rotate.clockwise.byLayer,
+                options: .repeat(.continuous),
+                isActive: isActive
+            )
+        } else {
+            self
+        }
+    }
+}
