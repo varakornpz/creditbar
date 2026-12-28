@@ -31,11 +31,12 @@ body:
     attributes:
       label: Affected area
       options:
-        - Menu Bar Popover
-        - Dashboard Window
+        - Menu Bar & Popover
+        - Dashboard
         - Desktop Widget (WidgetKit)
-        - Account Editor / JSON Inspector
-        - Demo Mode
+        - Add / Edit Provider
+        - Subscriptions / OAuth
+        - Settings / Software Updates
         - Keychain / Storage
     validations:
       required: true

@@ -22,7 +22,7 @@ body:
     id: auth
     attributes:
       label: Authentication header format
-      placeholder: e.g. Authorization: Bearer <key> or x-api-key: <key>
+      placeholder: "e.g. Authorization: Bearer <key> or x-api-key: <key>"
     validations:
       required: true
   - type: textarea
