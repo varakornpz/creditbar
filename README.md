@@ -97,7 +97,7 @@ You can also **Import / Export Preset JSON files** from the Dashboard to share c
 
 - **100% Local-First:** No backend servers, no user accounts, and no analytics or telemetry. All requests go directly from your Mac to your configured provider endpoints.
 - **Single macOS Keychain Vault:** API keys and OAuth tokens are stored together in one macOS Keychain item under `com.creditbar.apikeys`, so macOS prompts for Keychain access at most once after an app update instead of once per provider.
-- **Direct Local CLI Reads:** Subscriptions using local apps or CLIs (such as Codex CLI, Claude Code, Antigravity `agy`, Gemini CLI, Cursor, and Kiro) read live local credentials directly without duplicating them into Keychain.
+- **Direct Local CLI Reads:** Subscriptions using local apps or CLIs (such as Codex CLI, Claude Code, Antigravity CLI, Gemini CLI, Cursor, and Kiro) read live local credentials directly without duplicating them into Keychain.
 - **Verified Updates:** Update checks run over HTTPS only, and every downloaded `.dmg` is verified against its published SHA-256 checksum before opening.
 
 See [SECURITY.md](SECURITY.md) for full details.
