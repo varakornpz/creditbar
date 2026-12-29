@@ -7,11 +7,11 @@ import Darwin
 public final class SubscriptionFetcher: Sendable {
     private let session: URLSession
     private let oauthClient: SubscriptionOAuthClient
-    private let onTokenRefreshed: (@Sendable (UUID, SubscriptionTokenBundle) -> Void)?
+    private let onTokenRefreshed: (@Sendable (UUID, String, SubscriptionTokenBundle) -> Void)?
 
     public init(
         session: URLSession = BalanceFetcher.makeDefaultSession(),
-        onTokenRefreshed: (@Sendable (UUID, SubscriptionTokenBundle) -> Void)? = nil
+        onTokenRefreshed: (@Sendable (UUID, String, SubscriptionTokenBundle) -> Void)? = nil
     ) {
         self.session = session
         self.oauthClient = SubscriptionOAuthClient(session: session)
@@ -50,13 +50,15 @@ public final class SubscriptionFetcher: Sendable {
         }
 
         let canRefreshOwnedToken = account.usesKeychainSecret
+        var expectedStoredSecret = storedSecret
 
         // Proactively refresh expiring OAuth token only for CreditBar-owned Keychain sessions
         // (never rotate tokens owned by external CLIs like Codex CLI / Claude Code / Cursor).
         if canRefreshOwnedToken, bundle.isExpiringSoon, bundle.refreshToken != nil {
             if let renewed = try? await oauthClient.refreshToken(provider: provider, bundle: bundle) {
                 bundle = renewed
-                onTokenRefreshed?(account.id, renewed)
+                onTokenRefreshed?(account.id, expectedStoredSecret, renewed)
+                expectedStoredSecret = renewed.encodedString()
             }
         }
 
@@ -67,7 +69,7 @@ public final class SubscriptionFetcher: Sendable {
            firstAttempt.snapshot.status == .authError,
            bundle.refreshToken != nil,
            let renewed = try? await oauthClient.refreshToken(provider: provider, bundle: bundle) {
-            onTokenRefreshed?(account.id, renewed)
+            onTokenRefreshed?(account.id, expectedStoredSecret, renewed)
             return await performFetch(provider: provider, account: account, bundle: renewed, now: Date())
         }
 

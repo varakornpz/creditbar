@@ -13,7 +13,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: release-${{ github.ref_name }}-${{ github.event.inputs.version }}
+  group: release-${{ github.event.inputs.version != '' && (startsWith(github.event.inputs.version, 'v') && github.event.inputs.version || format('v{0}', github.event.inputs.version)) || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -46,7 +46,8 @@ jobs:
           fi
 
           VERSION="${RAW_VERSION#[vV]}"
-          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+          SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          if [[ ! "$VERSION" =~ $SEMVER_RE ]]; then
             echo "Error: Invalid strict SemVer 2.0 release version: ${RAW_VERSION}" >&2
             exit 1
           fi
@@ -141,6 +142,7 @@ jobs:
       - name: Verify artifacts & publish atomically via Draft Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.build.outputs.tag }}
           VERSION: ${{ needs.build.outputs.version }}
           IS_PRERELEASE: ${{ needs.build.outputs.prerelease }}
@@ -151,14 +153,58 @@ jobs:
           SHA="${DMG}.sha256"
           MANIFEST="dist/latest.json"
 
+          for required in "$DMG" "$STABLE_DMG" "$SHA" "$MANIFEST"; do
+            if [[ ! -f "$required" ]]; then
+              echo "Error: Missing expected release artifact: ${required}" >&2
+              exit 1
+            fi
+          done
+
           (cd dist && shasum -a 256 -c "$(basename "$SHA")")
 
-          # Never clobber an already-published release.
-          if EXISTING_DRAFT="$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null)"; then
-            if [[ "$EXISTING_DRAFT" != "true" ]]; then
+          # Verify stable unversioned DMG matches the versioned DMG byte-for-byte.
+          DMG_SHA="$(shasum -a 256 "$DMG" | awk '{print $1}')"
+          STABLE_SHA="$(shasum -a 256 "$STABLE_DMG" | awk '{print $1}')"
+          if [[ "$DMG_SHA" != "$STABLE_SHA" ]]; then
+            echo "Error: ${STABLE_DMG} SHA-256 (${STABLE_SHA}) does not match ${DMG} (${DMG_SHA})." >&2
+            exit 1
+          fi
+
+          # Verify latest.json manifest matches version, download URL, and exact DMG SHA-256.
+          python3 - "$MANIFEST" "$VERSION" "$(basename "$DMG")" "$DMG_SHA" <<'PY'
+          import json, sys
+          manifest_path, version, dmg_name, dmg_sha = sys.argv[1:5]
+          with open(manifest_path, "r", encoding="utf-8") as fh:
+              data = json.load(fh)
+          if data.get("version") != version:
+              sys.stderr.write(f"Error: manifest version {data.get('version')!r} != {version!r}\n")
+              sys.exit(1)
+          if str(data.get("sha256", "")).lower() != dmg_sha.lower():
+              sys.stderr.write(f"Error: manifest sha256 {data.get('sha256')!r} != {dmg_sha!r}\n")
+              sys.exit(1)
+          url = str(data.get("download_url", ""))
+          if not url.startswith("https://") or not url.endswith("/" + dmg_name):
+              sys.stderr.write(f"Error: manifest download_url {url!r} does not match {dmg_name!r}\n")
+              sys.exit(1)
+          PY
+
+          # Never clobber an already-published release, and fail loudly on unexpected gh lookup errors.
+          EXISTING_DRAFT=""
+          set +e
+          VIEW_OUT="$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>&1)"
+          VIEW_RC=$?
+          set -e
+          if [[ "$VIEW_RC" -eq 0 ]]; then
+            if [[ "$VIEW_OUT" != "true" ]]; then
               echo "Error: Release ${TAG} is already published. Refusing to overwrite published assets." >&2
               exit 1
             fi
+            EXISTING_DRAFT="true"
+          elif [[ "$VIEW_RC" -eq 1 ]] && [[ -z "$VIEW_OUT" || "$VIEW_OUT" =~ [Nn]ot[[:space:]]*[Ff]ound|404 ]]; then
+            EXISTING_DRAFT=""
+          else
+            echo "Error: Failed to query release ${TAG} (exit ${VIEW_RC}): ${VIEW_OUT}" >&2
+            exit 1
           fi
 
           cat > /tmp/release-notes.md <<EOF
@@ -198,10 +244,11 @@ jobs:
               ${RELEASE_FLAGS[@]+"${RELEASE_FLAGS[@]}"}
           fi
 
-          # Confirm all 4 expected assets exist on the draft before making the release public.
-          ASSET_COUNT="$(gh release view "$TAG" --json assets --jq '.assets | length')"
-          if [[ "$ASSET_COUNT" -lt 4 ]]; then
-            echo "Error: Expected 4 release assets on draft ${TAG}, found ${ASSET_COUNT}." >&2
+          # Confirm the draft holds the exact expected set of 4 assets (rejecting missing or extra stale files).
+          EXPECTED_JQ="[.assets[].name] | sort | if . == [\"CreditBar-${VERSION}-universal.dmg\",\"CreditBar-${VERSION}-universal.dmg.sha256\",\"CreditBar-universal.dmg\",\"latest.json\"] then length else -1 end"
+          ASSET_COUNT="$(gh release view "$TAG" --json assets --jq "$EXPECTED_JQ")"
+          if [[ ! "$ASSET_COUNT" =~ ^[0-9]+$ || "$ASSET_COUNT" -ne 4 ]]; then
+            echo "Error: Expected exact set of 4 release assets on draft ${TAG}, verification returned: ${ASSET_COUNT}." >&2
             exit 1
           fi
 

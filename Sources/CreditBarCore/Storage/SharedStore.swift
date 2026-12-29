@@ -61,8 +61,11 @@ public final class SharedStore: @unchecked Sendable {
         load(from: fileURL, backupOnCorruption: true)
     }
 
-    public func saveState(_ state: SharedAppState) throws {
-        try save(state, to: fileURL)
+    public func saveState(
+        _ state: SharedAppState,
+        preservingUnmigratedAccountIDs: Set<UUID> = []
+    ) throws {
+        try save(state, to: fileURL, preservingUnmigratedAccountIDs: preservingUnmigratedAccountIDs)
     }
 
     public func loadDemoState() -> SharedAppState? {
@@ -75,7 +78,7 @@ public final class SharedStore: @unchecked Sendable {
     }
 
     public func saveDemoState(_ state: SharedAppState) throws {
-        try save(state, to: demoFileURL)
+        try save(state, to: demoFileURL, preservingUnmigratedAccountIDs: [])
     }
 
     public func clearDemoState() {
@@ -130,26 +133,39 @@ public final class SharedStore: @unchecked Sendable {
         }
     }
 
-    private func save(_ state: SharedAppState, to url: URL) throws {
+    private func save(
+        _ state: SharedAppState,
+        to url: URL,
+        preservingUnmigratedAccountIDs: Set<UUID> = []
+    ) throws {
         let directory = url.deletingLastPathComponent()
         if !fileManager.fileExists(atPath: directory.path) {
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         }
-        var copy = Self.sanitizedForPersistence(state)
+        var copy = Self.sanitizedForPersistence(
+            state,
+            preservingUnmigratedAccountIDs: preservingUnmigratedAccountIDs
+        )
         copy.updatedAt = Date()
         let data = try Self.makeEncoder().encode(copy)
         try data.write(to: url, options: [.atomic])
     }
 
-    /// Strips volatile raw API payloads and potentially sensitive custom headers/request bodies
-    /// before writing `creditbar-state.json` (which is also readable by the WidgetKit extension).
-    public static func sanitizedForPersistence(_ state: SharedAppState) -> SharedAppState {
+    /// Strips volatile raw API payloads and potentially sensitive custom headers, request bodies,
+    /// and URL query parameters before writing `creditbar-state.json` (which is also readable by the WidgetKit extension).
+    public static func sanitizedForPersistence(
+        _ state: SharedAppState,
+        preservingUnmigratedAccountIDs: Set<UUID> = []
+    ) -> SharedAppState {
         var sanitized = state
         sanitized.accounts = state.accounts.map { account in
             var copy = account
-            copy.extraHeaders = PresetCatalog.sanitizedHeadersForPlaintext(account.extraHeaders)
-            if !PresetCatalog.isSafePlaintextRequestBody(account.requestBody) {
-                copy.requestBody = nil
+            if !preservingUnmigratedAccountIDs.contains(account.id) {
+                copy.endpointURL = PresetCatalog.sanitizedEndpointURLForPlaintext(account.endpointURL)
+                copy.extraHeaders = PresetCatalog.sanitizedHeadersForPlaintext(account.extraHeaders)
+                if !PresetCatalog.isSafePlaintextRequestBody(account.requestBody) {
+                    copy.requestBody = nil
+                }
             }
             return copy
         }

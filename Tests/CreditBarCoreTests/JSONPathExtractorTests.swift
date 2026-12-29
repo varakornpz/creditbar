@@ -141,10 +141,12 @@ struct JSONPathExtractorTests {
         #expect(byPath["nested.us_amount"] == 1250.50)
         #expect(JSONPathExtractor.extractDouble(from: obj, path: "nested.ambiguous") == nil)
 
-        // Threshold input matches the same locale-safe rules
+        // Threshold input matches the same locale-safe rules and rejects internal spaces/symbols
         #expect(BalanceFormatter.parseThresholdInput("€12,34") == (true, 12.34))
         #expect(BalanceFormatter.parseThresholdInput("1.250,50") == (true, 1250.50))
         #expect(BalanceFormatter.parseThresholdInput("1,2,3").valid == false)
         #expect(BalanceFormatter.parseThresholdInput("12,3456").valid == false)
+        #expect(BalanceFormatter.parseLocalizedNumber("1 2") == nil)
+        #expect(BalanceFormatter.parseLocalizedNumber("1$2") == nil)
     }
 }

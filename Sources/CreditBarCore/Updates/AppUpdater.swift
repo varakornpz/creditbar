@@ -35,8 +35,16 @@ public struct AppVersion: Comparable, Codable, Hashable, Sendable, CustomStringC
             cleaned.removeFirst()
         }
 
-        // Ignore optional SemVer +build metadata when comparing precedence.
+        // Validate and strip optional SemVer +build metadata (ignored in precedence).
         if let plusIdx = cleaned.firstIndex(of: "+") {
+            let buildStr = String(cleaned[cleaned.index(after: plusIdx)...])
+            let buildParts = buildStr.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+            guard !buildParts.isEmpty,
+                  buildParts.allSatisfy({ part in
+                      !part.isEmpty && part.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+                  }) else {
+                return nil
+            }
             cleaned = String(cleaned[..<plusIdx])
         }
 
@@ -46,7 +54,20 @@ public struct AppVersion: Comparable, Codable, Hashable, Sendable, CustomStringC
             corePart = String(cleaned[..<dashIdx])
             let preStr = String(cleaned[cleaned.index(after: dashIdx)...])
             let parts = preStr.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-            guard !parts.isEmpty, parts.allSatisfy({ !$0.isEmpty }) else { return nil }
+            guard !parts.isEmpty,
+                  parts.allSatisfy({ part in
+                      guard !part.isEmpty,
+                            part.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else {
+                          return false
+                      }
+                      // SemVer 2.0.0 §9: numeric prerelease identifiers MUST NOT include leading zeroes.
+                      if part.allSatisfy(\.isNumber), part.count > 1, part.hasPrefix("0") {
+                          return false
+                      }
+                      return true
+                  }) else {
+                return nil
+            }
             prereleaseParts = parts
         } else {
             corePart = cleaned
@@ -54,7 +75,16 @@ public struct AppVersion: Comparable, Codable, Hashable, Sendable, CustomStringC
         }
 
         let numericParts = corePart.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-        guard !numericParts.isEmpty, numericParts.count <= 3, numericParts.allSatisfy({ !$0.isEmpty }) else { return nil }
+        guard !numericParts.isEmpty,
+              numericParts.count <= 3,
+              numericParts.allSatisfy({ part in
+                  guard !part.isEmpty, part.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
+                  // SemVer 2.0.0 §2: normal version numbers MUST NOT contain leading zeroes.
+                  if part.count > 1, part.hasPrefix("0") { return false }
+                  return true
+              }) else {
+            return nil
+        }
         guard let maj = Int(numericParts[0]), maj >= 0 else { return nil }
         let minVal: Int
         if numericParts.count >= 2 {

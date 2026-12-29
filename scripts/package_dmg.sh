@@ -32,8 +32,9 @@ RAW_VERSION="${1:-$(read_build_setting CREDITBAR_SEMVER 0.1.0)}"
 VERSION="${RAW_VERSION#[vV]}"
 BUILD_NUMBER="${BUILD_NUMBER:-$(read_build_setting CURRENT_PROJECT_VERSION 1)}"
 
-# Strict SemVer 2.0 validation (3-part core X.Y.Z, optional non-empty prerelease/build identifiers).
-if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+# Strict SemVer 2.0 validation (3-part core X.Y.Z without leading zeros, optional strict prerelease/build).
+SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+if [[ ! "$VERSION" =~ $SEMVER_RE ]]; then
   echo "Error: Version must be strict 3-part SemVer 2.0 (e.g. 0.1.0 or 0.2.0-beta.1), got: ${RAW_VERSION}" >&2
   exit 1
 fi

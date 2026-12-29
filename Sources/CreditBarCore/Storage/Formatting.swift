@@ -53,25 +53,41 @@ public enum BalanceFormatter {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
 
-        // Strip common currency symbols, percent, and spaces around sign/affixes
-        for token in ["$", "¥", "€", "£", "฿", "%", " "] {
-            text = text.replacingOccurrences(of: token, with: "")
+        let affixTokens: Set<Character> = ["$", "¥", "€", "£", "฿", "%"]
+
+        // Extract optional leading sign before or after a single leading currency affix
+        // (e.g. "-$12.50" or "$-12.50" or "€12,34"), but never strip spaces or symbols from inside digits.
+        var sign = ""
+        if let first = text.first, first == "-" || first == "+" {
+            sign = String(text.removeFirst())
+            text = text.trimmingCharacters(in: .whitespaces)
+        }
+        if let first = text.first, affixTokens.contains(first) {
+            text.removeFirst()
+            text = text.trimmingCharacters(in: .whitespaces)
+        }
+        if sign.isEmpty, let first = text.first, first == "-" || first == "+" {
+            sign = String(text.removeFirst())
+            text = text.trimmingCharacters(in: .whitespaces)
+        }
+        if let last = text.last, affixTokens.contains(last) {
+            text.removeLast()
+            text = text.trimmingCharacters(in: .whitespaces)
         }
         guard !text.isEmpty else { return nil }
 
-        let sign: String
-        if text.hasPrefix("-") || text.hasPrefix("+") {
-            sign = String(text.removeFirst())
-        } else {
-            sign = ""
-        }
-        guard !text.isEmpty else { return nil }
+        // Reject any internal whitespace or stray non-numeric characters (e.g. "1 2" or "1$2")
+        let allowedBody: Set<Character> = Set("0123456789.,eE+-")
+        guard text.allSatisfy({ allowedBody.contains($0) }) else { return nil }
 
         // Allow scientific notation directly when no comma is present
         if !text.contains(",") && (text.contains("e") || text.contains("E")) {
             guard let d = Double(sign + text), d.isFinite else { return nil }
             return d
         }
+
+        // For non-scientific numbers, reject internal +/- signs
+        guard !text.contains("+") && !text.contains("-") else { return nil }
 
         let hasComma = text.contains(",")
         let hasDot = text.contains(".")

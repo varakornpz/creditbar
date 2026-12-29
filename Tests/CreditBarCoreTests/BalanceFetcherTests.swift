@@ -452,14 +452,65 @@ struct BalanceFetcherTests {
         #expect(truncatedSnap.status == .parseError)
         #expect(truncatedSnap.errorMessage?.localizedCaseInsensitiveContains("incomplete") == true)
 
-        // 5. A10: Malformed amount string ("unknown") must return .parseError instead of $0
+        // 5. A10: Malformed / null / wrong-shape / missing amounts mixed with valid rows must all return .parseError
+        let anthropic = TrackedAccount.from(preset: presets["anthropic-admin-costs"]!)
+        let malformedCases: [(TrackedAccount, String)] = [
+            (openAI, #"{"data":[{"results":[{"amount":{"value":5}},{"amount":{"value":"unknown"}}]}]}"#),
+            (openAI, #"{"data":[{"results":[{"amount":{"value":5}},{"amount":{"value":null}}]}]}"#),
+            (openAI, #"{"data":[{"results":[{"amount":{"value":5}},{"amount":17}]}]}"#),
+            (anthropic, #"{"data":[{"results":[{"amount":"500"},{}]}]}"#)
+        ]
+        for (acct, bodyText) in malformedCases {
+            MockURLProtocol.handler = { req in
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (resp, Data(bodyText.utf8))
+            }
+            let badSnap = await fetcher.fetchBalance(for: acct, apiKey: "sk-admin-test")
+            #expect(badSnap.status == .parseError)
+        }
+
+        // Actual valid $0.00 cost bucket must remain .ok
         MockURLProtocol.handler = { req in
             let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
-            let body = #"{"object":"page","data":[{"object":"bucket","results":[{"amount":{"value":"unknown","currency":"usd"}}]}],"has_more":false,"next_page":null}"#.data(using: .utf8)!
-            return (resp, body)
+            return (resp, Data(#"{"data":[{"results":[{"amount":{"value":0}}]}],"has_more":false}"#.utf8))
         }
-        let badAmountSnap = await fetcher.fetchBalance(for: openAI, apiKey: "sk-admin-test")
-        #expect(badAmountSnap.status == .parseError)
+        let zeroSnap = await fetcher.fetchBalance(for: openAI, apiKey: "sk-admin-test")
+        #expect(zeroSnap.status == .ok)
+        #expect(zeroSnap.remaining == 0.0)
+
+        // 6. A01: Private custom headers/body over insecure HTTP without main API key must be blocked,
+        // and mutating endpointURL to a new origin must not forward bound private headers/body.
+        let privateHTTP = TrackedAccount(
+            displayName: "PrivateHTTP",
+            presetID: "custom-json",
+            method: .post,
+            endpointURL: "http://wallet.invalid/v1/balance",
+            authHeaderName: "",
+            extraHeaders: ["X-Private": "mockheader"],
+            requestBody: "mockbody"
+        )
+        let privateHTTPSnap = await fetcher.fetchBalance(for: privateHTTP, apiKey: "")
+        #expect(privateHTTPSnap.status == .networkError)
+
+        var originShifted = TrackedAccount(
+            displayName: "Shifted",
+            presetID: "custom-json",
+            method: .post,
+            endpointURL: "https://a.invalid/v1/balance",
+            extraHeaders: ["X-Private": "synthetic-A"],
+            requestBody: "synthetic-body"
+        )
+        originShifted.endpointURL = "https://b.invalid/v1/balance"
+        #expect(originShifted.hasOriginMismatchForSensitiveConfig == true)
+        let shiftedSnap = await fetcher.fetchBalance(for: originShifted, apiKey: "")
+        #expect(shiftedSnap.status == .networkError)
+
+        // 7. A01: Exporting and re-importing stock catalog must not create 12->24 duplicate custom-* presets
+        let stock = PresetCatalog.loadBuiltInPresets()
+        let roundTripped = try PresetCatalog.decodePresets(from: PresetCatalog.encodePresets(stock))
+        let mergedRoundTrip = PresetCatalog.mergedPresets(customPresets: roundTripped)
+        #expect(mergedRoundTrip.count == stock.count)
+        #expect(stock.allSatisfy { mergedRoundTrip.contains($0) })
     }
 
     @Test("DeepSeek smart selector matches preferred currency in multi-currency balance_infos")

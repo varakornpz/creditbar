@@ -29,7 +29,7 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
 
     public init(
         session: URLSession = BalanceFetcher.makeDefaultSession(),
-        onSubscriptionTokenRefreshed: (@Sendable (UUID, SubscriptionTokenBundle) -> Void)? = nil
+        onSubscriptionTokenRefreshed: (@Sendable (UUID, String, SubscriptionTokenBundle) -> Void)? = nil
     ) {
         self.session = session
         self.subscriptionFetcher = SubscriptionFetcher(
@@ -71,13 +71,25 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
             return ConnectionTestResult(snapshot: snap, prettyJSON: "", discoveredNumericFields: [])
         }
 
-        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedKey.isEmpty && !Self.isSecureEndpointForSecret(url) {
+        if account.hasOriginMismatchForSensitiveConfig {
             let snap = BalanceSnapshot(
                 accountID: account.id,
                 currency: account.defaultCurrency,
                 status: .networkError,
-                errorMessage: "Refused to send API key over insecure HTTP. Use HTTPS (or localhost for local proxies).",
+                errorMessage: "Private headers, request body, or query credentials were bound to a different host. Re-enter them for this endpoint.",
+                fetchedAt: now
+            )
+            return ConnectionTestResult(snapshot: snap, prettyJSON: "", discoveredNumericFields: [])
+        }
+
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasSensitiveRequestPayload = !trimmedKey.isEmpty || !account.sensitiveRequestConfig.isEmpty
+        if hasSensitiveRequestPayload && !Self.isSecureEndpointForSecret(url) {
+            let snap = BalanceSnapshot(
+                accountID: account.id,
+                currency: account.defaultCurrency,
+                status: .networkError,
+                errorMessage: "Refused to send credentials or private request configuration over insecure HTTP. Use HTTPS (or localhost for local proxies).",
                 fetchedAt: now
             )
             return ConnectionTestResult(snapshot: snap, prettyJSON: "", discoveredNumericFields: [])
@@ -398,22 +410,26 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
         var currency = "USD"
         var hasMalformedAmount = false
         for rawBucket in buckets {
-            guard let bucket = rawBucket as? [String: Any],
-                  let results = bucket["results"] as? [Any] else {
+            guard let bucket = rawBucket as? [String: Any] else {
+                hasMalformedAmount = true
+                continue
+            }
+            guard let rawResults = bucket["results"] else { continue }
+            guard let results = rawResults as? [Any] else {
+                hasMalformedAmount = true
                 continue
             }
             for rawResult in results {
                 guard let result = rawResult as? [String: Any],
-                      let amount = result["amount"] as? [String: Any] else {
+                      let amount = result["amount"] as? [String: Any],
+                      let rawValue = amount["value"],
+                      !(rawValue is NSNull),
+                      let value = parseNumericAmount(rawValue),
+                      value.isFinite else {
+                    hasMalformedAmount = true
                     continue
                 }
-                if let rawValue = amount["value"], !(rawValue is NSNull) {
-                    if let value = parseNumericAmount(rawValue), value.isFinite {
-                        totalUSD += value
-                    } else {
-                        hasMalformedAmount = true
-                    }
-                }
+                totalUSD += value
                 if let curr = amount["currency"] as? String, !curr.isEmpty {
                     currency = curr.uppercased()
                 }
@@ -444,19 +460,25 @@ public final class BalanceFetcher: BalanceFetching, Sendable {
         var currency = "USD"
         var hasMalformedAmount = false
         for rawBucket in buckets {
-            guard let bucket = rawBucket as? [String: Any],
-                  let results = bucket["results"] as? [Any] else {
+            guard let bucket = rawBucket as? [String: Any] else {
+                hasMalformedAmount = true
+                continue
+            }
+            guard let rawResults = bucket["results"] else { continue }
+            guard let results = rawResults as? [Any] else {
+                hasMalformedAmount = true
                 continue
             }
             for rawResult in results {
-                guard let result = rawResult as? [String: Any] else { continue }
-                if let rawAmount = result["amount"], !(rawAmount is NSNull) {
-                    if let cents = parseNumericAmount(rawAmount), cents.isFinite {
-                        totalUSD += cents / 100.0
-                    } else {
-                        hasMalformedAmount = true
-                    }
+                guard let result = rawResult as? [String: Any],
+                      let rawAmount = result["amount"],
+                      !(rawAmount is NSNull),
+                      let cents = parseNumericAmount(rawAmount),
+                      cents.isFinite else {
+                    hasMalformedAmount = true
+                    continue
                 }
+                totalUSD += cents / 100.0
                 if let curr = result["currency"] as? String, !curr.isEmpty {
                     currency = curr.uppercased()
                 }

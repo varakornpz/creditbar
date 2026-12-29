@@ -11,6 +11,7 @@ Usage:
 
 import os
 import plistlib
+import struct
 import sys
 from pathlib import Path
 
@@ -77,6 +78,80 @@ def generate_dsstore(mount_point: Path, app_name: str, bg_file_name: str) -> int
     return 0
 
 
+def _decode_plist_value(value):
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, tuple) and len(value) >= 2:
+        value = value[1]
+    if isinstance(value, (bytes, bytearray)):
+        return plistlib.loads(value)
+    raise TypeError(f"Unsupported .DS_Store plist value type: {type(value).__name__}")
+
+
+def _extract_named_blob_plist(raw: bytes, tag: bytes):
+    marker = tag + b"blob"
+    pos = 0
+    while True:
+        idx = raw.find(marker, pos)
+        if idx < 0 or idx + 12 > len(raw):
+            return None
+        blob_len = struct.unpack(">I", raw[idx + 8 : idx + 12])[0]
+        start = idx + 12
+        end = start + blob_len
+        if 8 <= blob_len <= len(raw) and end <= len(raw):
+            payload = raw[start:end]
+            if payload.startswith(b"bplist00"):
+                try:
+                    parsed = plistlib.loads(payload)
+                    if isinstance(parsed, dict):
+                        return parsed
+                except Exception:
+                    pass
+        pos = idx + 1
+
+
+def _extract_iloc(raw: bytes, entry_name: str):
+    encoded = entry_name.encode("utf-16-be")
+    prefix = struct.pack(">I", len(entry_name)) + encoded + b"Ilocblob"
+    idx = raw.find(prefix)
+    if idx < 0:
+        return None
+    len_pos = idx + len(prefix)
+    if len_pos + 12 > len(raw):
+        return None
+    blob_len = struct.unpack(">I", raw[len_pos : len_pos + 4])[0]
+    if blob_len != 16 or len_pos + 4 + blob_len > len(raw):
+        return None
+    x, y = struct.unpack(">II", raw[len_pos + 4 : len_pos + 12])
+    return (x, y)
+
+
+def _validate_layout_values(app_name: str, app_loc, apps_loc, bwsp: dict, icvp: dict) -> int:
+    if app_loc != EXPECTED_APP_POS or apps_loc != EXPECTED_APPS_POS:
+        sys.stderr.write(
+            f"Verify failed: unexpected icon coordinates (app={app_loc}, Applications={apps_loc})\n"
+        )
+        return 1
+    if bwsp.get("ShowToolbar") is not False or bwsp.get("ShowSidebar") is not False:
+        sys.stderr.write(f"Verify failed: unexpected window chrome in bwsp: {bwsp}\n")
+        return 1
+    if not bwsp.get("WindowBounds"):
+        sys.stderr.write("Verify failed: bwsp missing WindowBounds\n")
+        return 1
+    if icvp.get("backgroundType") != 2 or not icvp.get("backgroundImageAlias"):
+        sys.stderr.write("Verify failed: icvp missing background image alias\n")
+        return 1
+    if abs(float(icvp.get("iconSize", 0)) - 116.0) > 1.0:
+        sys.stderr.write(f"Verify failed: unexpected iconSize {icvp.get('iconSize')}\n")
+        return 1
+
+    print(
+        f"Verified .DS_Store layout: bounds={bwsp.get('WindowBounds')}, "
+        f"{app_name}={app_loc}, Applications={apps_loc}, iconSize={icvp.get('iconSize')}"
+    )
+    return 0
+
+
 def verify_dsstore(mount_point: Path, app_name: str, bg_file_name: str) -> int:
     ds_store_path = mount_point / ".DS_Store"
     bg_path = mount_point / ".background" / bg_file_name
@@ -96,45 +171,34 @@ def verify_dsstore(mount_point: Path, app_name: str, bg_file_name: str) -> int:
     try:
         from ds_store import DSStore
     except ImportError:
-        # Pure-stdlib structural check when ds_store package is not installed locally
-        required_tokens = [b"bwsp", b"icvp", b"Iloc", bg_file_name.encode("utf-8")]
-        missing = [t.decode("utf-8", "ignore") for t in required_tokens if t not in raw]
-        if missing:
-            sys.stderr.write(f"Verify failed: .DS_Store missing required records: {missing}\n")
+        # Strict pure-stdlib Bud1 binary & embedded bplist00 verification (rejects fake placeholders).
+        if len(raw) < 512 or raw[0:4] != b"\x00\x00\x00\x01":
+            sys.stderr.write("Verify failed: .DS_Store is not a valid Bud1 version 1 file\n")
             return 1
-        print(f"Verified .DS_Store binary structure ({len(raw)} bytes, background & icon layout present)")
-        return 0
+        root_offset, root_size, root_offset2 = struct.unpack(">III", raw[8:20])
+        if root_offset != root_offset2 or root_offset < 32 or root_size < 32 or 4 + root_offset + root_size > len(raw):
+            sys.stderr.write("Verify failed: .DS_Store Bud1 allocator header is invalid\n")
+            return 1
+
+        bwsp = _extract_named_blob_plist(raw, b"bwsp")
+        icvp = _extract_named_blob_plist(raw, b"icvp")
+        app_loc = _extract_iloc(raw, app_name)
+        apps_loc = _extract_iloc(raw, "Applications")
+        if bwsp is None or icvp is None or app_loc is None or apps_loc is None:
+            sys.stderr.write(
+                f"Verify failed: .DS_Store missing valid plist/Iloc records "
+                f"(bwsp={bwsp is not None}, icvp={icvp is not None}, app={app_loc}, Applications={apps_loc})\n"
+            )
+            return 1
+        return _validate_layout_values(app_name, app_loc, apps_loc, bwsp, icvp)
 
     with DSStore.open(str(ds_store_path), "r") as store:
         app_loc = store[app_name]["Iloc"]
         apps_loc = store["Applications"]["Iloc"]
-        bwsp_blob = store["."]["bwsp"]
-        icvp_blob = store["."]["icvp"]
+        bwsp = _decode_plist_value(store["."]["bwsp"])
+        icvp = _decode_plist_value(store["."]["icvp"])
 
-    if app_loc != EXPECTED_APP_POS or apps_loc != EXPECTED_APPS_POS:
-        sys.stderr.write(
-            f"Verify failed: unexpected icon coordinates (app={app_loc}, Applications={apps_loc})\n"
-        )
-        return 1
-
-    bwsp = plistlib.loads(bwsp_blob[1] if isinstance(bwsp_blob, tuple) else bwsp_blob)
-    icvp = plistlib.loads(icvp_blob[1] if isinstance(icvp_blob, tuple) else icvp_blob)
-
-    if bwsp.get("ShowToolbar") is not False or bwsp.get("ShowSidebar") is not False:
-        sys.stderr.write(f"Verify failed: unexpected window chrome in bwsp: {bwsp}\n")
-        return 1
-    if icvp.get("backgroundType") != 2 or not icvp.get("backgroundImageAlias"):
-        sys.stderr.write("Verify failed: icvp missing background image alias\n")
-        return 1
-    if abs(float(icvp.get("iconSize", 0)) - 116.0) > 1.0:
-        sys.stderr.write(f"Verify failed: unexpected iconSize {icvp.get('iconSize')}\n")
-        return 1
-
-    print(
-        f"Verified .DS_Store layout: bounds={bwsp.get('WindowBounds')}, "
-        f"{app_name}={app_loc}, Applications={apps_loc}, iconSize={icvp.get('iconSize')}"
-    )
-    return 0
+    return _validate_layout_values(app_name, app_loc, apps_loc, bwsp, icvp)
 
 
 def main() -> int:

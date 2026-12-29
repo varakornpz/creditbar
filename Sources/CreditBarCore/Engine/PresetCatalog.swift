@@ -42,8 +42,62 @@ public enum PresetCatalog {
         return trimmed == "{}"
     }
 
+    private static let sensitiveQueryKeyFragments: [String] = [
+        "key", "token", "secret", "auth", "pass", "pwd", "sig",
+        "session", "cookie", "credential", "jwt", "bearer", "access"
+    ]
+
+    public static func isSensitiveQueryParam(_ name: String) -> Bool {
+        let lower = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        return sensitiveQueryKeyFragments.contains { lower.contains($0) }
+    }
+
+    public static func sensitiveQueryItems(in rawURL: String) -> [String: String] {
+        guard let components = URLComponents(string: rawURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let items = components.queryItems else {
+            return [:]
+        }
+        var result: [String: String] = [:]
+        for item in items where isSensitiveQueryParam(item.name) {
+            if let value = item.value, !value.isEmpty {
+                result[item.name] = value
+            }
+        }
+        return result
+    }
+
+    public static func sanitizedEndpointURLForPlaintext(_ rawURL: String) -> String {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var components = URLComponents(string: trimmed),
+              let items = components.queryItems,
+              !items.isEmpty else {
+            return trimmed
+        }
+        let filtered = items.filter { !isSensitiveQueryParam($0.name) }
+        guard filtered.count != items.count else { return trimmed }
+        components.queryItems = filtered.isEmpty ? nil : filtered
+        return components.string ?? trimmed
+    }
+
+    public static func restoringSensitiveQueryItems(_ sensitiveItems: [String: String], into rawURL: String) -> String {
+        guard !sensitiveItems.isEmpty else { return rawURL }
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var components = URLComponents(string: trimmed) else { return trimmed }
+        var items = components.queryItems ?? []
+        let existingNames = Set(items.map(\.name))
+        for (name, value) in sensitiveItems.sorted(by: { $0.key < $1.key }) {
+            if !existingNames.contains(name) {
+                items.append(URLQueryItem(name: name, value: value))
+            }
+        }
+        components.queryItems = items.isEmpty ? nil : items
+        return components.string ?? trimmed
+    }
+
     public static func sanitizedForExport(_ preset: ProviderPreset) -> ProviderPreset {
         var copy = preset
+        copy.endpointURL = sanitizedEndpointURLForPlaintext(preset.endpointURL)
         copy.extraHeaders = sanitizedHeadersForPlaintext(preset.extraHeaders)
         if !isSafePlaintextRequestBody(preset.requestBody) {
             copy.requestBody = nil
@@ -53,14 +107,20 @@ public enum PresetCatalog {
 
     public static func mergedPresets(customPresets: [ProviderPreset]) -> [ProviderPreset] {
         let builtIns = loadBuiltInPresets()
+        let builtInsByID = Dictionary(uniqueKeysWithValues: builtIns.map { ($0.id, sanitizedForExport($0)) })
         let builtInIDs = Set(builtIns.map(\.id))
         var ordered: [ProviderPreset] = builtIns
         var usedIDs: Set<String> = builtInIDs
 
         for custom in customPresets {
             var candidate = custom
-            if builtInIDs.contains(candidate.id) {
-                // Never allow imported/custom presets to hijack or shadow built-in provider IDs.
+            if let stock = builtInsByID[candidate.id] {
+                if sanitizedForExport(candidate) == stock {
+                    // Identical copy of a built-in preset (e.g. re-importing an exported catalog):
+                    // keep the single stock entry without creating duplicate custom-<id> clones.
+                    continue
+                }
+                // Never allow modified imported/custom presets to hijack or shadow built-in provider IDs.
                 var uniqueID = "custom-\(candidate.id)"
                 var suffix = 2
                 while usedIDs.contains(uniqueID) {
@@ -88,11 +148,17 @@ public enum PresetCatalog {
             rawPresets = [try decoder.decode(ProviderPreset.self, from: data)]
         }
 
-        let builtInIDs = Set(loadBuiltInPresets().map(\.id))
+        let builtIns = loadBuiltInPresets()
+        let builtInsByID = Dictionary(uniqueKeysWithValues: builtIns.map { ($0.id, sanitizedForExport($0)) })
+        let builtInIDs = Set(builtIns.map(\.id))
         var seen: Set<String> = builtInIDs
-        return rawPresets.map { preset in
+        var decoded: [ProviderPreset] = []
+        for preset in rawPresets {
             var clean = preset
-            if builtInIDs.contains(clean.id) {
+            if let stock = builtInsByID[clean.id] {
+                if sanitizedForExport(clean) == stock {
+                    continue
+                }
                 var uniqueID = "custom-\(clean.id)"
                 var suffix = 2
                 while seen.contains(uniqueID) {
@@ -102,8 +168,9 @@ public enum PresetCatalog {
                 clean.id = uniqueID
             }
             seen.insert(clean.id)
-            return clean
+            decoded.append(clean)
         }
+        return decoded
     }
 
     public static func encodePresets(_ presets: [ProviderPreset]) throws -> Data {

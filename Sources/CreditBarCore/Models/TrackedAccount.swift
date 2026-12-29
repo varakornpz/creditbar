@@ -1,19 +1,38 @@
 import CryptoKit
 import Foundation
 
-/// Sensitive custom request configuration (non-allowlisted HTTP headers and custom POST bodies)
-/// persisted in macOS Keychain rather than plaintext `creditbar-state.json`.
+/// Sensitive custom request configuration (non-allowlisted HTTP headers, custom POST bodies,
+/// and sensitive URL query parameters) persisted in macOS Keychain rather than plaintext JSON.
 public struct SensitiveRequestConfig: Codable, Equatable, Sendable {
     public var extraHeaders: [String: String]
     public var requestBody: String?
+    public var sensitiveQueryItems: [String: String]
 
-    public init(extraHeaders: [String: String] = [:], requestBody: String? = nil) {
+    public init(
+        extraHeaders: [String: String] = [:],
+        requestBody: String? = nil,
+        sensitiveQueryItems: [String: String] = [:]
+    ) {
         self.extraHeaders = extraHeaders
         self.requestBody = requestBody
+        self.sensitiveQueryItems = sensitiveQueryItems
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case extraHeaders, requestBody, sensitiveQueryItems
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        extraHeaders = try c.decodeIfPresent([String: String].self, forKey: .extraHeaders) ?? [:]
+        requestBody = try c.decodeIfPresent(String.self, forKey: .requestBody)
+        sensitiveQueryItems = try c.decodeIfPresent([String: String].self, forKey: .sensitiveQueryItems) ?? [:]
     }
 
     public var isEmpty: Bool {
-        extraHeaders.isEmpty && PresetCatalog.isSafePlaintextRequestBody(requestBody)
+        extraHeaders.isEmpty
+            && PresetCatalog.isSafePlaintextRequestBody(requestBody)
+            && sensitiveQueryItems.isEmpty
     }
 }
 
@@ -42,6 +61,8 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
     public var authHeaderPrefix: String
     public var extraHeaders: [String: String]
     public var requestBody: String?
+    /// Normalized endpoint origin (`scheme://host[:port]`) to which sensitive headers/body/query items are bound.
+    public var sensitiveConfigOrigin: String?
 
     // JSONPath extraction rules (API credits)
     public var remainingPaths: [String]
@@ -84,6 +105,7 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         authHeaderPrefix: String = "Bearer ",
         extraHeaders: [String: String] = ["Accept": "application/json"],
         requestBody: String? = nil,
+        sensitiveConfigOrigin: String? = nil,
         remainingPaths: [String] = ["balance"],
         totalPaths: [String] = [],
         usedPaths: [String] = [],
@@ -116,6 +138,10 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         self.authHeaderPrefix = authHeaderPrefix
         self.extraHeaders = extraHeaders
         self.requestBody = requestBody
+        let hasSensitive = !PresetCatalog.sensitiveHeadersOnly(extraHeaders).isEmpty
+            || !PresetCatalog.isSafePlaintextRequestBody(requestBody)
+            || !PresetCatalog.sensitiveQueryItems(in: endpointURL).isEmpty
+        self.sensitiveConfigOrigin = sensitiveConfigOrigin ?? (hasSensitive ? Self.endpointOrigin(for: endpointURL) : nil)
         self.remainingPaths = remainingPaths
         self.totalPaths = totalPaths
         self.usedPaths = usedPaths
@@ -135,7 +161,7 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, displayName, presetID, category, iconName, iconSymbol, accentHex
         case kind, subscriptionProvider, subscriptionAuthMode, accountEmail
-        case method, endpointURL, authHeaderName, authHeaderPrefix, extraHeaders, requestBody
+        case method, endpointURL, authHeaderName, authHeaderPrefix, extraHeaders, requestBody, sensitiveConfigOrigin
         case remainingPaths, totalPaths, usedPaths, currencyPaths, defaultCurrency
         case isEnabled, isPinnedToMenuBar, lowBalanceThreshold, referenceBudget, hiddenQuotaWindowIDs, showExtraSpend, showBurnRate, sortOrder, createdAt
     }
@@ -159,6 +185,11 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
         authHeaderPrefix = try c.decodeIfPresent(String.self, forKey: .authHeaderPrefix) ?? "Bearer "
         extraHeaders = try c.decodeIfPresent([String: String].self, forKey: .extraHeaders) ?? ["Accept": "application/json"]
         requestBody = try c.decodeIfPresent(String.self, forKey: .requestBody)
+        let decodedOrigin = try c.decodeIfPresent(String.self, forKey: .sensitiveConfigOrigin)
+        let hasSensitive = !PresetCatalog.sensitiveHeadersOnly(extraHeaders).isEmpty
+            || !PresetCatalog.isSafePlaintextRequestBody(requestBody)
+            || !PresetCatalog.sensitiveQueryItems(in: endpointURL).isEmpty
+        sensitiveConfigOrigin = decodedOrigin ?? (hasSensitive ? Self.endpointOrigin(for: endpointURL) : nil)
         remainingPaths = try c.decodeIfPresent([String].self, forKey: .remainingPaths) ?? []
         totalPaths = try c.decodeIfPresent([String].self, forKey: .totalPaths) ?? []
         usedPaths = try c.decodeIfPresent([String].self, forKey: .usedPaths) ?? []
@@ -315,8 +346,18 @@ public struct TrackedAccount: Codable, Identifiable, Hashable, Sendable {
     public var sensitiveRequestConfig: SensitiveRequestConfig {
         SensitiveRequestConfig(
             extraHeaders: PresetCatalog.sensitiveHeadersOnly(extraHeaders),
-            requestBody: PresetCatalog.isSafePlaintextRequestBody(requestBody) ? nil : requestBody
+            requestBody: PresetCatalog.isSafePlaintextRequestBody(requestBody) ? nil : requestBody,
+            sensitiveQueryItems: PresetCatalog.sensitiveQueryItems(in: endpointURL)
         )
+    }
+
+    /// True when this account carries sensitive custom headers/body/query items that were bound to a different origin.
+    public var hasOriginMismatchForSensitiveConfig: Bool {
+        guard !sensitiveRequestConfig.isEmpty,
+              let boundOrigin = sensitiveConfigOrigin else {
+            return false
+        }
+        return Self.endpointOrigin(for: endpointURL) != boundOrigin
     }
 
     /// Normalized request origin (`scheme://host[:port]`) used to bind credentials to a specific endpoint.

@@ -963,4 +963,79 @@ struct SubscriptionTests {
         let code = try await codeTask.value
         #expect(code == "auth-code-999")
     }
+
+    @Test("Both ChatGPT and Copilot device-code flows increase polling interval by 5s on slow_down (B11)")
+    func deviceFlowsHonorRFC8628SlowDownIncrement() async throws {
+        final class SlowDownClock: @unchecked Sendable {
+            private let lock = NSLock()
+            private var times: [Double] = []
+            func record() -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                times.append(ProcessInfo.processInfo.systemUptime)
+                return times.count
+            }
+            var intervals: [Double] {
+                lock.lock()
+                defer { lock.unlock() }
+                return zip(times, times.dropFirst()).map { $1 - $0 }
+            }
+        }
+
+        final class SlowDownProtocol: URLProtocol, @unchecked Sendable {
+            nonisolated(unsafe) static var handler: (@Sendable (URLRequest) -> (HTTPURLResponse, Data))?
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func startLoading() {
+                guard let handler = Self.handler else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+                    return
+                }
+                let (resp, data) = handler(request)
+                client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: data)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+            override func stopLoading() {}
+        }
+
+        for useChatGPT in [true, false] {
+            let clock = SlowDownClock()
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [SlowDownProtocol.self]
+            let client = SubscriptionOAuthClient(session: URLSession(configuration: config))
+            SlowDownProtocol.handler = { req in
+                let step = clock.record()
+                let body: String
+                switch step {
+                case 1:
+                    body = #"{"verification_uri":"https://test.invalid","interval":1,"device_auth_id":"QA","device_code":"QA","user_code":"QA"}"#
+                case 2:
+                    body = #"{"error":"slow_down"}"#
+                default:
+                    body = #"{"error":"expired_token"}"#
+                }
+                let resp = HTTPURLResponse(url: req.url!, statusCode: step == 1 ? 200 : 400, httpVersion: nil, headerFields: nil)!
+                return (resp, Data(body.utf8))
+            }
+            do {
+                if useChatGPT {
+                    _ = try await client.signInChatGPTDeviceFlow(onPrompt: { _ in })
+                } else {
+                    _ = try await client.signIn(
+                        provider: .copilot,
+                        onPrompt: { _ in },
+                        pastedCodes: AsyncStream { $0.finish() }
+                    )
+                }
+                Issue.record("Expected expired_token error")
+            } catch SubscriptionLoginError.expired {
+                // Expected
+            }
+            let intervals = clock.intervals
+            #expect(intervals.count == 2)
+            // Initial interval is 1s (clamped to min 1s or 3s); after slow_down it MUST increase by >= 5s
+            #expect(intervals[1] - intervals[0] >= 4.8)
+        }
+    }
 }

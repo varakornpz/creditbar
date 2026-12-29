@@ -367,10 +367,30 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
         case .loaded(var vault):
             if vault.removeValue(forKey: accountID.uuidString) != nil {
                 if vault.isEmpty {
-                    // Delete persisted vault BEFORE clearing in-memory cache so UI/cache never
-                    // diverge from persistent storage if Keychain rejects the delete.
-                    try backend.deleteItem(service: service, account: Self.vaultAccountKey)
-                    try? backend.deleteItem(service: service, account: Self.vaultBackupAccountKey)
+                    // Delete backup first when present; if Keychain refuses backup deletion, overwrite
+                    // both slots with an authoritative empty vault so deleted secrets can never resurrect
+                    // on a subsequent cold read. If no backup blocks us, delete the primary item before
+                    // clearing the in-memory cache so UI/cache stay consistent on delete denial.
+                    let emptyData = Data("{}".utf8)
+                    do {
+                        try backend.deleteItem(service: service, account: Self.vaultBackupAccountKey)
+                        try backend.deleteItem(service: service, account: Self.vaultAccountKey)
+                    } catch {
+                        // Distinguish backup-delete failure from primary-delete failure:
+                        let backupPresent: Bool
+                        switch backend.readItem(service: service, account: Self.vaultBackupAccountKey, allowInteraction: false) {
+                        case .found, .interactionRequired:
+                            backupPresent = true
+                        case .notFound:
+                            backupPresent = false
+                        }
+                        if backupPresent {
+                            try? backend.writeItem(service: service, account: Self.vaultBackupAccountKey, data: emptyData)
+                            try backend.writeItem(service: service, account: Self.vaultAccountKey, data: emptyData)
+                        } else {
+                            throw error
+                        }
+                    }
                     setVaultCache([:])
                 } else {
                     try persistVaultLocked(vault)
@@ -493,9 +513,14 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
             // rebindItem deletes the primary item and fails to re-add it, no keys are lost.
             try backend.writeItem(service: service, account: Self.vaultBackupAccountKey, data: data)
             try backend.rebindItem(service: service, account: Self.vaultAccountKey, data: data)
-            try? backend.deleteItem(service: service, account: Self.vaultBackupAccountKey)
+            if (try? backend.deleteItem(service: service, account: Self.vaultBackupAccountKey)) == nil {
+                try? backend.writeItem(service: service, account: Self.vaultBackupAccountKey, data: data)
+            }
         } else {
             try backend.writeItem(service: service, account: Self.vaultAccountKey, data: data)
+            if (try? backend.deleteItem(service: service, account: Self.vaultBackupAccountKey)) == nil {
+                try? backend.writeItem(service: service, account: Self.vaultBackupAccountKey, data: data)
+            }
         }
         cacheLock.lock()
         vaultCache = vault

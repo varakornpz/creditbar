@@ -54,6 +54,8 @@ public struct BalanceSnapshot: Codable, Identifiable, Hashable, Sendable {
     public var matchedRemainingPath: String?
     public var rawResponsePreview: String?
     public var fetchedAt: Date
+    /// Timestamp of the last complete non-error reading when an error snapshot carries forward prior values.
+    public var lastCompleteFetchedAt: Date?
 
     // Subscription quota telemetry (nil for pure prepaid API credit accounts)
     public var planName: String?
@@ -72,6 +74,7 @@ public struct BalanceSnapshot: Codable, Identifiable, Hashable, Sendable {
         matchedRemainingPath: String? = nil,
         rawResponsePreview: String? = nil,
         fetchedAt: Date = Date(),
+        lastCompleteFetchedAt: Date? = nil,
         planName: String? = nil,
         quotaWindows: [QuotaWindow]? = nil,
         extraSpendText: String? = nil
@@ -87,6 +90,7 @@ public struct BalanceSnapshot: Codable, Identifiable, Hashable, Sendable {
         self.matchedRemainingPath = matchedRemainingPath
         self.rawResponsePreview = rawResponsePreview
         self.fetchedAt = fetchedAt
+        self.lastCompleteFetchedAt = lastCompleteFetchedAt
         self.planName = planName
         self.quotaWindows = quotaWindows
         self.extraSpendText = extraSpendText

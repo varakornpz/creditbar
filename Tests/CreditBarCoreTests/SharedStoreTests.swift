@@ -540,6 +540,30 @@ struct SharedStoreTests {
         let exported = String(decoding: try PresetCatalog.encodePresets([customPreset]), as: UTF8.self)
         #expect(!exported.contains(headerMarker))
         #expect(!exported.contains(bodyMarker))
+
+        // Sensitive URL query credentials (e.g. ?api_key=mockquery) must also be stripped from disk & export
+        let queryMarker = "mockquery-\(UUID().uuidString)"
+        let queryAccount = TrackedAccount(
+            displayName: "QuerySecret",
+            presetID: "custom-json",
+            endpointURL: "https://wallet.invalid/balance?api_key=\(queryMarker)&format=json"
+        )
+        let queryPreset = ProviderPreset(
+            id: "qa-query-preset",
+            name: "QueryPreset",
+            endpointURL: queryAccount.endpointURL
+        )
+        try store.saveState(SharedAppState(accounts: [queryAccount], customPresets: [queryPreset]))
+        let queryDiskText = try String(contentsOf: stateURL, encoding: .utf8)
+        let queryExportText = String(decoding: try PresetCatalog.encodePresets([queryPreset]), as: UTF8.self)
+        #expect(!queryDiskText.contains(queryMarker))
+        #expect(!queryExportText.contains(queryMarker))
+        #expect(queryDiskText.contains("format=json"))
+        let restoredURL = PresetCatalog.restoringSensitiveQueryItems(
+            queryAccount.sensitiveRequestConfig.sensitiveQueryItems,
+            into: PresetCatalog.sanitizedEndpointURLForPlaintext(queryAccount.endpointURL)
+        )
+        #expect(restoredURL.contains("api_key=\(queryMarker)"))
     }
 
     @Test("Protects Keychain vault from corrupt overwrites, failed ACL rebind loss, and failed last-item delete (A05, A06)")
@@ -550,6 +574,7 @@ struct SharedStoreTests {
             var requireInteractiveForPrimary = false
             var failRebindAfterDelete = false
             var failVaultDelete = false
+            var failBackupDelete = false
 
             func readItem(service: String, account: String, allowInteraction: Bool) -> KeychainReadOutcome {
                 lock.lock()
@@ -583,6 +608,9 @@ struct SharedStoreTests {
                 lock.lock()
                 defer { lock.unlock() }
                 if failVaultDelete && account == KeychainSecretStore.vaultAccountKey {
+                    throw SecretStoreError.keychainFailure(errSecAuthFailed)
+                }
+                if failBackupDelete && account == KeychainSecretStore.vaultBackupAccountKey {
                     throw SecretStoreError.keychainFailure(errSecAuthFailed)
                 }
                 items.removeValue(forKey: account)
@@ -630,6 +658,29 @@ struct SharedStoreTests {
             // Expected
         }
         #expect(delStore.loadSecretResult(for: onlyID, allowInteraction: false) == .found("only-secret"))
+
+        // 4. A05/A06: Even if deleting the leftover rebind backup fails, deleting all keys must NEVER resurrect them on cold read
+        let backupStickyBackend = FaultInjectingBackend()
+        let idA = UUID()
+        let idB = UUID()
+        let stickyInit = KeychainSecretStore(service: "com.creditbar.sticky", backend: backupStickyBackend)
+        try stickyInit.saveSecret("synthetic-a", for: idA)
+        try stickyInit.saveSecret("synthetic-b", for: idB)
+        backupStickyBackend.requireInteractiveForPrimary = true
+        backupStickyBackend.failRebindAfterDelete = true
+        _ = KeychainSecretStore(service: "com.creditbar.sticky", backend: backupStickyBackend).loadSecret(for: idA)
+        backupStickyBackend.requireInteractiveForPrimary = false
+        backupStickyBackend.failBackupDelete = true
+
+        let coldRecovered = KeychainSecretStore(service: "com.creditbar.sticky", backend: backupStickyBackend)
+        #expect(coldRecovered.loadSecret(for: idA) == "synthetic-a")
+        #expect(coldRecovered.loadSecret(for: idB) == "synthetic-b")
+        try coldRecovered.deleteSecret(for: idA)
+        try coldRecovered.deleteSecret(for: idB)
+
+        let afterDeletes = KeychainSecretStore(service: "com.creditbar.sticky", backend: backupStickyBackend)
+        #expect(afterDeletes.loadSecret(for: idA) == nil)
+        #expect(afterDeletes.loadSecret(for: idB) == nil)
     }
 
     @Test("Preserves full 7-day history span across 673 15-min polls and records currency switches immediately (B03)")

@@ -216,6 +216,8 @@ final class CreditBarStore {
     private var isCheckingUpdatesInBackground: Bool = false
     private var accountRevisions: [UUID: Int] = [:]
     private var pendingRefreshAccountIDs: Set<UUID> = []
+    private var inFlightRefreshBaselines: [UUID: (revision: Int, secret: String)] = [:]
+    private var unmigratedSensitiveAccountIDs: Set<UUID> = []
 
     private var activeSecretStore: SecretStoreProtocol {
         #if CREDITBAR_DEMO
@@ -245,21 +247,26 @@ final class CreditBarStore {
         self.liveFetcher = fetcher ?? BalanceFetcher()
         if fetcher == nil {
             self.liveFetcher = BalanceFetcher(
-                onSubscriptionTokenRefreshed: { [weak self] accountID, updatedBundle in
+                onSubscriptionTokenRefreshed: { [weak self] accountID, expectedOldSecret, updatedBundle in
                     let encoded = updatedBundle.encodedString()
                     Task { @MainActor [weak self] in
                         guard let self,
                               !self.isDemoMode,
                               !self.isAddProviderSigningIn,
                               let account = self.accounts.first(where: { $0.id == accountID }),
-                              account.usesKeychainSecret else {
+                              account.usesKeychainSecret,
+                              let baseline = self.inFlightRefreshBaselines[accountID],
+                              baseline.revision == self.accountRevisions[accountID, default: 0],
+                              baseline.secret == expectedOldSecret else {
                             return
                         }
-                        let revBefore = self.accountRevisions[accountID, default: 0]
-                        Task.detached(priority: .utility) { [weak self] in
-                            let revNow = await MainActor.run { self?.accountRevisions[accountID, default: 0] }
-                            guard revNow == revBefore else { return }
-                            try? secretStore.saveSecret(encoded, for: accountID)
+                        // Confirm the live stored secret still matches the expired token that started
+                        // this refresh so an older response can never overwrite a newly saved session.
+                        guard secretStore.loadSecretResult(for: accountID, allowInteraction: false).value == expectedOldSecret else {
+                            return
+                        }
+                        if (try? secretStore.saveSecret(encoded, for: accountID)) != nil {
+                            self.inFlightRefreshBaselines[accountID] = (baseline.revision, encoded)
                         }
                     }
                 }
@@ -715,13 +722,14 @@ final class CreditBarStore {
     }
 
     private func apply(state: SharedAppState) {
-        self.accounts = hydrateSensitiveConfigs(for: state.accounts)
         self.snapshots = state.snapshots
         self.history = state.history
         self.customPresets = state.customPresets
         self.preferences = state.preferences
         self.lastSyncDate = state.snapshots.values.map(\.fetchedAt).max()
         self.lastFullSyncDate = self.lastSyncDate
+        self.unmigratedSensitiveAccountIDs.removeAll()
+        self.accounts = hydrateSensitiveConfigs(for: state.accounts, sourceState: state)
         applyThemePreference()
         applyDockIconPreference()
         if case .account(let existing) = dashboardSelection,
@@ -730,10 +738,14 @@ final class CreditBarStore {
         }
     }
 
-    /// Hydrates any sensitive custom headers/request bodies stored in Keychain for API accounts,
-    /// and migrates legacy plaintext ones into Keychain so `creditbar-state.json` never holds them.
-    private func hydrateSensitiveConfigs(for loadedAccounts: [TrackedAccount]) -> [TrackedAccount] {
+    /// Hydrates any sensitive custom headers, request bodies, and query credentials stored in Keychain
+    /// for API accounts, and migrates legacy plaintext ones into Keychain without losing unrelated state.
+    private func hydrateSensitiveConfigs(
+        for loadedAccounts: [TrackedAccount],
+        sourceState: SharedAppState
+    ) -> [TrackedAccount] {
         var didMigrateLegacyPlaintext = false
+        var failedMigrationCount = 0
         let hydrated = loadedAccounts.map { account -> TrackedAccount in
             guard !account.isSubscription else { return account }
             var copy = account
@@ -744,41 +756,99 @@ final class CreditBarStore {
                    let str = String(data: encoded, encoding: .utf8),
                    (try? activeSecretStore.saveSecret(str, for: configKeyID)) != nil {
                     didMigrateLegacyPlaintext = true
+                    unmigratedSensitiveAccountIDs.remove(account.id)
+                    copy.sensitiveConfigOrigin = TrackedAccount.endpointOrigin(for: copy.endpointURL)
+                } else {
+                    failedMigrationCount += 1
+                    unmigratedSensitiveAccountIDs.insert(account.id)
                 }
                 return copy
             }
-            if let raw = activeSecretStore.loadSecretResult(for: configKeyID, allowInteraction: false).value,
-               let data = raw.data(using: .utf8),
-               let config = try? JSONDecoder().decode(SensitiveRequestConfig.self, from: data) {
-                for (k, v) in config.extraHeaders {
-                    copy.extraHeaders[k] = v
-                }
-                if let body = config.requestBody, !body.isEmpty {
-                    copy.requestBody = body
-                }
-            }
+            copy = applyingSidecarSecret(from: activeSecretStore, to: copy)
             return copy
         }
+        if failedMigrationCount > 0 {
+            statusBannerMessage = "Could not move private request headers or body into Keychain yet. Original settings were kept on disk until Keychain is writable."
+        }
         if didMigrateLegacyPlaintext {
-            // Re-save sanitized JSON immediately to purge migrated sensitive headers/bodies from disk.
-            let sanitized = SharedAppState(
-                accounts: hydrated,
-                snapshots: snapshots,
-                history: history,
-                customPresets: customPresets,
-                preferences: preferences,
-                keychainApprovalNeeded: needsKeychainUnlock,
-                updatedAt: Date()
-            )
+            // Re-save sanitized JSON from the full loaded `sourceState` so history, snapshots,
+            // customPresets, and preferences are preserved while purging migrated plaintext secrets.
+            var sanitized = sourceState
+            sanitized.accounts = hydrated
+            sanitized.keychainApprovalNeeded = needsKeychainUnlock
+            sanitized.updatedAt = Date()
             #if CREDITBAR_DEMO
             if !isDemoMode {
-                try? sharedStore.saveState(sanitized)
+                try? sharedStore.saveState(
+                    sanitized,
+                    preservingUnmigratedAccountIDs: unmigratedSensitiveAccountIDs
+                )
             }
             #else
-            try? sharedStore.saveState(sanitized)
+            try? sharedStore.saveState(
+                sanitized,
+                preservingUnmigratedAccountIDs: unmigratedSensitiveAccountIDs
+            )
             #endif
         }
         return hydrated
+    }
+
+    private func applyingSidecarSecret(
+        from secretStore: SecretStoreProtocol,
+        to account: TrackedAccount
+    ) -> TrackedAccount {
+        guard !account.isSubscription else { return account }
+        let configKeyID = TrackedAccount.sensitiveConfigSecretID(for: account.id)
+        guard let raw = secretStore.loadSecretResult(for: configKeyID, allowInteraction: false).value,
+              let data = raw.data(using: .utf8),
+              let config = try? JSONDecoder().decode(SensitiveRequestConfig.self, from: data) else {
+            return account
+        }
+        var copy = account
+        for (k, v) in config.extraHeaders {
+            copy.extraHeaders[k] = v
+        }
+        if let body = config.requestBody, !body.isEmpty {
+            copy.requestBody = body
+        }
+        if !config.sensitiveQueryItems.isEmpty {
+            copy.endpointURL = PresetCatalog.restoringSensitiveQueryItems(
+                config.sensitiveQueryItems,
+                into: copy.endpointURL
+            )
+        }
+        if !copy.sensitiveRequestConfig.isEmpty {
+            copy.sensitiveConfigOrigin = TrackedAccount.endpointOrigin(for: copy.endpointURL)
+        }
+        return copy
+    }
+
+    /// Re-hydrates Keychain-backed private headers, bodies, and query params after interactive unlock
+    /// so the very first refresh after unlocking uses the full request configuration (A04).
+    private func rehydrateSensitiveConfigsAfterUnlock() {
+        guard !isDemoMode else { return }
+        accounts = accounts.map { account in
+            guard !account.isSubscription else { return account }
+            return applyingSidecarSecret(from: activeSecretStore, to: account)
+        }
+    }
+
+    private func retryPendingSensitiveMigrations() {
+        guard !isDemoMode, !unmigratedSensitiveAccountIDs.isEmpty else { return }
+        for account in accounts where unmigratedSensitiveAccountIDs.contains(account.id) {
+            let sensitive = account.sensitiveRequestConfig
+            if sensitive.isEmpty {
+                unmigratedSensitiveAccountIDs.remove(account.id)
+                continue
+            }
+            let configKeyID = TrackedAccount.sensitiveConfigSecretID(for: account.id)
+            if let encoded = try? JSONEncoder().encode(sensitive),
+               let str = String(data: encoded, encoding: .utf8),
+               (try? activeSecretStore.saveSecret(str, for: configKeyID)) != nil {
+                unmigratedSensitiveAccountIDs.remove(account.id)
+            }
+        }
     }
 
     private func scheduleWidgetReload() {
@@ -803,15 +873,22 @@ final class CreditBarStore {
     }
 
     private func persistStateThrowing() throws {
+        retryPendingSensitiveMigrations()
         let state = currentStateSnapshot()
         #if CREDITBAR_DEMO
         if isDemoMode {
             try sharedStore.saveDemoState(state)
         } else {
-            try sharedStore.saveState(state)
+            try sharedStore.saveState(
+                state,
+                preservingUnmigratedAccountIDs: unmigratedSensitiveAccountIDs
+            )
         }
         #else
-        try sharedStore.saveState(state)
+        try sharedStore.saveState(
+            state,
+            preservingUnmigratedAccountIDs: unmigratedSensitiveAccountIDs
+        )
         #endif
         scheduleWidgetReload()
     }
@@ -906,24 +983,54 @@ final class CreditBarStore {
         let previousSnapshots = snapshots
         let previousHistory = history
         let previousPreferences = preferences
+        let previousUnmigrated = unmigratedSensitiveAccountIDs
 
         let configKeyID = TrackedAccount.sensitiveConfigSecretID(for: account.id)
-        let previousSecret = previousAccount?.usesKeychainSecret == true
-            ? activeSecretStore.loadSecretResult(for: account.id, allowInteraction: false).value
-            : nil
+        let previousMainSecret = activeSecretStore.loadSecretResult(for: account.id, allowInteraction: false).value
+        let previousSidecarSecret = activeSecretStore.loadSecretResult(for: configKeyID, allowInteraction: false).value
 
-        var didSaveSecret = false
+        var didMutateMainSecret = false
+        var didMutateSidecarSecret = false
+
+        func rollbackKeychainMutations() -> Bool {
+            var allRestored = true
+            if didMutateSidecarSecret {
+                do {
+                    if let previousSidecarSecret {
+                        try activeSecretStore.saveSecret(previousSidecarSecret, for: configKeyID)
+                    } else {
+                        try activeSecretStore.deleteSecret(for: configKeyID)
+                    }
+                } catch {
+                    allRestored = false
+                }
+            }
+            if didMutateMainSecret {
+                do {
+                    if let previousMainSecret {
+                        try activeSecretStore.saveSecret(previousMainSecret, for: account.id)
+                    } else {
+                        try activeSecretStore.deleteSecret(for: account.id)
+                    }
+                } catch {
+                    allRestored = false
+                }
+            }
+            return allRestored
+        }
+
         do {
             if account.usesKeychainSecret {
                 if !trimmedKey.isEmpty {
                     try activeSecretStore.saveSecret(trimmedKey, for: account.id)
+                    didMutateMainSecret = true
                     keychainLockedAccountIDs.remove(account.id)
-                    didSaveSecret = true
                 }
             } else {
                 // Switched from Keychain-backed auth (e.g. OAuth/Manual) to Local CLI: purge old stored token.
-                if previousAccount?.usesKeychainSecret == true {
+                if previousAccount?.usesKeychainSecret == true || previousMainSecret != nil {
                     try activeSecretStore.deleteSecret(for: account.id)
+                    didMutateMainSecret = true
                 }
                 keychainLockedAccountIDs.remove(account.id)
             }
@@ -934,68 +1041,79 @@ final class CreditBarStore {
                     let encoded = try JSONEncoder().encode(sensitive)
                     if let str = String(data: encoded, encoding: .utf8) {
                         try activeSecretStore.saveSecret(str, for: configKeyID)
+                        didMutateSidecarSecret = true
                     }
-                } else {
-                    try? activeSecretStore.deleteSecret(for: configKeyID)
+                } else if previousSidecarSecret != nil {
+                    try activeSecretStore.deleteSecret(for: configKeyID)
+                    didMutateSidecarSecret = true
                 }
+            } else if previousSidecarSecret != nil {
+                try activeSecretStore.deleteSecret(for: configKeyID)
+                didMutateSidecarSecret = true
             }
         } catch {
-            statusBannerMessage = "Could not save credentials to Keychain: \(error.localizedDescription)"
+            let restored = rollbackKeychainMutations()
+            statusBannerMessage = restored
+                ? "Could not save credentials to Keychain: \(error.localizedDescription)"
+                : "Could not save credentials to Keychain and rollback was incomplete: \(error.localizedDescription)"
             return .failure(error)
         }
 
+        var normalizedAccount = account
+        if !normalizedAccount.isSubscription && !normalizedAccount.sensitiveRequestConfig.isEmpty {
+            normalizedAccount.sensitiveConfigOrigin = TrackedAccount.endpointOrigin(for: normalizedAccount.endpointURL)
+        }
+
         let previouslyPinned = previousAccount?.isPinnedToMenuBar ?? false
-        if let index = accounts.firstIndex(where: { $0.id == account.id }) {
-            accounts[index] = account
+        if let index = accounts.firstIndex(where: { $0.id == normalizedAccount.id }) {
+            accounts[index] = normalizedAccount
         } else {
-            var newAccount = account
+            var newAccount = normalizedAccount
             newAccount.sortOrder = (accounts.map(\.sortOrder).max() ?? -1) + 1
             accounts.append(newAccount)
         }
+        unmigratedSensitiveAccountIDs.remove(normalizedAccount.id)
 
         // If an Admin Cost Tracker switched between MTD spend and Monthly Budget mode,
         // drop prior history points whose Y-axis units no longer match.
-        if let previousAccount, previousAccount.isSpendOnlyTracker != account.isSpendOnlyTracker {
-            history.removeAll { $0.accountID == account.id }
+        if let previousAccount, previousAccount.isSpendOnlyTracker != normalizedAccount.isSpendOnlyTracker {
+            history.removeAll { $0.accountID == normalizedAccount.id }
         }
 
-        recomputeSnapshotStatus(for: account.id)
+        recomputeSnapshotStatus(for: normalizedAccount.id)
 
         // If the user explicitly pinned a provider while Menu Bar was Icon Only, switch to Pinned mode
         // so the percentage/balance immediately appears in the top Menu Bar.
-        if account.isPinnedToMenuBar && !previouslyPinned && preferences.menuBarDisplayMode == .iconOnly {
+        if normalizedAccount.isPinnedToMenuBar && !previouslyPinned && preferences.menuBarDisplayMode == .iconOnly {
             preferences.menuBarDisplayMode = .pinnedAccount
         }
 
         do {
             try persistStateThrowing()
         } catch {
-            // Roll back in-memory state and best-effort compensate Keychain if writing JSON failed.
             accounts = previousAccounts
             snapshots = previousSnapshots
             history = previousHistory
             preferences = previousPreferences
-            if didSaveSecret {
-                if let previousSecret {
-                    try? activeSecretStore.saveSecret(previousSecret, for: account.id)
-                } else if previousAccount == nil {
-                    try? activeSecretStore.deleteSecret(for: account.id)
-                }
-            }
-            statusBannerMessage = "Could not save provider settings: \(error.localizedDescription)"
+            unmigratedSensitiveAccountIDs = previousUnmigrated
+            let restored = rollbackKeychainMutations()
+            statusBannerMessage = restored
+                ? "Could not save provider settings: \(error.localizedDescription)"
+                : "Could not save provider settings and Keychain rollback was incomplete: \(error.localizedDescription)"
             return .failure(error)
         }
 
-        accountRevisions[account.id, default: 0] += 1
-        if didSaveSecret {
+        accountRevisions[normalizedAccount.id, default: 0] += 1
+        inFlightRefreshBaselines.removeValue(forKey: normalizedAccount.id)
+        if didMutateMainSecret || didMutateSidecarSecret {
             probeKeychainAccess()
         }
 
-        if refreshingAccountIDs.contains(account.id) {
-            pendingRefreshAccountIDs.insert(account.id)
+        if refreshingAccountIDs.contains(normalizedAccount.id) {
+            pendingRefreshAccountIDs.insert(normalizedAccount.id)
         } else {
             Task {
-                await refreshAccount(id: account.id)
+                await refreshAccount(id: normalizedAccount.id)
             }
         }
         return .success(())
@@ -1008,19 +1126,56 @@ final class CreditBarStore {
         let previousSnapshots = snapshots
         let previousHistory = history
         let previousSelection = dashboardSelection
+        let previousRevision = accountRevisions[id]
+        let previousUnmigrated = unmigratedSensitiveAccountIDs
+
+        let configKeyID = TrackedAccount.sensitiveConfigSecretID(for: id)
+        let previousMainSecret = activeSecretStore.loadSecretResult(for: id, allowInteraction: false).value
+        let previousSidecarSecret = activeSecretStore.loadSecretResult(for: configKeyID, allowInteraction: false).value
+
+        var didDeleteMainSecret = false
+        var didDeleteSidecarSecret = false
+
+        func restoreDeletedSecrets() -> Bool {
+            var allRestored = true
+            if didDeleteMainSecret, let previousMainSecret {
+                do {
+                    try activeSecretStore.saveSecret(previousMainSecret, for: id)
+                } catch {
+                    allRestored = false
+                }
+            }
+            if didDeleteSidecarSecret, let previousSidecarSecret {
+                do {
+                    try activeSecretStore.saveSecret(previousSidecarSecret, for: configKeyID)
+                } catch {
+                    allRestored = false
+                }
+            }
+            return allRestored
+        }
 
         // Purge stored credentials BEFORE mutating UI/state so UI never pretends deletion succeeded
-        // when Keychain rejects removing the credential.
+        // when Keychain rejects removing either the primary key or private request config sidecar.
         do {
             if removedAccount?.usesKeychainSecret ?? true {
                 try activeSecretStore.deleteSecret(for: id)
-            } else {
-                // Best-effort cleanup of any legacy secret left from an earlier auth mode.
-                try? activeSecretStore.deleteSecret(for: id)
+                didDeleteMainSecret = true
+            } else if previousMainSecret != nil {
+                try activeSecretStore.deleteSecret(for: id)
+                didDeleteMainSecret = true
             }
-            try? activeSecretStore.deleteSecret(for: TrackedAccount.sensitiveConfigSecretID(for: id))
+
+            let hasSidecar = previousSidecarSecret != nil || !(removedAccount?.sensitiveRequestConfig.isEmpty ?? true)
+            if hasSidecar {
+                try activeSecretStore.deleteSecret(for: configKeyID)
+                didDeleteSidecarSecret = true
+            }
         } catch {
-            statusBannerMessage = "Could not remove stored credential from Keychain: \(error.localizedDescription)"
+            let restored = restoreDeletedSecrets()
+            statusBannerMessage = restored
+                ? "Could not remove stored credential from Keychain: \(error.localizedDescription)"
+                : "Could not remove stored credential from Keychain and rollback was incomplete: \(error.localizedDescription)"
             return .failure(error)
         }
 
@@ -1029,7 +1184,9 @@ final class CreditBarStore {
         history.removeAll { $0.accountID == id }
         refreshingAccountIDs.remove(id)
         pendingRefreshAccountIDs.remove(id)
+        inFlightRefreshBaselines.removeValue(forKey: id)
         accountRevisions.removeValue(forKey: id)
+        unmigratedSensitiveAccountIDs.remove(id)
         keychainLockedAccountIDs.remove(id)
         if standaloneEditorAccount?.id == id {
             standaloneEditorAccount = nil
@@ -1047,7 +1204,14 @@ final class CreditBarStore {
             snapshots = previousSnapshots
             history = previousHistory
             dashboardSelection = previousSelection
-            statusBannerMessage = "Could not save removal: \(error.localizedDescription)"
+            unmigratedSensitiveAccountIDs = previousUnmigrated
+            if let previousRevision {
+                accountRevisions[id] = previousRevision
+            }
+            let restored = restoreDeletedSecrets()
+            statusBannerMessage = restored
+                ? "Could not save removal: \(error.localizedDescription)"
+                : "Could not save removal and Keychain rollback was incomplete: \(error.localizedDescription)"
             return .failure(error)
         }
     }
@@ -1297,7 +1461,12 @@ final class CreditBarStore {
         let secretStore = activeSecretStore
         let keychainIDs = accounts
             .filter { $0.isEnabled && $0.usesKeychainSecret }
-            .map(\.id)
+            .flatMap { account -> [UUID] in
+                if account.isSubscription {
+                    return [account.id]
+                }
+                return [account.id, TrackedAccount.sensitiveConfigSecretID(for: account.id)]
+            }
 
         let stillLocked: Set<UUID> = await Task.detached(priority: .userInitiated) {
             secretStore.unlockAll(knownAccountIDs: keychainIDs)
@@ -1313,6 +1482,7 @@ final class CreditBarStore {
         )
         let filteredStillLocked = stillLocked.intersection(activeEnabledKeychainIDs)
         keychainLockedAccountIDs = filteredStillLocked
+        rehydrateSensitiveConfigsAfterUnlock()
         persistState()
 
         if filteredStillLocked.count < keychainIDs.count || filteredStillLocked.isEmpty {
@@ -1373,9 +1543,11 @@ final class CreditBarStore {
         }
 
         var startedRevisions: [UUID: Int] = [:]
-        for (account, _) in pairs {
+        for (account, key) in pairs {
             refreshingAccountIDs.insert(account.id)
-            startedRevisions[account.id] = accountRevisions[account.id, default: 0]
+            let rev = accountRevisions[account.id, default: 0]
+            startedRevisions[account.id] = rev
+            inFlightRefreshBaselines[account.id] = (rev, key)
         }
 
         let fetchedSnapshots: [BalanceSnapshot] = await withTaskGroup(of: BalanceSnapshot.self) { group in
@@ -1394,6 +1566,7 @@ final class CreditBarStore {
         guard sessionIsDemo == isDemoMode else {
             refreshingAccountIDs.removeAll()
             pendingRefreshAccountIDs.removeAll()
+            inFlightRefreshBaselines.removeAll()
             return
         }
 
@@ -1455,6 +1628,7 @@ final class CreditBarStore {
         }
 
         refreshingAccountIDs.insert(id)
+        inFlightRefreshBaselines[id] = (startedRevision, key)
         defer { refreshingAccountIDs.remove(id) }
 
         let previousSnap = snapshots[id]
@@ -1484,8 +1658,9 @@ final class CreditBarStore {
         persistState()
     }
 
-    /// Preserves the last known complete reading when a refresh fails to parse (e.g. truncated Admin Costs
-    /// pagination) while keeping the error status so low-balance alerts and history are never polluted (A10).
+    /// Preserves the last known complete reading across one or more consecutive error/incomplete refreshes
+    /// (e.g. truncated Admin Costs pagination) while keeping the error status so low-balance alerts and
+    /// history are never polluted (A10).
     private func mergingIncompleteSnapshot(
         incoming: BalanceSnapshot,
         previous: BalanceSnapshot?
@@ -1495,11 +1670,11 @@ final class CreditBarStore {
               incoming.used == nil,
               incoming.quotaWindows == nil,
               let previous,
-              !previous.isError,
               (previous.remaining != nil || previous.used != nil || previous.quotaWindows != nil) else {
             return incoming
         }
         var merged = incoming
+        let completeAt = previous.lastCompleteFetchedAt ?? previous.fetchedAt
         merged.remaining = previous.remaining
         merged.total = previous.total
         merged.used = previous.used
@@ -1507,7 +1682,8 @@ final class CreditBarStore {
         merged.planName = previous.planName
         merged.quotaWindows = previous.quotaWindows
         merged.extraSpendText = previous.extraSpendText
-        let timestamp = previous.fetchedAt.formatted(date: .abbreviated, time: .shortened)
+        merged.lastCompleteFetchedAt = completeAt
+        let timestamp = completeAt.formatted(date: .abbreviated, time: .shortened)
         if let message = merged.errorMessage, !message.isEmpty {
             merged.errorMessage = "\(message) Showing last complete reading from \(timestamp)."
         } else {

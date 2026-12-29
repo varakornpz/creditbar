@@ -48,6 +48,7 @@ struct AccountEditorSheet: View {
     @State private var endpointURL: String = ""
     @State private var authHeaderName: String = "Authorization"
     @State private var authHeaderPrefix: String = "Bearer "
+    @State private var extraHeaders: [String: String] = ["Accept": "application/json"]
     @State private var requestBody: String = ""
     @State private var remainingPathsText: String = ""
     @State private var totalPathsText: String = ""
@@ -62,6 +63,7 @@ struct AccountEditorSheet: View {
     @State private var isTesting: Bool = false
     @State private var testResult: ConnectionTestResult?
     @State private var testRequestRevision: Int = 0
+    @State private var liveTestTask: Task<Void, Never>?
     @State private var saveErrorMessage: String? = nil
     @State private var isPopulatingInitialValues: Bool = false
 
@@ -221,10 +223,14 @@ struct AccountEditorSheet: View {
             guard !isPopulatingInitialValues else { return }
             let newOrigin = TrackedAccount.endpointOrigin(for: newURL)
             if let bound = keyBoundOrigin, newOrigin != bound {
-                // Origin changed manually — clear secret and hide reveal to prevent sending
-                // an API key intended for one provider to a different host.
+                // Origin changed manually: clear API key, private custom headers, and non-{} POST body
+                // so credentials intended for one host can never cross to a different host (A01/A04).
                 apiKey = ""
                 showAPIKey = false
+                extraHeaders = PresetCatalog.sanitizedHeadersForPlaintext(extraHeaders)
+                if !PresetCatalog.isSafePlaintextRequestBody(requestBody) {
+                    requestBody = ""
+                }
                 keyBoundOrigin = newOrigin
             } else if keyBoundOrigin == nil {
                 keyBoundOrigin = newOrigin
@@ -1734,6 +1740,7 @@ struct AccountEditorSheet: View {
 
     private func closeEditor() {
         cancelActiveSignIn()
+        invalidateLiveTest()
         store.hasUnsavedEditorDraft = false
         store.cancelPendingEditorReplacement()
         if isStandaloneWindow {
@@ -1749,7 +1756,10 @@ struct AccountEditorSheet: View {
     }
 
     private func invalidateLiveTest() {
+        liveTestTask?.cancel()
+        liveTestTask = nil
         testRequestRevision += 1
+        isTesting = false
         testResult = nil
     }
 
@@ -1808,6 +1818,9 @@ struct AccountEditorSheet: View {
         }
         let hasSecret = !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || (existingAccount != nil && !authHeaderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            || !PresetCatalog.sensitiveHeadersOnly(extraHeaders).isEmpty
+            || !PresetCatalog.isSafePlaintextRequestBody(requestBody)
+            || !PresetCatalog.sensitiveQueryItems(in: trimmed).isEmpty
         if hasSecret && !BalanceFetcher.isSecureEndpointForSecret(url) {
             return false
         }
@@ -1895,6 +1908,7 @@ struct AccountEditorSheet: View {
                 keyBoundOrigin = TrackedAccount.endpointOrigin(for: account.endpointURL)
                 authHeaderName = account.authHeaderName
                 authHeaderPrefix = account.authHeaderPrefix
+                extraHeaders = account.extraHeaders
                 requestBody = account.requestBody ?? ""
                 remainingPathsText = account.remainingPaths.joined(separator: ", ")
                 totalPathsText = account.totalPaths.joined(separator: ", ")
@@ -2009,6 +2023,7 @@ struct AccountEditorSheet: View {
         endpointURL = preset.endpointURL
         authHeaderName = preset.authHeaderName
         authHeaderPrefix = preset.authHeaderPrefix
+        extraHeaders = preset.extraHeaders
         requestBody = preset.requestBody ?? ""
         remainingPathsText = preset.remainingPaths.joined(separator: ", ")
         totalPathsText = preset.totalPaths.joined(separator: ", ")
@@ -2221,7 +2236,7 @@ struct AccountEditorSheet: View {
             endpointURL: endpointURL.trimmingCharacters(in: .whitespacesAndNewlines),
             authHeaderName: authHeaderName.trimmingCharacters(in: .whitespacesAndNewlines),
             authHeaderPrefix: authHeaderPrefix,
-            extraHeaders: existingAccount?.extraHeaders ?? preset?.extraHeaders ?? ["Accept": "application/json"],
+            extraHeaders: extraHeaders,
             requestBody: requestBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : requestBody,
             remainingPaths: splitPaths(remainingPathsText),
             totalPaths: splitPaths(totalPathsText),
@@ -2241,15 +2256,22 @@ struct AccountEditorSheet: View {
     }
 
     private func runLiveTest() {
-        isTesting = true
+        liveTestTask?.cancel()
         testRequestRevision += 1
         let expectedRevision = testRequestRevision
+        isTesting = true
         let draft = buildDraftAccount()
         let key = resolvedSecretToSave()
         let authenticatedFreshlyBeforeTest = didAuthenticateFreshOAuth
-        Task {
+        liveTestTask = Task {
+            defer {
+                if expectedRevision == testRequestRevision {
+                    isTesting = false
+                    liveTestTask = nil
+                }
+            }
             let result = await store.testConnection(account: draft, apiKey: key)
-            guard expectedRevision == testRequestRevision else {
+            guard !Task.isCancelled, expectedRevision == testRequestRevision else {
                 return
             }
             testResult = result
@@ -2271,7 +2293,6 @@ struct AccountEditorSheet: View {
                     defaultCurrency = detected
                 }
             }
-            isTesting = false
         }
     }
 }

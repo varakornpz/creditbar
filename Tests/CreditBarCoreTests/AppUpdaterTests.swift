@@ -422,5 +422,12 @@ struct AppUpdaterTests {
         } else {
             Issue.record("Expected checksumMismatch after post-download tampering")
         }
+
+        // 4. B08: Strict SemVer rejects leading zeroes in core or numeric prerelease identifiers
+        #expect(AppVersion(string: "01.2.3") == nil)
+        #expect(AppVersion(string: "1.02.3") == nil)
+        #expect(AppVersion(string: "1.2.3-01") == nil)
+        #expect(AppVersion(string: "0.2.0-beta.1+build.55") != nil)
+        #expect(AppVersion(string: "1.2.3-0a") != nil)
     }
 }

@@ -302,7 +302,7 @@ public final class SubscriptionOAuthClient: Sendable {
         }
     }
 
-    private func signInChatGPTDeviceFlow(
+    public func signInChatGPTDeviceFlow(
         onPrompt: @escaping @Sendable (SubscriptionLoginPrompt) async -> Void
     ) async throws -> SubscriptionLoginResult {
         let (startData, startStatus) = try await postJSON(
@@ -346,7 +346,7 @@ public final class SubscriptionOAuthClient: Sendable {
             }
             let err = (try? JSONSerialization.jsonObject(with: pollData) as? [String: Any])?["error"] as? String ?? ""
             if err == "deviceauth_authorization_pending" { continue }
-            if err == "slow_down" { pollSeconds += 2; continue }
+            if err == "slow_down" { pollSeconds += 5; continue }
             if err == "expired_token" { throw SubscriptionLoginError.expired }
             throw SubscriptionLoginError.requestFailed("ChatGPT device sign-in failed (\(err.isEmpty ? "HTTP \(pollStatus)" : err)).")
         }
