@@ -68,8 +68,8 @@ def generate_dsstore(mount_point: Path, app_name: str, bg_file_name: str) -> int
 
     with DSStore.open(str(ds_store_path), "w+") as store:
         store["."]["vstl"] = ("type", b"icnv")
-        store["."]["bwsp"] = ("blob", plistlib.dumps(bwsp, fmt=plistlib.FMT_BINARY))
-        store["."]["icvp"] = ("blob", plistlib.dumps(icvp, fmt=plistlib.FMT_BINARY))
+        store["."]["bwsp"] = bwsp
+        store["."]["icvp"] = icvp
         store[app_name]["Iloc"] = EXPECTED_APP_POS
         store["Applications"]["Iloc"] = EXPECTED_APPS_POS
 
